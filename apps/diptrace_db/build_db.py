@@ -2,11 +2,13 @@
 import argparse
 from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 from dataclasses import dataclass, field
+from functools import partial
+from importlib import import_module
 import json
 import os
 from pathlib import Path
 
-from lib import ConversionReport, read
+import lib
 from apps.common.components import physical_components
 from apps.common.cli import Console, PROCESSING_ERRORS, add_report_argument
 from .database import (
@@ -44,18 +46,19 @@ def schematic_paths(root: Path, failures: list[tuple[Path, str]]):
             failures.append((directory, str(error)))
 
 
-def read_components(path: Path) -> FileComponents:
+def read_components(path: Path, *, api_name=lib.__name__) -> FileComponents:
     """Extract identity without changing authored names, values or patterns."""
     stamp = FileStamp.read(path)
-    report = ConversionReport()
-    design = read(path, report=report)
-    components = {component.signature for component in physical_components(design)}
+    api = import_module(api_name)
+    report = api.ConversionReport()
+    design = api.read(path, report=report)
+    components = {component.signature for component in physical_components(design, api=api)}
     if FileStamp.read(path) != stamp:
         raise OSError("design changed during the scan; run again to index it")
     return FileComponents(path, stamp, components, tuple(report.notices))
 
 
-def build_db(root: Path, workers: int = 1, previous: dict | None = None) -> BuildResult:
+def build_db(root: Path, workers: int = 1, previous: dict | None = None, *, api=lib) -> BuildResult:
     """Scan a supplied root; failed designs are reported and retried next time."""
     root = root.resolve()
     if not root.is_dir():
@@ -64,6 +67,9 @@ def build_db(root: Path, workers: int = 1, previous: dict | None = None) -> Buil
         raise ValueError("worker count must be positive")
     cache = cached_files(previous, root)
     result = BuildResult()
+    # Only an import name crosses the process boundary, so spawned workers use
+    # the same library as the caller and receive no editable document handles.
+    read_one = read_components if api is lib else partial(read_components, api_name=api.__name__)
 
     def changed_paths():
         for path in schematic_paths(root, result.failures):
@@ -93,7 +99,7 @@ def build_db(root: Path, workers: int = 1, previous: dict | None = None) -> Buil
     if workers == 1:
         # Avoid process startup and additional model copies for ordinary scans.
         for path in changed_paths():
-            collect(path, lambda: read_components(path))
+            collect(path, lambda: read_one(path))
         return result
 
     paths = iter(changed_paths())
@@ -107,7 +113,7 @@ def build_db(root: Path, workers: int = 1, previous: dict | None = None) -> Buil
                     path = next(paths)
                 except StopIteration:
                     break
-                pending[executor.submit(read_components, path)] = path
+                pending[executor.submit(read_one, path)] = path
             if not pending:
                 break
             completed, _ = wait(pending, return_when=FIRST_COMPLETED)
@@ -116,7 +122,7 @@ def build_db(root: Path, workers: int = 1, previous: dict | None = None) -> Buil
     return result
 
 
-def main(argv=None) -> int:
+def main(argv=None, *, api=lib) -> int:
     parser = argparse.ArgumentParser(prog="diptrace_db", description=__doc__)
     parser.add_argument("--root", type=Path, help="scan directory; required for a new database")
     parser.add_argument("--out", type=Path, help="database path; default: Documents/DipTraceLibrary/component_db.json")
@@ -149,7 +155,7 @@ def main(argv=None) -> int:
 
     try:
         console.info(f"Scanning {root}")
-        result = build_db(root, args.workers, None if args.clean else previous)
+        result = build_db(root, args.workers, None if args.clean else previous, api=api)
         database = assemble_database(root, result.files)
         # Complete scanning and serialization before opening the destination.
         data = json.dumps(database, indent=2, ensure_ascii=False) + "\n"
@@ -159,7 +165,7 @@ def main(argv=None) -> int:
         return console.failure("database build failed", error)
 
     for entry in sorted(result.files, key=lambda entry: entry.path):
-        console.report(ConversionReport(list(entry.notices)))
+        console.report(api.ConversionReport(list(entry.notices)))
     for path, message in sorted(result.failures):
         console.diagnostic("error", f"Skipped {path}: {message}")
     console.info(f"Wrote {output}: {len(database['components'])} components, "

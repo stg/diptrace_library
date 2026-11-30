@@ -10,10 +10,11 @@ import time
 import unittest
 from unittest.mock import patch
 
-from lib import ConversionReport, new_schematic, new_symbol, read, serialize
+from lib import ConversionReport, input_identity, new_schematic, read, serialize
+from apps.common.tests.design_cases import add_schematic_part
 from apps.diptrace_git.__main__ import main
 from apps.diptrace_git.config import CONFIG
-from apps.diptrace_git.files import Stamp
+from apps.diptrace_git.files import Stamp, equivalent_library_xml
 from apps.diptrace_git.git import Repository
 from apps.diptrace_git.locking import internal_commands
 from apps.diptrace_git.setup import change_selection, install, uninstall
@@ -22,7 +23,7 @@ from apps.diptrace_git.sync import synchronize
 
 def design(value='10k', version=52):
     document = new_schematic()
-    part = document.one('/Schematic/Components').append(new_symbol('Resistor', 'R1'))
+    part = add_schematic_part(document, 'Resistor', 'R1')
     part['Value'] = value
     return serialize(document, format='dch', version=version, report=ConversionReport())
 
@@ -40,6 +41,19 @@ def cleanup_fixture(temporary):
                     or time.monotonic() >= deadline):
                 raise
             time.sleep(.05)
+
+
+class LibraryHeaderTests(unittest.TestCase):
+    def test_equivalence_ignores_only_a_valid_standalone_library_token(self):
+        def xml(token, data=b'<Item UID32="1"/>'):
+            return (b'<?xml version="1.0"?>\n<Library Type="DipTrace-PatternLibrary" UID32="'
+                    + token + b'">' + data + b'</Library>')
+
+        original = xml(b'1')
+        self.assertTrue(equivalent_library_xml(original, xml(b'12'), 'libxml'))
+        self.assertFalse(equivalent_library_xml(original, xml(b'12'), 'elixml'))
+        self.assertFalse(equivalent_library_xml(original, xml(b'4294967296'), 'libxml'))
+        self.assertFalse(equivalent_library_xml(original, xml(b'12', b'<Item UID32="2"/>'), 'libxml'))
 
 
 class GitTests(unittest.TestCase):
@@ -103,7 +117,7 @@ class GitTests(unittest.TestCase):
             if path in (self.binary, self.text):
                 raise AssertionError('unchanged design body was read')
             return original(path)
-        with patch.object(Path, 'read_bytes', guarded), patch('apps.diptrace_git.sync.parse') as parse:
+        with patch.object(Path, 'read_bytes', guarded), patch('lib.parse') as parse:
             self.assertEqual(self.export().actions, [])
         parse.assert_not_called()
 
@@ -150,7 +164,7 @@ class GitTests(unittest.TestCase):
             self.export()
         self.assertTrue(self.export(direction='text', force=True).actions[0].startswith('rebuild'))
         self.assertEqual(self.value(), '47k')
-        self.assertEqual(read(self.binary).metadata['source_version'], 52)
+        self.assertEqual(input_identity(self.binary.read_bytes()).version, 52)
         stamp = Stamp.read(self.binary)
         self.assertEqual(self.export().actions, [])
         self.assertEqual(Stamp.read(self.binary), stamp)
@@ -186,7 +200,7 @@ class GitTests(unittest.TestCase):
         (self.root / CONFIG).write_text(json.dumps(config))
         result = self.export(direction='text', force=True)
         self.assertIn('earlier schema 52', result.warnings[0])
-        self.assertEqual(read(self.binary).metadata['source_version'], 52)
+        self.assertEqual(input_identity(self.binary.read_bytes()).version, 52)
 
     def test_report_level_is_accepted_before_and_after_subcommand(self):
         for arguments in (['--report-level', 'error', 'check'],
@@ -339,7 +353,7 @@ class GitTests(unittest.TestCase):
         state = json.loads((self.repo.state_dir / 'state.json').read_text())
         self.assertIn('design.dch', state['files'])
         (self.root / 'zz-broken.dch').unlink()
-        with patch('apps.diptrace_git.sync.parse', side_effect=AssertionError('unnecessary parse')):
+        with patch('lib.parse', side_effect=AssertionError('unnecessary parse')):
             self.assertEqual(self.export().actions, [])
 
     def test_force_targets_only_named_designs(self):

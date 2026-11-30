@@ -1,19 +1,17 @@
 """Build an editable footprint library without a template file."""
 import argparse
 
-from lib import write
-from lib.pattern import new_library, new_pattern, new_pad
+from lib import pattern, write
 
 
 def build():
-    library = new_library('Example footprints')
-    pattern = library.one('/Library/Patterns').append(new_pattern('Two pads'))
+    library = pattern.new_library('Example footprints')
+    footprint = library.one('/Library/Patterns').add('Pattern', pattern.new_pattern('Two pads'))
     # Shared lengths are three units per millimetre: these centres are 1 mm apart.
     for number, x in (('1', -1.5), ('2', 1.5)):
-        pad = pattern.one('Pads').append(new_pad(number, x=x))
-        pad['SurfacePad'] = True
-        pad['PadShape_New'] = 2  # Rectangle.
-        pad['PadWidth_New'], pad['PadHeight_New'] = 1.8, 2.4
+        pad = footprint.child('Pads').add('Pad', pattern.new_pad(number, x=x))
+        pad.update({'SurfacePad': True, 'PadShape_New': 2,  # Rectangle.
+                    'PadWidth_New': 1.8, 'PadHeight_New': 2.4})
     library.validate()
     return library
 

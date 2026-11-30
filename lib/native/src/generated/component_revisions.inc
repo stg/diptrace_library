@@ -1,0 +1,24 @@
+// Generated from the component revision declarations and binary field gates.
+constexpr int eli_input_versions[] = {23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33};
+constexpr int eli_output_versions[] = {31, 32, 33};
+constexpr int eli_default_output_version = 33;
+constexpr int component_asc_input_versions[] = {31};
+constexpr int component_asc_output_versions[] = {31};
+constexpr std::string_view component_asc_applications[] = {"4.3.0.5", "4.9.5.0", "5.3.5.1"};
+constexpr bool component_asc_current_fields[] = {false, false, true};
+constexpr std::array<int, 2> component_xml_input_families[] = {{4, 3}, {4, 9}, {5, 3}};
+constexpr std::array<int, 4> component_xml_default_input = {4, 3, 0, 5};
+constexpr std::array<int, 4> component_xml_physical_width_since = {5, 3, 5, 0};
+constexpr std::string_view component_xml_write_versions[] = {"4.3.0.5", "4.9.5.0", "5.3.5.1"};
+constexpr std::array<bool, 3> component_xml_features[] = {{false, false, false}, {false, true, false}, {true, true, true}};
+constexpr int eli_unicode_text_since = 24;
+constexpr int eli_catalogues_since = 24;
+constexpr int eli_pin_signal_delay_since = 25;
+constexpr int eli_pad_mask_states_since = 26;
+constexpr int eli_physical_geometry_since = 27;
+constexpr int eli_pin_label_rotation_since = 28;
+constexpr int eli_keep_pins_since = 29;
+constexpr int eli_supplier_details_since = 30;
+constexpr int eli_variable_filename_since = 31;
+constexpr int eli_drawing_pad_links_since = 32;
+constexpr int eli_extended_fonts_since = 33;

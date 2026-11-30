@@ -1,0 +1,575 @@
+Native-core migration
+=====================
+
+Status
+------
+The source checkout and wheel use the C++20 core for all four families and
+all declared binary, ASC and XML profiles. See doc/CPP_API.md and doc/API.md
+for the current interfaces. Corpus acceptance and the independent platform
+build checks are tracked as distinct requirements below.
+
+Implementation notes from the port
+----------------------------------
+The C++20 target provides shared scalar wire
+codecs, compact storage, experimental C++ ownership/field/reference editing,
+shared geometry/text services, native pattern and component authoring catalogues,
+experimental pattern LIB, ASC and XML readers/writers, experimental component
+ELI, ASC and XML input/output, shared footprint binary and streaming XML
+services, and portable CTest checks. The schematic migration includes sheet,
+placement and net-membership authoring. The internal DCH decoder reads placed
+components, drawings, base connectivity, page layouts, title blocks, tables,
+base settings, the embedded library cache, simulation, and the extensions
+through revision 52. Its internal wire reader checks that the input ends at
+the decoded boundary. Wire endpoints, schematic groups, table sheets, title
+cell content, differential pairs, simulation selections, pin and drawing pad
+assignments, internal pad connections, symbol and footprint groups, and local
+dimension attachments bind to model identities. Active cache links follow
+their slot identities while later capacity entries retain their indices.
+Older label choices are
+converted to current settings with the shared text layout service.
+Placed captions project their text and name/reference suffix choices directly
+from current component properties and user-field identities.
+Older schematic imports restore symbol dimensions and placement frames. When
+the file predates the embedded library cache, the reader builds editable
+definitions from placed symbols and their footprints.
+The experimental C++ schematic API reads and writes DCH and ASC from the same
+editable model. Both readers assemble sheets, library definitions, simulation settings,
+connectivity and routes. Their shared route import handles canceled branches
+and normalizes retained geometry. ASC supplies its own wire visibility flags.
+The DCH writer projects the current model through the selected binary revision.
+The ASC writer projects document layout, page views, tables,
+settings, groups, project library paths, connectivity, simulator data and
+sheet drawings directly from that model. It shares saved-key planning and
+reference projections with DCH. Sheet text uses the current text and anchor
+and the destination quarter turn to generate the legacy bounds. Labels follow
+the current net and bus identities. The writer also emits placed symbol
+records and their pins, user fields, model lines, supplier choices and drawings.
+It projects pin membership and hierarchy keys from the model. Automatic captions
+are regenerated from current component settings as a per-symbol output view.
+Placed footprint output calculates its selection frame and compatibility
+geometry from current physical pads, drawings and holes. It streams the
+current geometry and local references without changing the model. The ASC
+writer also projects embedded library catalogues, paths, symbol variants,
+shared footprints and cache links. It uses the cache's pad and compatibility
+records while preserving resolved pin assignments. It can compact inactive
+placements, pins, sheet records and local geometry. It plans
+saved ordinals over retained identities and rejects omissions that would break
+live references. Export choices cover the user-field registry, the fallback
+supplier preference and caller-supplied path aliases. The alias selector is
+shared infrastructure. DCH and ASC use the same save-time multipart footprint
+selection and hierarchy link projection. A placed hierarchy pin requires its
+existing connector identity or a unique matching connector designation.
+The C++ ASC interface exposes revision queries and optional export contexts.
+Inactive rows are compacted by default where safe. The C++ DCHXML reader
+loads sheet and display settings, project paths, net classes, ERC settings,
+simulator options, title blocks, standalone tables and groups into that same
+model. Title-cell, table-sheet and table-group links resolve to identities.
+It also reads nets, buses, route geometry, bus connectors, differential pairs,
+simulator selections and sheet drawings. The shared identity binder
+resolves net and bus labels before route modernization. Embedded footprint
+libraries use the shared native resource and geometry decoder. Schematic
+footprints keep their own coordinates, extents and pad identities. Embedded
+symbol variants use the shared library XML vocabulary. Their pins and
+internal pad connections refer to the footprint owned by each definition.
+Active cache links refer to the selected library slots. Placed instances
+keep their own settings, geometry and pin membership. Wires, hierarchy
+connectors and simulator selections resolve to the placed identities.
+The experimental C++ DCHXML writer streams revision-specific settings,
+sheet and title layout, project paths, tables, simulator data, wire topology,
+drawings, embedded libraries and placed components from current records.
+It retains inactive nets, buses, bus connectors and groups where XML expresses
+their state. Export plans share equal projected pad, footprint and symbol
+styles. Ordered cache slots and variants retain their own identities. Instance
+geometry supplies the unrotated symbol styles and the placement supplies its
+own position, orientation, markings and pin overrides. A pin assigned to an
+omitted inactive pad retains an explicitly unavailable public key.
+DCH output applies optional display, path, marking, user-field, supplier and
+compaction choices directly to the current model's output view. The same
+caption projection drives both the base binary records and their extensions.
+The internal PCB binary reader assembles the board outline, viewport, panel
+rails, copper and non-signal layers, linked schematic hierarchy, via styles,
+and routing and clearance rules. A bounded via span and each per-layer rule
+refer to live layer identities. The class
+clearance matrix becomes one record per unordered class pair. Uniform rules
+keep one value, and older length settings become the current rule fields.
+The reader continues through the base placed-component bodies, including
+placement, pad geometry and layer overrides, drawings, holes, dimension
+geometry and 3D transforms. It reads the following base ratlines, nets and
+trace geometry. Ratlines, plane nets, net classes, routing layers and via
+styles bind to current identities. A listed pad receives its assignment from
+its net member. An assigned pad outside that list has one direct assignment.
+Newer files defer membership assembly until their final trace endpoint modes
+are available. The reader also assembles base board drawings, group identities,
+sheet settings, title grids and table content. PCB and schematic share their
+binary grid decoder, with each document family applying its own text and
+reference policies. The PCB reader retains copper boundaries and supplied
+fill independently. Available classifications group fill primitives by
+current region identity, including an explicitly empty classification.
+PCB and schematic share the base dimension-property decoder. The PCB reader
+also assembles display settings, design-rule profiles, per-layer
+rules and the initial result data. Routing width and clearance are writable
+views of the selected default class's current rule. Positional selectors
+needed by later sections stay in parser state. Placement and pour metadata
+includes 3D model units, ratline modes, component and footprint classifications,
+and alternative footprint names. The binary cache directory shares project path,
+category and subfolder decoding with DCH. PCB derives the active selection count
+from editable links. Each link selects an owned slot identity or retains an
+unavailable index. Spare serialized link capacity is discarded. The native
+reader continues through the slot paths and base symbol and footprint variants.
+Cached internal pad pairs and normal-symbol pin assignments bind to physical
+pad identities. Each slot has one pin-assignment footprint when the source
+supplies a physical pad domain. Reordering the variants leaves that selection
+in place. PCB placements and the cache share footprint drawing, hole and
+dimension decoding. The cache body records saved positions for the subsequent
+geometry and attachment extensions. The PCB binary reader also decodes current
+and restorable differential geometry, class phase and neck settings, last-used
+DRC rules, and the fractional viewport. Pair net and class choices and layer
+and via settings are linked to current records. Ordinary net membership uses
+the definitive endpoint modes from the routing extension. The reader also decodes supplied material stacks and
+generates current material defaults when older or empty inputs omit them.
+The material classification follows its referenced copper layer. Length
+policies keep measured connection rows bound to current nets and pads. The
+last active class result is owned by its class, and error flags aggregate from
+retained rows. Saved meander parameters update the existing ordinary,
+separate and differential points. The declarations and revision checks use
+the existing PCB catalogue and capability table. The reader also applies the
+extended pad mask states to placements and cached footprints, loads board mask
+defaults, and binds same-net clearance rules to the current and last-used DRC
+profiles. It applies the fractional X grid and per-placement clearance while
+preserving the independently stored Y grid and explicit zero clearance. The
+revision 47 placement section adds registry and component marking settings,
+full-precision footprint geometry, text, terminals, paste segments and model
+placement. Authored pad pairs and saved connection-policy settings bind to
+current component pads. The reader also assembles board drawing text and vector
+pictures, table and title line spacing, and cached footprint and symbol drawings.
+Cached memberships follow local group identities, with unavailable choices
+represented explicitly where current. The reader consumes display and clearance
+extensions and cached pin-label rotations through revision 48. It decodes
+revision 49 pad/net teardrop settings and supplied polygons. Their copper layers
+and trace selections bind to current identities. The trace modernization stage
+owns cleanup of polygons attached to discarded paths. Revision 50 adds board
+assembly variants, component exclusions, table settings and row sources, panel
+tabs and hole settings, literal picture sources and model pin visibility.
+Assembly and table references follow identities, while supplied unavailable
+selectors remain repairable. Older panels and tables get their current defaults.
+The reader loads supplier details and the distinct placed price/preference
+and table vendor fields. DCH and DIP share the common supplier decoder.
+Resource paths remain literal, with the variable expressions read in their
+respective scopes. The reader validates and discards transient routing-session
+records. It reads the later documentation column titles and the remaining
+binary sections through revision 62, including shielding and fractional font
+properties, and checks exact end of input. Routing modernization discards
+unusable paths and clears their obsolete selections without moving surviving
+geometry. Retained endpoints bind directly to pads, trace points and
+differential routing points. Edits and reordering keep endpoint identity
+and update the projected selectors. Differential segments, paired-pad rows,
+center ranges and separate-trace peers use the same identities. Unavailable
+range points remain explicit, repairable selections. Import regenerates
+automatic paired-pad members for the established compatibility cases and
+reconnects the corresponding segment ends. Board and footprint dimensions
+follow their current targets. Import clears invalid known attachments,
+removes unusable radius dimensions and retains repairable unavailable
+drawing vertices. Check snapshots bind to current targets and retain supplied
+measurements. Unavailable selections retain any known owning identity.
+Route groups follow their saved group identities. The legacy thermal
+upgrade runs with current placement, net and copper-layer relationships.
+The experimental C++ PCB interface reads DIP into editable records and
+reports the same revision catalogue used to validate the binary header.
+An internal DIP encoder projects the prefix and base electrical sections
+from the same records. It generates outline extents, puts the selected
+default class first and orders each rule table by its referenced layer.
+Placed-pad, group and trace selectors follow current identities. The encoder
+generates compatibility direction and via geometry from current route points
+and selected styles. Placed component output writes the base physical arrays,
+mask choices and current geometry extensions. Inactive boundary records are
+generated in the stream. It derives a compact per-component frame with
+placement compensation and generates connection groups from pad labels and
+authored links. Hierarchy block steps resolve independently of the trailing
+component ID, which is generated from the current component on output.
+The encoder also projects board drawings, vector pictures, groups, titles,
+tables, copper fill and dimensions. DCH and DIP share the binary grid writer.
+The copper-fill projection retains classified and unclassified supplied
+geometry and writes an unfilled boundary when fill is unavailable. Board
+settings use the selected routing rules by layer identity. Saved checks retain
+their measurements and project current, available or unavailable targets.
+PCB output projects placement metadata and embedded libraries. The selected
+pin-assignment footprint determines the receiving definition order in each
+cache slot. That order also governs later masks, geometry, pin directions,
+model settings, supplier identifiers and model paths. Project sections retain
+assembly choices, table memberships, documentation columns, panel settings
+and literal resource paths in their own scopes.
+The encoder projects active and restorable differential pairs, ordinary and
+separate route endpoints, the last DRC profile, layer stack and pad delays,
+saved length results, phase and meander values, and teardrops. Current targets
+supply selectors and authored unavailable pair ranges retain their keys.
+Global marking settings and custom-field rules project alongside placed fields.
+Absent custom-field rules get hidden defaults. A blank placed field name gets
+the current output default without changing its source value.
+The experimental C++ PCB save API composes a complete DIP stream through the
+last revision-specific section. It shares version queries with the encoder.
+The latest revisions write side gaps, net IDs, shield and trace-shield groups,
+picture flips, schematic class synchronization, exact font sizes and mono
+selection, and route loop policy. Earlier targets diagnose omitted choices.
+The optional context supplies display, document and resource choices.
+Legacy component caption choices modernize into current named placements.
+The input context can supply system font measurements for legacy layout.
+The writer materializes missing drawings from current marking settings.
+Generated geometry participates in the saved placement order with authored
+drawings. It is temporary projection data. Corpus fidelity remains in progress.
+The internal PCB XML reader streams board-wide settings and outline geometry
+into the same PCB model. It consumes hierarchy keys and resolves layer-stack,
+plane-net, via-span, allowed-via and per-layer rules against current targets.
+The default class owns the imported routing width and clearance. Its grammar
+and application families come from the shared PCB XML declarations.
+Current and last-used design-rule profiles apply reference-aware per-layer
+clearance and size rules. Uniform profiles and unordered class-pair clearances
+use the same representation as DIP. Inherited class clearances remain unset.
+Board drawings import ordered geometry, text, picture references and supplied
+vector graphics, with current group, layer and net targets. The import removes
+disabled and degenerate drawings and clears unavailable net assignments.
+Copper pours share the graphics reference pass. XML supplies the authored
+boundary, settings and poured state. Fill remains absent until supplied or
+calculated. DIP output writes an unfilled boundary in that case.
+Embedded PCB libraries share the XML symbol, footprint and catalogue decoders.
+Cached variants use the primary footprint's current pad identities. Each
+footprint owns its geometry and local relationships and retains public pad
+keys. Unattached footprints and pad styles are current cache records.
+Ordinary PCB placements install independent typed geometry from their templates.
+The shared construction transaction maps local drawing and dimension links to
+the new pad identities. Centers and side reflections use the current placed
+frame. When a placement changes which fiducials determine the frame, its
+position and fixed markings keep their board positions. Placement paths,
+markings, user fields and basic pad options are imported with the geometry.
+Pad mask and paste overlays use the shared XML vocabulary and keep inherited
+options that the placement omits. Placement flips apply to paste geometry.
+Hidden, blind and thermal layer selections resolve to live copper layers.
+Pad and net teardrop settings preserve their unitless percentages.
+XML initializes static-via pads from placement data, including entries without
+a named template. The selected via style projects circular copper and drill
+sizes into the current model. Physical geometry can reclassify a compound via
+placement before style ownership applies. The current copper stack and style
+span supply the effective blind-layer view and DIP output. Edit-time ownership
+of the layer child rows remains open.
+PCB XML net members resolve to placed pad identities, with the same duplicate
+and consistency checks as DIP. Unlisted assignments use direct pad-to-net
+links. Supplied net teardrops retain ordered polygon geometry and copper-layer
+relationships. Ordinary trace endpoints resolve to live pad and vertex
+identities. Point options, revision-specific phase lengths and supplied
+teardrop selections enter the current model. DIP and XML share route cleanup
+and conditional repair of membership when an ordinary pad endpoint refers to
+an absent placement. Current and archived differential pairs share binary
+binding of pad pairs, segments, center ranges, trace memberships and peers.
+Separate points use their XML revision's width and phase conventions. Automatic
+pad pairing can regenerate missing rows with current net and class rules.
+DIPXML ratlines and length results retain supplied geometry and measurements
+with live pad and net links. Working rules keep independent parameters, and
+class-owned results keep the last supplied snapshot for each active class.
+DIP and DIPXML share current endpoint binding and stale-row cleanup.
+Saved PCB XML design checks use the common target and normalization rules.
+Lengths and teardrops bind through their pre-compaction source keys. Placed
+hole keys are temporary template lookups. Copper masks and unavailable scoped
+check selectors enter the same typed model as DIP.
+PCB XML board dimensions share the binary decoder's attachment and loading
+policy. Source keys locate current pad, drawing, hole and trace targets.
+Live endpoints follow geometry as owners and vertices move. Unavailable
+drawing vertices retain their drawing scope, stale ordinary endpoints detach,
+and radius dimensions with invalid targets are removed. Arrow sizes and font
+widths are decoded in each XML revision's units. Custom layers and groups are
+resolved against current board records.
+PCB XML sheet title grids and standalone tables use the common streaming grid
+parser. Title selections follow current content rows across reordering. PCB
+documentation tables preserve their supplied cells, column and supplier
+settings, and resolve row components and assembly variants by identity. The
+reader applies legacy pickoff, stroke and cell line-spacing conventions at the
+revision boundary. Unavailable positional selections remain repairable.
+Placement hierarchy and internal connections share the DIP and DIPXML import
+rules. The enclosing hierarchy steps select current block identities or retain
+unavailable IDs. The component owns its terminal ID. Assembly exclusions use
+current variant identities. Placed internal connections retain authored pad
+pairs and one policy per connected group. The reader consumes the serialized
+group numbers and ratlines as calculated data.
+Placed component category and classification fields retain their separate names
+and keys in the same editable records used by binary DIP.
+The experimental C++ PCB API reads and writes DIPXML on the same model as DIP.
+Its version queries use the reader and writer declarations. The board writer
+projects geometry and resource settings
+through the shared XML stream. Net classes, class-pair clearances and DRC
+profiles follow the current layer, class and via identities. Output places
+the default class first and preserves inherited pair rules when compatibility
+copies of its width or clearance would replace them on reopening. A separate
+previous DRC profile is written only for revisions that support it. Board
+drawings and pour boundaries stream current geometry. Text and picture
+options use the destination's version conventions. Bare nets can supply the
+current identities for drawing, plane and pour assignments. The XML pour
+projection retains authored boundaries and poured settings. Supplied fill is
+omitted with an informational notice. The shared catalogue writer preserves
+component and pattern categories and nested keys. Working and user length
+policies and class-owned results preserve current class and net selections.
+Ordinary routes stream current point geometry and regenerate trace endpoints,
+layer and via selections and teardrop keys. Revision-specific phase units
+retain the distinction between an unavailable value and zero. Static via
+placements may use the current style to supply their implicit geometry.
+One placed-pad address drives the placement, net membership, trace endpoints,
+ratlines and length results. The placement writes pad mask, paste and thermal
+choices and derives blind exclusions from the current style's layer span.
+Global thermal overrides use the unassigned layer selector.
+Ordinary placements and nondefault metadata on style-owned via placements use
+explicit templates through the shared footprint writer. Board positions and
+resolved attachments survive changes to the destination's placement frame.
+Placed pads, drawings, holes and dimensions load local group values from
+the template. Export assigns consecutive template keys to shared memberships.
+It reports single-member omissions and retains the source model. Reconstructable
+groups on templates consumed by a placement are regenerated from the placement.
+Independent cached footprints stream their own coordinates and group identities.
+Independently named pad styles keep their names and remain outside generated
+style sharing. The PCB cached-symbol writer shares pin, drawing and simulation
+serialization with component XML. It uses the selected primary footprint for
+pin keys across variants and each owning footprint for its internal pad pairs.
+Definitions and their paths keep their own scope. Export allocates missing
+named catalogue entries in the cached symbol and physical definition scopes
+while preserving declared and unavailable keys. Local dimension selectors
+use the containing footprint's address. Differential output writes
+active and archived pairs, current pad and route keys, segment ends, center
+ranges and side geometry. DIP and DIPXML share ordinary trace membership and
+separate-peer projections. DIPXML uses revision-specific units for separate
+widths and omits reconstructable separate phase values with information.
+The shared XML title writer handles populated PCB sheet grids. It projects cell
+references from their current field positions and applies the destination's
+title-font options without editing the source.
+Documentation tables reuse grid and text projection. Row and auto-update
+selectors follow current component and assembly-variant identities.
+Board dimensions write placed pad, drawing and hole attachments using the
+same physical keys as their footprint templates. Scoped unavailable drawing
+vertices preserve their own selectors. An omitted calculated marking leaves
+its dimension endpoint coordinates available as an unattached point.
+Saved design checks stream their measurements, target and qualification
+selectors, and copper-layer masks. Physical targets use the same emitted
+pad and hole keys as their owning footprints. The XML reader requires named
+rule and class keys to exist, so the writer rejects unaddressable qualifications.
+The board coverage guard checks for unhandled fields or child sections.
+The PCB ASC resource and settings stage uses the common streaming cursor and
+direct writer. It loads the display unit, viewport, outline, panel tab layout,
+sheet/display settings, markings, named assembly variants, and connectivity
+and design-rule settings. Copper and custom layers, via spans, stack materials,
+hierarchy declarations, class pairs and per-layer rule rows use the shared PCB
+model. Plane-net and class choices in bare net records bind to live identities.
+Routing width and clearance follow the default class. Placed components
+share the footprint frame, pad-default validation and relationship rules
+with the other PCB adapters. ASC placement output derives pad, variant,
+copper-layer and group selectors from the current records. Net membership
+and explicit pad pairs remain links to current pad identities.
+Placed dimensions share the binary adapter's local attachment rules. Saved
+interior slots resolve to live footprint objects, and current identities
+supply the output selectors. The selected via style remains authoritative
+for the projected pad dimensions used to validate the standard-pad setting.
+Ordinary routed traces, supplied teardrop polygons and ratlines resolve
+through current pad, point, layer, group and via-style identities. Trace cleanup
+and saved net membership recovery reuse the shared PCB rules. Active and archived
+differential pairs use the same segment, separate-trace and point relationships
+as the other PCB adapters. Board drawings retain ordered geometry, text and
+vector picture data. Net, layer and group positions derive from current
+identities. Literal picture paths take precedence over legacy keys. An explicit
+filename table can resolve those keys during output. Copper pours use the
+same boundary and optional fill model as DIP. ASC keeps the poured choice
+when fill is unavailable. Fill primitives and classified regions follow
+live identities, including explicit availability for an empty classification.
+Board dimensions use the common PCB attachment binder and the same physical
+member projection as DIP. They resolve outline, placement and route
+attachments from current identities. Free endpoints use their stored
+coordinates. Board tables load the column-major grid and keep current cell
+text, documentation settings, and relationships to components, assembly
+variants, groups and custom layers. ASC cell text projection is shared with
+schematic tables. Length policies bind saved measurements to current net and
+pad identities. The active class owns its latest supplied results, and the
+main working rule keeps independent parameters. Output regenerates class,
+net and pad selectors and result flags. Saved design checks use the shared PCB
+normalization and numeric target selectors. Explicit scopes preserve target
+identity through reordering. The ASC writer warns and detaches a check target
+whose unavailable selector would bind to an unrelated object or scope in the
+receiving file. The last-used DRC profile is omitted with a warning. Project
+library paths include their literal and variable forms. The embedded cache
+directory retains catalogue keys, subfolders and slot paths. Active
+selections follow slot identity. ASC output writes the active entries.
+The cache reader owns the primary physical footprint once per slot. Symbol
+variants share its pad identities. Footprint members bind to local groups
+and attachments using their import-time positions. The writer generates
+boundary rows and positions from current data. A slot's pin-assignment
+footprint takes precedence, symbol order is retained, and independent
+footprints and datasheets outside ASC's scope are reported. The PCB ASC
+reader, writer and revision queries are exposed through the experimental
+C++ PCB API. The common C++ and experimental Python entry points dispatch all
+four families from file declarations, share the native model and reports, and
+accept a shared text layout profile. Both provide named path selection and
+typed filters over the ownership tree. Live RefDes views cover placed schematic
+and PCB records. The Python extension can configure the optional portable font
+provider with explicit files and bounded caches.
+Measurement views over native records use declared lengths and areas, support
+atomic edits and apply the same unit projection to selector criteria.
+Use end-to-end measurements for speed claims about the native core.
+
+Purpose and boundary
+--------------------
+Move authoritative document data, ownership, relationships, editing policy and
+format adapters into a compact C++20 core with a usable public C++ editing API.
+Python provides familiar editing and inspection interfaces over those same
+operations, without keeping another complete Python model.
+All four families are in scope: schematic, PCB, component and pattern.
+Preserve supported data, meaningful identities/order, version gates, reports,
+optional contexts and ordinary-edit consistency. High-level routing, wire
+following, copper calculation and external-library discovery remain separate.
+
+Correct conversion follows from a complete current model and correct adapters.
+Do not retain source payloads, old geometry, spelling or import-history metadata
+to make a conversion pass. Import modernizes; export adapts without changing the
+source design. Improve irrelevant rounding quirks rather than reproducing them;
+measure the difference and prove repeated stability.
+
+Storage direction
+-----------------
+Use compact typed records and dense storage pools. Field layouts/schema metadata
+are shared rather than repeated per object. Store primitive numeric facts directly;
+use packed implementation state for optional absence/null and boolean values.
+Strings, variable arrays and geometry have separate owned storage. The final
+choice between specialized structs and schema-addressed layouts is measured on
+real record populations, not assumed uniform for every record kind.
+
+Small point records and empty structural collections deserve special attention.
+A logical empty collection or scalar field does not inherently require an
+independent heap allocation. Preserve observable ownership, optional presence,
+ordering and handle lifecycle when exposing such structures as views.
+
+Keep stable handles through pool relocation, edits and collection reordering.
+Removed/recreated records or fields must not accidentally reuse a retained
+handle's identity. Python wrappers are created when accessed; weak wrapper caches
+must not retain every imported record. Detached and copied objects remain real
+editable data with the existing ownership/reference semantics.
+
+Use private indexes where they earn their memory: symbol/key lookups, incoming
+and outgoing references, dependency users and selected collection positions.
+They are derived state, not fields visible through the access model or serializers.
+Measure their storage separately. Avoid a hash table on every leaf, unbounded
+global interning and eagerly duplicated reverse projections.
+
+Editing and reflection
+----------------------
+The C++ API is a supported user interface, not a private binding implementation.
+It provides load/save, traversal/search, named and typed value access, optional
+presence/deletion, reference-aware mutation, ownership operations, copy/move/clone,
+validation, contexts and structured reports without Python. Keep its ownership,
+stable-handle and borrowed-view lifetimes explicit. Offer documented interfaces
+instead of requiring callers to manipulate pool offsets or serialized indices.
+Independent C++ examples/tests and equivalent C++/Python editing scenarios are
+required deliverables. Python customization callbacks must not be required for
+ordinary C++ editing, reference coherence or conversion.
+
+Maintain atomic preflight/commit boundaries. Validate affected changes and update
+their ownership, references and dependencies incrementally; ordinary callers do
+not rebuild the design. Whole-document cloning is not an ordinary scalar edit.
+Shared records/rules remain shared where domain constraints agree.
+
+Preserve named bracket/get/set access, queries, presence/deletion, unit views,
+reflection, cloning, copy/move and explicit unresolved selections. Current ASC/XML
+names remain useful interface vocabulary; native structures need not resemble
+those serializations. API improvements are allowed when justified and documented.
+Native path/equality filtering should avoid a Python call for every candidate;
+caller-supplied Python predicates can keep their explicit callback boundary.
+
+Keep one schema/version authority. Existing Python definitions are the migration
+oracle; avoid separately maintained handwritten copies of all definitions. Native
+reflection must eventually describe the same definitions used by native storage,
+validation and adapters. Pure syntax inspection remains a separate API view.
+
+Numeric facts remain one authoritative value. Binary64 is the starting real type;
+IDs, enums and flags retain discrete types. Do not introduce exact-decimal storage
+or a second numeric copy merely for round trips. Keep Python unit/angle behavior
+compatible during cutover. Any internal-unit change must first pass precision,
+sentinel, quantization and repeated-conversion checks.
+
+Native I/O
+----------
+The common C++ byte API selects readers by file content and writers by the
+current model family. Adapter-specific contexts can be supplied directly.
+Common diagnostics and version settings apply to the single operation.
+Capability queries use the codec revision declarations and retain all writer
+schemas for an ambiguous XML version declaration. Unicode ASC output uses
+UTF-8 with a byte order mark, with Windows-1252 as the default ASC encoding.
+
+Decode directly into native records with controlled bulk construction, followed
+by complete domain/reference validation. Import must not invoke public editing
+transactions or cross the Python boundary for each field. Binary, ASC and XML
+readers/writers, normalization and version adaptation are part of the migration;
+a compiled scalar decoder alone is insufficient.
+
+Write through native output sinks/projections. Use a const source model and small
+destination overlays where possible, sharing unchanged geometry. Do not rebuild
+an editable syntax tree or clone the whole document solely to emit bytes. Explicit
+project/source-inspection operations may still request materialized trees.
+Keep strict failures for unknown meaningful mappings and invalid output.
+
+Python and portability
+----------------------
+The core must build without Python headers or an operating-system API. Python
+bindings are a separate target, initially evaluating nanobind with CMake and a
+portable Python packaging backend. They convert at the operation boundary and
+create views on demand. Core records must not store PyObject values.
+
+Use GCC with MSYS2 UCRT64 for Windows development and CI. Compile the core and
+its bindings with the same C++ toolchain within each build. Verify Windows wheels
+by installing and exercising them in a regular CPython environment without a
+compiler on the test PATH. Include the required runtime libraries in packaging.
+
+Use fixed-width integers, explicit file endianness and explicit string encodings;
+never serialize native structs, wchar_t or compiler padding. The CMake/CTest
+configuration targets Windows, Linux and macOS from the beginning. Configured CI
+is not evidence that a platform has passed until that runner actually executes.
+Keep build tools and generated artifacts outside the model and source tree.
+
+System-font measurement should use one portable implementation, initially
+FreeType with HarfBuzz for font metrics and shaping. Existing vector-font metrics
+remain a distinct self-contained service. Equal results require the same font
+files and explicit sizing/hinting/layout settings. Font discovery may use small
+platform adapters or explicit file paths. No desktop DPI or OS text renderer
+should silently select different measurements. Derived measurement caches stay
+bounded and separate from authored data. Missing-font/fallback policy remains
+explicit; font files and earlier measurements are not preservation metadata.
+
+Migration and acceptance
+------------------------
+1. Pin a current four-family performance/fidelity baseline and public API contracts.
+2. Prove native record storage, handles and references against representative data.
+3. Complete a real native read/edit/write path, including normal model validation.
+   Start with the standalone physical family, then reuse it for components;
+   migrate schematic/PCB together where their shared infrastructure benefits.
+4. Port remaining formats, versions, rules and projections. Retain the released
+   Python implementation as a development oracle, not a mirrored production model.
+5. Run full applicable API/application checks, canonical comparisons and repeated
+   geometry/reference stability checks; measure each family's large import/export
+   time, retained model memory, peak memory, indexes, wrappers and debug overhead.
+   The complete applicable private corpus is a completion gate across all four
+   families and their supported formats/versions, including the component/pattern
+   corpus beyond the earlier representative Python checks. Do not close this gate
+   on a small sample. Existing schematic/PCB full-run evidence belongs to its
+   original Python code and cannot validate native code retroactively.
+   Exercise a standalone C++ checker with no Python runtime/fallback, then validate
+   Python bindings over the same core. Check meaningful typed data, geometry,
+   relationships, canonical comparisons and repeat stability, not execution/count
+   equality alone. Known corrupt and unsupported cases retain explicit expected
+   rejection classifications rather than being repaired or silently omitted.
+   Checkpoints must bind results to exact inputs, code and configurations; resume
+   verified completed cases, and invalidate affected evidence after corrections.
+6. Cut over only with complete declared behavior. Retire superseded active code;
+   do not leave missing native paths hidden behind automatic fallbacks.
+
+Aim for an order-of-magnitude improvement on substantial conversion workloads
+and materially lower model memory. Treat the numbers as measurements to achieve,
+not a promise inferred from using C++. Compare like-for-like work before claiming
+parity with, or improvement over, the canonical editor. Editing, correctness,
+portability and nonaccumulating conversion stability remain acceptance requirements.
+Usable documented C++ and Python APIs and completed full-corpus acceptance are
+required alongside the performance results.
+
+Dependency references
+---------------------
+https://harfbuzz.github.io/integration-freetype.html
+https://freetype.org/freetype2/docs/glyphs/glyphs-3.html
+https://nanobind.readthedocs.io/en/latest/building.html

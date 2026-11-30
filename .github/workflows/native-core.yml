@@ -1,0 +1,197 @@
+name: Native core
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - CMakeLists.txt
+      - apps/**
+      - lib/**
+      - examples/**
+      - pyproject.toml
+      - .github/workflows/native-core.yml
+  pull_request:
+    paths:
+      - CMakeLists.txt
+      - apps/**
+      - lib/**
+      - examples/**
+      - pyproject.toml
+      - .github/workflows/native-core.yml
+
+permissions:
+  contents: read
+
+jobs:
+  core:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            compiler: g++
+            shell: bash
+          - os: windows-latest
+            compiler: g++
+            shell: msys2 {0}
+          - os: macos-26
+            compiler: clang++
+            shell: bash
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: msys2/setup-msys2@v2
+        if: runner.os == 'Windows'
+        with:
+          msystem: UCRT64
+          update: true
+          pacboy: gcc:p cmake:p ninja:p
+      - uses: actions/setup-python@v7
+        if: runner.os == 'macOS'
+        with:
+          python-version: '3.12'
+      - name: Set macOS deployment target
+        if: runner.os == 'macOS'
+        # The floating-point overloads of std::from_chars require macOS 26 in Apple's libc++.
+        run: echo 'MACOSX_DEPLOYMENT_TARGET=26.0' >> "$GITHUB_ENV"
+      - name: Install macOS build dependencies
+        if: runner.os == 'macOS'
+        run: |
+          python -m pip install 'nanobind>=3.1' 'scikit-build-core>=0.11' delocate
+      - name: Build static font dependencies on macOS
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          work="$PWD/build/font-dependencies"
+          prefix="$work/install"
+
+          fetch() {
+            local source="$1" url="$2" digest="$3"
+            mkdir -p "$work/$source"
+            curl --fail --silent --show-error --location --retry 3 "$url" -o "$work/$source.tar.gz"
+            printf '%s  %s\n' "$digest" "$work/$source.tar.gz" | shasum -a 256 -c -
+            tar -xzf "$work/$source.tar.gz" -C "$work/$source" --strip-components=1
+          }
+
+          fetch freetype https://codeload.github.com/freetype/freetype/tar.gz/refs/tags/VER-2-15-0 \
+            87c7f1f8699b91e89f773f7dcfa505b044e1dae67f62a55d4e29c3afdcac4fb8
+          fetch harfbuzz https://codeload.github.com/harfbuzz/harfbuzz/tar.gz/refs/tags/10.2.0 \
+            11749926914fd488e08e744538f19329332487a6243eec39ef3c63efa154a578
+
+          options=(-G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF
+            -DCMAKE_POSITION_INDEPENDENT_CODE=ON "-DCMAKE_INSTALL_PREFIX=$prefix"
+            -DCMAKE_INSTALL_LIBDIR=lib -DCMAKE_INSTALL_INCLUDEDIR=include)
+          cmake -S "$work/freetype" -B "$work/freetype-build" "${options[@]}" \
+            -DFT_DISABLE_ZLIB=ON -DFT_DISABLE_BZIP2=ON -DFT_DISABLE_PNG=ON \
+            -DFT_DISABLE_HARFBUZZ=ON -DFT_DISABLE_BROTLI=ON -DFT_DISABLE_HVF=ON
+          cmake --build "$work/freetype-build" --target install --parallel 2
+          cmake -S "$work/harfbuzz" -B "$work/harfbuzz-build" "${options[@]}" \
+            "-DCMAKE_PREFIX_PATH=$prefix" -DHB_HAVE_FREETYPE=ON -DHB_HAVE_CORETEXT=OFF \
+            -DHB_BUILD_SUBSET=OFF -DHB_BUILD_UTILS=OFF
+          cmake --build "$work/harfbuzz-build" --target install --parallel 2
+          printf 'DIPTRACE_FONT_PREFIX=%s\n' "$prefix" >> "$GITHUB_ENV"
+      - name: Build and test
+        run: |
+          set -e
+          options=(-DBUILD_TESTING=ON -DDIPTRACE_BUILD_EXAMPLES=ON -DCMAKE_BUILD_TYPE=Release)
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            options+=(
+              -DDIPTRACE_BUILD_PYTHON=ON
+              -DDIPTRACE_SYSTEM_FONTS=ON
+              "-DPython_EXECUTABLE=$(command -v python)"
+              "-Dnanobind_DIR=$(python -m nanobind --cmake_dir)"
+              "-DCMAKE_PREFIX_PATH=$DIPTRACE_FONT_PREFIX"
+            )
+          fi
+          cmake -S . -B build -G Ninja -DCMAKE_CXX_COMPILER=${{ matrix.compiler }} "${options[@]}"
+          cmake --build build --parallel 2
+          ctest --test-dir build --output-on-failure --no-tests=error
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            build/lib/native/diptrace_font_service_tests --font \
+              build/font-dependencies/harfbuzz/test/api/fonts/NotoSans-Bold.ttf
+          fi
+      - name: Check the installed C++ package
+        run: |
+          set -e
+          prefix="$PWD/build/sdk"
+          cmake --install build --prefix "$prefix" --component Unspecified
+          cmake -S lib/native/tests/installed -B build/sdk-consumer -G Ninja \
+            -DCMAKE_CXX_COMPILER=${{ matrix.compiler }} -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PREFIX_PATH=$prefix"
+          cmake --build build/sdk-consumer
+          ctest --test-dir build/sdk-consumer --output-on-failure --no-tests=error
+      - name: Check the installed C++ font package
+        if: runner.os == 'macOS'
+        run: |
+          set -e
+          prefixes="$PWD/build/sdk;$DIPTRACE_FONT_PREFIX"
+          cmake -S lib/native/tests/installed -B build/sdk-font-consumer -G Ninja \
+            -DCMAKE_CXX_COMPILER=${{ matrix.compiler }} -DCMAKE_BUILD_TYPE=Release \
+            "-DCMAKE_PREFIX_PATH=$prefixes" -DCHECK_FONTS=ON
+          cmake --build build/sdk-font-consumer
+          ctest --test-dir build/sdk-font-consumer --output-on-failure --no-tests=error
+      - name: Check the installed native Python wheel
+        if: runner.os == 'macOS'
+        env:
+          CMAKE_BUILD_PARALLEL_LEVEL: '2'
+        run: |
+          set -euo pipefail
+          wheel_check="$PWD/build/wheel-check"
+          mkdir -p "$wheel_check"/{wheels,verify,tmp}
+          export TMPDIR="$wheel_check/tmp"
+          python -m pip wheel . --no-build-isolation --no-deps --wheel-dir "$wheel_check/wheels" \
+            -Ccmake.define.CMAKE_PREFIX_PATH="$DIPTRACE_FONT_PREFIX"
+          wheel=("$wheel_check"/wheels/*.whl)
+          python -I -B - "${wheel[@]}" <<'PY'
+          from pathlib import Path
+          import sys
+          from zipfile import ZipFile
+
+          _, filename = sys.argv
+          with ZipFile(filename) as archive:
+              metadata, = (path for path in archive.namelist() if path.endswith('.dist-info/METADATA'))
+              directory = metadata.removesuffix('METADATA') + 'licenses/'
+              for path in (Path('LICENSE'), *sorted(Path('licenses').glob('*.txt'))):
+                  assert archive.read(directory + path.as_posix()) == path.read_bytes(), path
+          PY
+          python -m venv "$wheel_check/runtime"
+          python_in_wheel="$wheel_check/runtime/bin/python"
+          "$python_in_wheel" -m pip install --no-index --no-deps "${wheel[@]}"
+
+          site=$("$python_in_wheel" -I -c 'import sysconfig; print(sysconfig.get_path("platlib"))')
+          dependencies=$(cd "$site" && delocate-listdeps .)
+          if [[ -n "$dependencies" ]]; then
+            printf 'Non-system wheel dependencies:\n%s\n' "$dependencies" >&2
+            exit 1
+          fi
+
+          cp lib/tests/test_native_api.py "$wheel_check/verify/"
+          export PATH="$wheel_check/runtime/bin:/usr/bin:/bin"
+          unset DYLD_LIBRARY_PATH DYLD_FALLBACK_LIBRARY_PATH DYLD_INSERT_LIBRARIES PYTHONPATH
+          cd "$wheel_check/verify"
+          "$python_in_wheel" -I -B - <<'PY'
+          from pathlib import Path
+          import sys
+          import lib
+          from lib import _diptrace_native
+
+          package = Path(lib.__file__).resolve().parent
+          assert package.is_relative_to(Path(sys.prefix).resolve())
+          assert lib.Document is _diptrace_native.Document
+          assert lib.system_fonts_available
+          assert not (package / 'common' / 'model.py').exists()
+          assert not any((package / family / 'formats').exists()
+                         for family in ('schematic', 'pcb', 'component', 'pattern'))
+          PY
+          "$python_in_wheel" -I -B "$GITHUB_WORKSPACE/lib/bindings/tests/installed.py" "$site" "$PWD"
+          "$python_in_wheel" -I -B -m unittest discover -s . -p test_native_api.py -v
+          for example in "$GITHUB_WORKSPACE"/examples/*/native_edit.py; do
+            "$python_in_wheel" -I -B "$example"
+          done
+          for command in diptrace-convert diptrace-check diptrace-bom diptrace-db git-diptrace; do
+            "$command" --help
+          done

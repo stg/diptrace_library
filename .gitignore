@@ -1,2 +1,14 @@
 __pycache__/
 *.py[cod]
+/build/
+/dist/
+/CMakeUserPresets.json
+/lib/_native*.pyd
+/lib/_native*.so
+/lib/_native*.dylib
+/lib/_diptrace_native*.pyd
+/lib/_diptrace_native*.so
+/lib/_diptrace_native*.dylib
+/lib/libgcc_s_seh-1.dll
+/lib/libstdc++-6.dll
+/lib/libwinpthread-1.dll

@@ -14,9 +14,9 @@ from ..files import Stamp, json_bytes
 from ..locking import internal_commands
 from ..setup import change_selection, install, uninstall
 from ..sync import candidates, synchronize
-from .. import sync as engine
 import lib
 from lib import ConversionNotice
+from apps.common.tests.design_cases import add_item
 
 
 class InstallationTests(unittest.TestCase):
@@ -225,14 +225,14 @@ class InstallationTests(unittest.TestCase):
 
     def test_partial_batch_keeps_diagnostics_from_completed_conversion(self):
         (self.root / 'zz-broken.dch').write_bytes(b'broken input')
-        original = engine.serialize
+        original = lib.serialize
         def with_notice(document, **options):
             options['report'].notices.append(ConversionNotice(
                 rule='test-warning', destination=options['format'],
                 message='completed conversion warning', severity='warning'))
             return original(document, **options)
         errors, output = io.StringIO(), io.StringIO()
-        with patch.object(engine, 'serialize', side_effect=with_notice), redirect_stderr(errors), redirect_stdout(output):
+        with patch.object(lib, 'serialize', side_effect=with_notice), redirect_stderr(errors), redirect_stdout(output):
             self.assertEqual(main(['--repo', str(self.root), 'sync']), 1)
         self.assertIn('completed conversion warning', errors.getvalue())
         self.assertIn('Error:', errors.getvalue())
@@ -240,10 +240,16 @@ class InstallationTests(unittest.TestCase):
         self.assertTrue(self.text.exists())
 
     def test_unavailable_component_and_pattern_families_report_library_identity(self):
-        # Exercise an unavailable adapter explicitly as built-in support grows.
-        available = {family: adapter for family, adapter in lib._FAMILY_ADAPTERS.items()
-                     if family not in ('component', 'pattern')}
-        with patch.dict(lib._FAMILY_ADAPTERS, available, clear=True):
+        capabilities = lib.format_capabilities
+
+        def without_libraries(format, *, family=None):
+            if family in ('component', 'pattern'):
+                error = lib.UnsupportedFileError('unsupported document family')
+                error.family, error.format, error.version, error.reason = family, format, None, 'family'
+                raise error
+            return capabilities(format, family=family)
+
+        with patch.object(lib, 'format_capabilities', side_effect=without_libraries):
             change_selection(self.repo, ['*'], enabled=False)
             for native, family in (('eli', 'component'), ('lib', 'pattern')):
                 source = self.root / ('unavailable.' + native)
@@ -274,7 +280,7 @@ class InstallationTests(unittest.TestCase):
                 change_selection(self.repo, ['*'], enabled=False)
                 change_selection(self.repo, ['*.' + native], enabled=True)
                 document = factory('Examples')
-                document.one(collection).append(item('Example'))
+                add_item(document.one(collection), 'Component' if native == 'eli' else 'Pattern', item('Example'))
                 binary = self.root / ('parts.' + native)
                 text = self.root / (binary.name + '.git.xml')
                 metadata = self.root / (binary.name + '.git.json')
@@ -304,7 +310,7 @@ class InstallationTests(unittest.TestCase):
         text = self.root / ('board.dip.git.' + text_format)
         metadata = self.root / 'board.dip.git.json'
         document = new_document()
-        part = document.one('/Board/Components').append(new_component('Resistor', 'R1'))
+        part = add_item(document.one('/Board/Components'), 'Component', new_component('Resistor', 'R1'))
         part['Value'] = '10k'
         binary.write_bytes(serialize(document, format='dip', version=54, report=ConversionReport()))
         original = self.snapshot(binary)

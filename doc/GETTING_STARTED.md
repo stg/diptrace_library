@@ -13,19 +13,26 @@ If you want a command-line converter rather than a Python API, use the
 
 ## Before you begin
 
-See [requirements](../README.md#requirements) for the tested Python environment
-and tool dependencies.
+Install the [native Python wheel](BUILDING.md#install-a-python-wheel) into your
+Python environment. Start Python from a project folder where you can save a
+few output files. The snippets build on one another in a single session.
 
-Run Python from the repository directory containing `lib/`. The examples below
-use a file named `design.dch` and build on one another in a single session.
+Use your own schematic, or create a small `design.dch` with a connector and a
+named net.
 
-Use your own schematic, or create the small example design from the repository:
+```python
+from lib import schematic, write
 
-```sh
-python -m examples.schematic.create design.dch
+sample = schematic.new_document()
+sheet = sample.one("/Schematic/Pages/Page")
+parts = sample.one("/Schematic/Components")
+connector = parts.add("Part", schematic.new_part(sheet, "Connector", "J1"))
+pin = connector.child("Pins").add("Pin", schematic.new_pin())
+net = sample.one("/Schematic/Nets").add("Net", schematic.new_net("Signal"))
+schematic.assign_net(pin, net)
+write(sample, "design.dch")
 ```
 
-That example contains a connector named `J1`, a pin, a net and a drawing.
 With your own file, replace the filename and component reference as you go.
 
 ## Open the design
@@ -121,17 +128,24 @@ Navigation goes beyond searching for whole components. A component owns its
 pin collection, and a pin can refer to a net:
 
 ```python
+from lib import UnresolvedReference
+
 pins = part.child("Pins").children("Pin")
 for pin in pins:
-    net = pin["Net"]
-    print(pin["StringNumber"], net["Name"] if net is not None else "Unconnected")
+    net = pin.get("Net")
+    if isinstance(net, UnresolvedReference):
+        print(pin["StringNumber"], "Unavailable net", net.selectors)
+    elif net is not None:
+        print(pin["StringNumber"], net["Name"])
+    else:
+        print(pin["StringNumber"], "Unconnected")
 ```
 
 Here `child()` navigates to one owned record or collection, while `children()`
-lists its contents. `pin["Net"]` follows a relationship to another record.
-Assignments to supported relationship fields also maintain the corresponding
-data elsewhere in the design. See [relationships](API.md#relationships) for
-connection editing, and [searching](API.md#searching) for filtering by field values.
+lists its contents. A resolved `Net` field points to the current net record.
+Renaming that net leaves its pin memberships linked to it. See the
+[Python API](API.md) for
+connection editing and filtering by field values.
 
 ## Review conversion notices
 
@@ -154,7 +168,7 @@ exceptions, whether or not a report is attached.
 You can pass the same report to `read()` and several writes to collect a whole
 job's diagnostics. Call `report.clear()` before starting a fresh collection.
 Without a report, warnings use Python's normal warning mechanism.
-The [report reference](API.md#reports) describes notice fields and severity rules.
+See the [report API](API.md#reports) for the available notices and filters.
 
 ## Override output settings when needed
 
@@ -162,31 +176,27 @@ Ordinary conversion uses the design's stored settings and standard defaults.
 An optional context changes choices for one output without changing the design:
 
 ```python
-from lib import ExportContext
+from lib import export_context
 
 write(
     design,
     "in_mils.dchxml",
-    context=ExportContext(units="mil"),
+    context=export_context("dchxml", units="mil"),
 )
 ```
 
 This changes the output's unit representation; it does not rescale your stored
-coordinates. See [configuration](API.md#configuration) for other overrides,
-effective defaults and font measurement.
+coordinates. See [configuration in the Python API](API.md#configuration)
+for other destination options and font measurement.
 
 ## Where to go next
 
 | If you want to… | Read |
 | --- | --- |
 | Understand ownership, identities and automatic consistency | [The model guide](MODEL.md) |
-| Look up a function, method, parameter or exception | [The API reference](API.md) |
+| Look up Python editing and conversion operations | [Python API reference](API.md) |
 | Find a schematic record, field, type or unit | [The schematic catalogue](SCHEMATIC.md) |
 | Work with PCB data | [The PCB guide](PCB_GUIDE.md) and [catalogue](PCB.md) |
-| Start from a complete script | [Creation, editing and conversion examples](../examples/schematic/README.md) |
+| Start from a complete script | [Edit a connector and its linked net](../examples/schematic/native_edit.py) |
+| Work with the same model from C++ | [The C++ editing API](CPP_API.md) |
 | Have a look at functional applications | [Applications](../apps/README.md) |
-
-The API reference also covers [bulk filtering](API.md#searching),
-[RefDes matching and allocation](API.md#reference-designators),
-[copying and removal](API.md#construction-and-ownership), and
-[working with byte buffers](API.md#reading-and-writing).

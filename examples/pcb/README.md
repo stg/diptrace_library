@@ -1,11 +1,19 @@
 # PCB examples
 
-Run these examples from the repository root:
+The [Python example](native_edit.py) renames a copper plane's net and checks
+the link after converting the board. The [C++ example](native_edit.cpp) runs
+the same workflow in the [CMake example build](../../doc/NATIVE_DEVELOPMENT.md).
+
+## Create, edit, and convert a file
+
+Install the [native wheel](../../doc/NATIVE_DEVELOPMENT.md#python-wheel) and
+run the scripts from a directory outside the source checkout. Replace
+`<checkout>` with the path to your copy of the repository.
 
 ```sh
-python -m examples.pcb.create example.dip
-python -m examples.pcb.edit example.dip edited.dip
-python -m examples.pcb.convert edited.dip edited.dipxml
+python "<checkout>/examples/pcb/create.py" example.dip
+python "<checkout>/examples/pcb/edit.py" example.dip edited.dip
+python "<checkout>/examples/pcb/convert.py" edited.dip edited.dipxml
 ```
 
 The same examples accept PCB ASC and DIPXML. The create example supplies its

@@ -48,7 +48,9 @@ Each reference has two comparisons:
 - **model** compares imported data and reference targets in the editable model.
 - **serialized** compares the ASC/XML records and values directly, including
   content the editable model might miss. It ignores indentation, XML attribute
-  order, comments and equivalent numeric spelling; content order remains visible.
+  order, comments and equivalent numeric spelling. It also ignores the value
+  of the fresh `UID32` header token in component and pattern XML. Content order
+  remains visible.
 
 These results are separate from round-trip changes. A documented omission can
 change data when switching formats while still agreeing with DipTrace's export

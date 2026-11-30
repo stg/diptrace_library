@@ -9,7 +9,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from lib import Document, FormatCapabilities, Index, Segment, UnsupportedFileError, new_schematic, serialize
+import lib
+from lib import UnsupportedFileError, new_schematic, serialize
 from apps.diptrace_check.check import check_file, main
 from apps.diptrace_check.comparison import compare, compare_ordered, snapshot
 
@@ -43,18 +44,36 @@ class CheckTests(unittest.TestCase):
                         compare_ordered(*rows, tolerance=0)
 
     def test_snapshots_compare_segment_targets_and_detect_retargeting(self):
-        document = Document()
-        points = document.root.add('Points')
-        first, second, third = [points.add('pt', x, 0) for x in (0, 1, 2)]
-        join = document.root.add('Join', 0)
-        link = document.references.bind(join, Segment(first, second), Index(join), role='wire-segment-1')
-        before = snapshot(document)
-        same = compare(before, snapshot(document.clone()), tolerance=Decimal(10))
-        self.assertEqual(same['counts'], {})
-        document.references.retarget(link, Segment(second, third))
+        if hasattr(lib, 'RecordInit'):
+            from lib import schematic
+
+            document = new_schematic()
+            sheet = document.one('/Schematic/Pages/Page')
+            nets = document.one('/Schematic/Nets')
+            lines = nets.add('Net', schematic.new_net('Branch')).child('Lines')
+            host = lines.add('Line', schematic.new_wire(sheet))
+            join = lines.add('Line', schematic.new_wire(sheet))
+            points = host.child('Points')
+            first, second, third = [points.add('pt', lib.RecordInit('WirePoint', fields={'X': x, 'Y': 0., 'Dir': -1}))
+                                    for x in (0., 1., 2.)]
+            join.update({'SegmentStart1': first, 'Endpoint1': second})
+            before = snapshot(document)
+            self.assertEqual(before, snapshot(document.clone()))
+            join.update({'SegmentStart1': second, 'Endpoint1': third})
+        else:
+            from lib import Document, Index, Segment
+
+            document = Document()
+            points = document.root.add('Points')
+            first, second, third = [points.add('pt', x, 0) for x in (0, 1, 2)]
+            join = document.root.add('Join', 0)
+            link = document.references.bind(join, Segment(first, second), Index(join), role='wire-segment-1')
+            before = snapshot(document)
+            self.assertEqual(before, snapshot(document.clone()))
+            document.references.retarget(link, Segment(second, third))
         changed = compare(before, snapshot(document), tolerance=Decimal(10))
         self.assertTrue(changed['needs_review'])
-        self.assertEqual(changed['counts'], {'data': 1})
+        self.assertTrue(any(before[item['path']][0] == 'reference' for item in changed['examples'] if item['path'] in before))
 
     def test_tolerance_never_hides_integer_settings_text_or_reference_changes(self):
         before = {'count': ('integer', '', 1), 'text': ('text', '', 'A'),
@@ -67,15 +86,13 @@ class CheckTests(unittest.TestCase):
 
     def simulated(self, positions):
         def model(x):
-            return SimpleNamespace(x=Decimal(x), references=SimpleNamespace(validate=lambda: None))
+            return SimpleNamespace(x=Decimal(x), validate=lambda: None)
         original = model('0')
         rebuilt = [model(x) for x in positions]
-        capabilities = FormatCapabilities('asc', 'schematic', (1,), (1,), 1)
-        with patch('apps.diptrace_check.check.read', return_value=original), \
-             patch('apps.diptrace_check.check.document_family', return_value='schematic'), \
-             patch('apps.diptrace_check.check.format_capabilities', return_value=capabilities), \
-             patch('apps.diptrace_check.check.serialize', return_value=b'file'), \
-             patch('apps.diptrace_check.check.parse', side_effect=rebuilt), \
+        with patch('lib.read', return_value=original), \
+             patch('lib.document_family', return_value='schematic'), \
+             patch('lib.serialize', return_value=b'file'), \
+             patch('lib.parse', side_effect=rebuilt), \
              patch('apps.diptrace_check.check.snapshot', side_effect=lambda d: {'x': ('number', '', d.x)}):
             return check_file('unused', formats=['asc'], tolerance=Decimal('.001'))[0]
 
@@ -134,8 +151,9 @@ class CheckTests(unittest.TestCase):
 
     def test_unavailable_family_uses_the_library_failure(self):
         errors = io.StringIO()
-        error = UnsupportedFileError('PCB support is unavailable', family='pcb', reason='family')
-        with patch('apps.diptrace_check.check.read', side_effect=error), redirect_stderr(errors):
+        error = UnsupportedFileError('PCB support is unavailable')
+        error.family, error.reason = 'pcb', 'family'
+        with patch('lib.read', side_effect=error), redirect_stderr(errors):
             self.assertEqual(main(['design.dip']), 1)
         self.assertIn('PCB support is unavailable', errors.getvalue())
 

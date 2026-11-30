@@ -8,8 +8,8 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from lib import ConversionReport, new_schematic, new_symbol, parse, read, serialize
-from lib.pcb.tests.test_dip_output import configured_document
+from lib import ConversionReport, export_context, new_schematic, parse, read, serialize
+from apps.common.tests.design_cases import add_schematic_part, pcb_layout
 from apps.diptrace_check.check import check_file, main
 from apps.diptrace_check.comparison import compare, compare_ordered
 from apps.diptrace_check.reference import source_document, source_rows, source_snapshot
@@ -23,21 +23,20 @@ class ReferenceTests(unittest.TestCase):
 
     def pair(self, family='schematic', format='dchxml', version=52, units='mm'):
         if family == 'schematic':
-            from lib.schematic import ExportContext
             document = new_schematic()
-            part = document.one('/Schematic/Components').append(new_symbol('Resistor', 'R1'))
+            part = add_schematic_part(document, 'Resistor', 'R1')
             part['Value'] = '10k'
             native, native_version = 'dch', 46
         else:
-            from lib.pcb import ExportContext
-            document = configured_document()
+            document = pcb_layout()
             native, native_version = 'dip', 54
         source = self.root / ('source.'+native)
         source.write_bytes(serialize(document, format=native, version=native_version, report=ConversionReport()))
         original = read(source, report=ConversionReport())
         reference = self.root / 'reference.data'  # Content identifies the format.
+        context = export_context(format, family=family, units=units)
         reference.write_bytes(serialize(original, format=format, version=version,
-            context=ExportContext(units=units), report=ConversionReport()))
+                                        context=context, report=ConversionReport()))
         return source, reference
 
     def reference_result(self, source, reference, **options):
@@ -102,7 +101,7 @@ class ReferenceTests(unittest.TestCase):
         def blind_reader(data, **options):
             return parse(data.replace(b' ProbeUnknown="authored"', b''), **options)
 
-        with patch('apps.diptrace_check.reference.parse', side_effect=blind_reader):
+        with patch('lib.parse', side_effect=blind_reader):
             _, comparison = self.reference_result(source, reference, formats=['dchxml'])
         self.assertEqual(comparison['model']['counts'], {})
         self.assertTrue(comparison['serialized']['needs_review'])

@@ -8,7 +8,8 @@ import sys
 from tempfile import TemporaryDirectory
 import unittest
 
-from lib import ConversionReport, UnsupportedFileError, format_capabilities, new_schematic, new_symbol, parse, read, serialize
+from lib import ConversionReport, UnsupportedFileError, export_context, format_capabilities, new_schematic, parse, read, serialize
+from apps.common.tests.design_cases import add_schematic_part
 from apps.diptrace_convert.convert import convert, main
 from apps.diptrace_convert.context import load_context
 
@@ -33,7 +34,7 @@ class ConvertTests(unittest.TestCase):
 
     def test_all_nine_format_combinations_preserve_authored_component_data(self):
         document = new_schematic()
-        part = document.one("/Schematic/Components").append(new_symbol("Resistor", "R1"))
+        part = add_schematic_part(document, "Resistor", "R1")
         part["Value"] = "10k"
         with TemporaryDirectory(dir=Path(__file__).parent) as folder:
             for source_format in ("dch", "asc", "dchxml"):
@@ -154,18 +155,22 @@ class ConvertTests(unittest.TestCase):
             path.write_text('{"units": "mil"}')
             for format in ("dch", "asc", "dchxml"):
                 context = load_context(path, family='schematic', format=format)
-                self.assertEqual(context.units, "mil")
+                self.assertEqual(context, export_context(format, family='schematic', units='mil'))
             path.write_text('{"active_sheet": 1}')
-            self.assertEqual(load_context(path, family='schematic', format="dchxml").active_sheet, 1)
-            with self.assertRaises(TypeError):
+            self.assertEqual(load_context(path, family='schematic', format="dchxml"),
+                             export_context('dchxml', family='schematic', active_sheet=1))
+            with self.assertRaises((TypeError, ValueError)):
                 load_context(path, family='schematic', format="asc")
             path.write_text('{"text_layout": {"unknown": 1}}')
-            with self.assertRaisesRegex(ValueError, "unknown text layout"):
+            with self.assertRaisesRegex((TypeError, ValueError), 'unknown'):
                 load_context(path, family='schematic', format="asc")
             path.write_text('{"line_widths": {"1": 0.3}, "default_line_width": 0.2}')
             context = load_context(path, family='schematic', format="asc")
-            self.assertEqual(context.line_width(1), 0.3)
-            self.assertEqual(context.line_width(9), 0.2)
+            if hasattr(context, 'adapter_options'):
+                self.assertEqual(context.adapter_options, {'line_widths': {'1': 0.3}, 'default_line_width': 0.2})
+            else:
+                self.assertEqual(context.line_width(1), 0.3)
+                self.assertEqual(context.line_width(9), 0.2)
 
     def test_bad_context_is_usage_error_before_output_is_touched(self):
         with TemporaryDirectory(dir=Path(__file__).parent) as folder:

@@ -6,17 +6,16 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from lib import ConversionReport, read, serialize
-from lib.pcb import ExportContext
-from lib.pcb.tests.test_dip_output import configured_document
+from lib import ConversionReport, document_family, export_context, read, serialize
 from apps.common.components import physical_components
+from apps.common.tests.design_cases import pcb_layout
 from apps.diptrace_convert.context import load_context
 from apps.diptrace_convert.convert import convert, main
 
 
 class PcbConverterTests(unittest.TestCase):
     def test_all_nine_pcb_conversions_need_no_context(self):
-        document = configured_document()
+        document = pcb_layout()
         with TemporaryDirectory() as folder:
             root = Path(folder)
             for source_format in ('dip', 'asc', 'dipxml'):
@@ -27,7 +26,7 @@ class PcbConverterTests(unittest.TestCase):
                         target = root/(source_format+'.'+target_format)
                         convert(source, target, report=ConversionReport())
                         rebuilt = read(target, report=ConversionReport())
-                        self.assertEqual(rebuilt.representation, 'pcb')
+                        self.assertEqual(document_family(rebuilt), 'pcb')
                         self.assertEqual(rebuilt.one('/Board/Components/Component')['RefDes'],
                                          document.one('/Board/Components/Component')['RefDes'])
 
@@ -35,7 +34,7 @@ class PcbConverterTests(unittest.TestCase):
         with TemporaryDirectory() as folder:
             root = Path(folder)
             source = root/'input.dip'
-            source.write_bytes(serialize(configured_document(), format='dip', report=ConversionReport()))
+            source.write_bytes(serialize(pcb_layout(), format='dip', report=ConversionReport()))
             settings = root/'settings.json'
             settings.write_text(json.dumps({'units': 'mil'}), encoding='utf-8')
             for target_format in ('asc', 'dipxml'):
@@ -49,14 +48,15 @@ class PcbConverterTests(unittest.TestCase):
         with TemporaryDirectory() as folder:
             path = Path(folder)/'settings.json'
             path.write_text('{"units": "inch"}', encoding='utf-8')
-            self.assertIsInstance(load_context(path, format='dipxml', family='pcb'), ExportContext)
+            self.assertEqual(load_context(path, format='dipxml', family='pcb'),
+                             export_context('dipxml', family='pcb', units='inch'))
             path.write_text('{"line_widths": {"1": 0.3}}', encoding='utf-8')
-            with self.assertRaisesRegex(ValueError, 'schematic ASC'):
+            with self.assertRaisesRegex(ValueError, 'line_widths'):
                 load_context(path, format='asc', family='pcb')
 
     def test_schematic_only_component_tools_reject_other_families(self):
         with self.assertRaisesRegex(ValueError, 'schematic'):
-            list(physical_components(configured_document()))
+            list(physical_components(pcb_layout()))
 
 
 if __name__ == '__main__':

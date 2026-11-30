@@ -1,33 +1,36 @@
 """User-supplied export references, without normalizing away their syntax."""
 import gc
-from dataclasses import dataclass, replace
-from importlib import import_module
+from dataclasses import dataclass
 from pathlib import Path
 
-from lib import Element, format_capabilities, input_identity, parse
-from lib.common import asc, xml
-from lib.common.asc_library import loads_library_bytes
+import lib
+from lib.common import xml
+from lib.common.source_tree import SourceElement
+from lib.source_syntax import load_text_source
 from apps.common.cli import PROCESSING_ERRORS
 from .comparison import compare, compare_ordered, snapshot
 
 
 def source_document(data, *, format, family, retain_source=False):
     """Retain unknown fields and ordered values, without unused spelling spans."""
-    if format == 'asc':
-        reader = loads_library_bytes if family in ('pattern', 'component') else asc.loads_bytes
-        return reader(data, retain_source=retain_source)
-    dialect = import_module(f'lib.{family}.formats.{format}.syntax').DIALECT
-    return xml.loads(data, dialect=replace(dialect, representation='xml'), retain_source=retain_source)
+    return load_text_source(data, format=format, family=family, retain_source=retain_source)
 
 
-def _node_facts(node, path):
+def _library_save_token(document):
+    if document.metadata.get('source_format') in ('elixml', 'libxml'):
+        library = document.root.one('Library')
+        return next((node for node in library.children('UID32') if xml.syntax_role(node) == 'attribute'), None)
+    return None
+
+
+def _node_facts(node, path, save_token):
     if xml.syntax_role(node) in ('comment', 'instruction'):
         return
     yield path, ('record', '', node.kind)
     content = []
     argument = 0
     for item in node.items:
-        if isinstance(item, Element):
+        if isinstance(item, SourceElement):
             if xml.syntax_role(item) not in ('attribute', 'comment', 'instruction'):
                 content.append(('element', item.kind))
         else:
@@ -37,13 +40,19 @@ def _node_facts(node, path):
     for index, value in enumerate(node.arguments):
         kind = 'serialized-number' if value.kind == 'number' else value.kind
         unit = value.unit or ('serialized units' if value.kind == 'number' else '')
-        yield path+f'/@{index}', (kind, unit, value.value)
+        scalar = value.value
+        # Saving a standalone library can issue a fresh header token. Preserve
+        # its presence and report malformed values or uses elsewhere as usual.
+        if node is save_token and type(scalar) is int and 0 <= scalar <= 0xFFFFFFFF:
+            kind, unit, scalar = 'save-token', '', None
+        yield path+f'/@{index}', (kind, unit, scalar)
 
 
 def source_snapshot(document):
     """Ignore spelling/indentation and attribute order; retain ordered content."""
+    save_token = _library_save_token(document)
     return dict(fact for node in document.root.walk(include_self=True)
-                for fact in _node_facts(node, node.path))
+                for fact in _node_facts(node, node.path, save_token))
 
 
 def source_rows(document):
@@ -53,11 +62,13 @@ def source_rows(document):
     Sorting each node's immediate entries also orders two-digit ordinals and
     argument indices correctly, without building a complete fact dictionary.
     """
+    save_token = _library_save_token(document)
+
     def visit(node, path):
-        entries = [(key, False, fact) for key, fact in _node_facts(node, path)]
+        entries = [(key, False, fact) for key, fact in _node_facts(node, path, save_token)]
         counts = {}
         for child in node.items:
-            if isinstance(child, Element):
+            if isinstance(child, SourceElement):
                 counts[child.kind] = ordinal = counts.get(child.kind, 0)+1
                 child_path = path.rstrip('/')+'/'+child.kind+f'[{ordinal}]'
                 entries.append((child_path, True, child))
@@ -82,15 +93,15 @@ class Reference:
     data: bytes
 
     @classmethod
-    def load(cls, path, *, family, version=None):
+    def load(cls, path, *, family, version=None, api=lib):
         path = Path(path)
         data = path.read_bytes()
-        identity = input_identity(data)
+        identity = api.input_identity(data)
         if identity.family != family:
             raise ValueError(f'{path}: reference family {identity.family!r} differs from {family!r}')
         if identity.format != 'asc' and not (identity.format or '').endswith('xml'):
             raise ValueError(f'{path}: references must be ASC or XML exports')
-        capabilities = format_capabilities(identity.format, family=family)
+        capabilities = api.format_capabilities(identity.format, family=family)
         candidates = capabilities.output_versions_for(identity.version)
         selected = max(candidates) if version is None else capabilities.output_version(version)
         if selected not in candidates:
@@ -113,15 +124,14 @@ class Reference:
         gc.collect()
         return result
 
-    def context(self, family):
+    def context(self, family, *, api=lib):
         # Match the reference's declared display units, without borrowing its
         # design data or substituting it for the supplied source model.
         if self.units is None:
             return None
-        package = import_module('lib.'+family)
-        return package.ExportContext(units=self.units)
+        return api.export_context(self.format, family=family, units=self.units)
 
-    def check(self, generated, *, actual, family, tolerance, source_tolerance, report):
+    def check(self, generated, *, actual, family, tolerance, source_tolerance, report, api=lib):
         expected = source_document(self.data, format=self.format, family=family)
         output = source_document(generated, format=self.format, family=family)
         structure = compare_ordered(source_rows(expected), source_rows(output), tolerance=source_tolerance)
@@ -129,8 +139,8 @@ class Reference:
         gc.collect()
         model, error = None, None
         try:
-            reference = parse(self.data, report=report, label=str(self.path))
-            reference.references.validate()
+            reference = api.parse(self.data, report=report, label=str(self.path))
+            reference.validate()
             model = compare(snapshot(reference), actual, tolerance=tolerance)
         except PROCESSING_ERRORS as failure:
             # Unsupported reference content is itself useful evidence. Keep

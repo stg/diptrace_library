@@ -23,7 +23,7 @@ and pattern libraries.
 
 ## Documents and records
 
-A `Document` owns an ordered tree of `Element` records and a relationship
+A `Document` owns an ordered tree of `Record` objects and a relationship
 graph. A record has a type, named fields and owned child records or collections.
 The tree describes containment; the graph describes links between records.
 
@@ -64,7 +64,7 @@ Fields use Python mapping conventions:
 | `record[name] = value` | Validate and edit; equivalent to `record.set(name, value)`. |
 | `name in record` | Test presence, independently of the value's truthiness. |
 | `del record[name]` | Remove an optional stored field; missing fields raise `KeyError`. |
-| `record.child(name)` | Navigate to an owned child record or collection; return `None` if missing. |
+| `record.child(name, ordinal=0)` | Navigate to one owned child. Raises `IndexError` if it is missing. |
 
 A field value can be a scalar, a tuple or a reference to another record.
 A child collection is navigated with `child()` or a query, rather than read as
@@ -133,7 +133,7 @@ There are three distinct ways to identify something:
 
 | Identifier | Purpose |
 | --- | --- |
-| `uid` | Identify one in-memory record; stable through edits/moves, fresh in clones |
+| Record handle | Identifies one in-memory record through edits and moves. Compare handles with `==`. |
 | Persistent key | Store a meaningful design identity defined by the document family |
 | Position/index | Locate a record in a collection or serialized array; often derived from order |
 
@@ -169,8 +169,8 @@ not a transaction with automatic rollback. Lower-level syntax/adapter operations
 do not replace the named editing API.
 
 `validate()` audits fields, ownership and relationships without changing design
-facts. Advanced `rebuild()` additionally projects compatibility indices; it is
-not a repair operation. Neither invents missing identities.
+facts. Writers generate compatibility indices from the current records and
+their relationships.
 
 Private indexes and caches speed up lookup and incremental maintenance.
 They are implementation state, not additional authored fields, and are not

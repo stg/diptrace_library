@@ -8,7 +8,8 @@ import sys
 from tempfile import TemporaryDirectory
 import unittest
 
-from lib import ConversionReport, new_schematic, new_symbol
+from lib import ConversionReport, new_schematic
+from apps.common.tests.design_cases import add_schematic_part
 from apps.diptrace_bom.build_bom import build_bom, group_bom, main
 from apps.common.components import Component
 
@@ -17,7 +18,6 @@ REPOSITORY = Path(__file__).resolve().parents[3]
 
 def design():
     document = new_schematic()
-    parts = document.one("/Schematic/Components")
     for reference, value, kind, enabled in (
         ("R10", "10k", 0, True),
         ("R2", "10k", 0, True),
@@ -25,7 +25,7 @@ def design():
         ("NET", "", 2, True),
         ("R99", "not populated", 0, False),
     ):
-        part = parts.append(new_symbol("Resistor", reference))
+        part = add_schematic_part(document, "Resistor", reference)
         part["Value"] = value
         part["PartType"] = kind
         part["Enabled"] = enabled
@@ -74,7 +74,7 @@ class BomTests(unittest.TestCase):
 
     def test_csv_preserves_unicode_and_quoted_text(self):
         document = new_schematic()
-        part = document.one("/Schematic/Components").append(new_symbol("Resistor", "R1"))
+        part = add_schematic_part(document, "Resistor", "R1")
         part["Value"] = '10k\u00b5; "precision"'
         part.child("Pattern")["Name"] = "R_0603"
         with TemporaryDirectory(dir=Path(__file__).parent) as folder:

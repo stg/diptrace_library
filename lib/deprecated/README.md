@@ -1,5 +1,9 @@
-# Earlier library attempts
+# Archived implementations
 
-`pre_shared_model/` preserves the earlier decoder experiments and their callers.
-Current applications use `lib/`; the archived implementations are not
-fallback readers or supported application backends.
+- [Python core](python_core/README.md) preserves the last public Python
+  implementation, together with its applications, fixtures and guides.
+- [Before the shared model](pre_shared_model/README.md) preserves the earlier
+  decoder experiments and their callers.
+
+Run an archived implementation from its own directory. For new work, start
+with the [current library](../../README.md).

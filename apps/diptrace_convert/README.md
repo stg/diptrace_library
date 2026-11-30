@@ -41,6 +41,13 @@ Component and pattern libraries share the context described in the
 [library guide](../../doc/LIBRARIES.md#output-choices-and-diagnostics).
 `--windows-fonts` selects the Windows provider for system-font measurements.
 
+The experimental native API uses explicit portable font files. When running
+the converter with that API, set `text_layout.files` to a mapping of DipTrace
+font family names to font paths. A `[path, face_index]` pair selects a face in
+a collection. Use an empty family name for the default font and paths relative
+to your working directory. `dpi` and `font_scale` are optional. The converter
+uses the same layout for import and export.
+
 The app finishes import and serialization before opening its output. Input and
 output must be different files. For general command conventions, diagnostic
 filtering and exit codes, see [the application guide](../README.md#command-output).

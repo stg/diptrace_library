@@ -1,15 +1,16 @@
 """Convert PCB files, optionally selecting units and an output revision."""
 import argparse
+from pathlib import Path
 
-from lib import ConversionReport
-from lib.pcb import ExportContext, read, write
+from lib import ConversionReport, export_context, pcb
 
 
 def convert(source, target, *, version=None, units=None):
     report = ConversionReport()
-    design = read(source, report=report, label='load')
-    write(design, target, version=version, context=ExportContext(units=units),
-          report=report, label='save')
+    design = pcb.read(source, report=report, label='load')
+    kind = Path(target).suffix.lower().lstrip('.')
+    context = export_context(kind, family='pcb', units=units) if units is not None else None
+    pcb.write(design, target, version=version, context=context, report=report, label='save')
     return report
 
 

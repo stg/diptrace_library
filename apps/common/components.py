@@ -2,8 +2,7 @@
 from collections.abc import Iterator
 from dataclasses import dataclass
 
-from lib import document_family
-from lib.common.model import Document
+import lib
 
 Signature = tuple[str, str, str]
 
@@ -20,9 +19,9 @@ class Component:
         return self.name, self.value, self.pattern
 
 
-def physical_components(design: Document) -> Iterator[Component]:
+def physical_components(design, *, api=lib) -> Iterator[Component]:
     """Read enabled physical parts through the public, named-field model API."""
-    if document_family(design) != 'schematic':
+    if api.document_family(design) != 'schematic':
         raise ValueError('component listing expects a schematic document')
     for part in design.select("/Schematic/Components/Part"):
         # Ports and other logical symbols do not identify parts to purchase or
@@ -32,7 +31,7 @@ def physical_components(design: Document) -> Iterator[Component]:
         reference = part["RefDes"].strip()
         if not reference:
             continue
-        pattern = part.child("Pattern")
+        pattern = next(iter(part.children("Pattern")), None)
         yield Component(
             reference=reference,
             name=part["Name"],

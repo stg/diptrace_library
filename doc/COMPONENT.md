@@ -6,7 +6,7 @@ Generated from `component_schema()`. Use this as a lookup reference; start with 
 Normal ELI, component ASC and ELIXML imports share these definitions. Record type names
 identify schemas; owned-child names are the names used in paths. Fields hold
 values, while children hold records or ordered collections. Tuple members are
-named below their field. Reflection returns immutable definitions.
+named below their field. Calculated and forwarded fields are listed separately.
 
 The main hierarchy is `/Library/{Categories,Subfolders,Components}`.
 A component owns its shared descriptions, user fields, supplier data,
@@ -25,30 +25,30 @@ Symbol and footprint angles retain their distinct documented units.
 A symbol template does not impose the placed schematic quarter-turn rule
 on physical pad or 3D geometry.
 
-`Required` concerns field presence; absence differs from a present `None`.
-A listed default is an adapter/construction fallback, not an implicit read of an
-absent field. Constructors also supply initial authoring choices. A dash means
-no schema fallback. Calculated fields have no independently stored value.
-Assignments to stored fields remain subject to relationship constraints.
+`Required` concerns field presence. An absent field and a present `None` are distinct.
+A listed default is an adapter or construction fallback. Constructors can also
+supply initial authoring choices. A dash indicates that the schema supplies no fallback.
+Calculated fields derive their value when read.
+Assignments to stored fields and writable views remain subject to their constraints.
 
-Child cardinalities permit incremental construction; writers enforce complete
+Child cardinalities permit incremental construction. Writers enforce complete
 destination requirements. Collection order determines calculated positions.
-In-memory `uid` is not a persistent file key. Resolved links use target identity;
-unresolved keys and compatibility values are explicit data until resolved.
+In-memory `uid` identifies a record during editing. Resolved links use target identity.
+Unresolved keys and compatibility values remain explicit data until resolved.
 
 For relationship ownership, scope, lifecycle and validation see the
 [model guide](MODEL.md#ownership-and-relationships).
 
 ## Record index
 
-[CatalogCategory](#catalogcategory) · [CatalogSubtype](#catalogsubtype) · [CatalogType](#catalogtype) · [Categories](#categories) · [CategoryType](#categorytype) · [Classifications](#classifications) · [ComponentDocument](#componentdocument) · [ComponentLibrary](#componentlibrary) · [InternalConnections](#internalconnections) · [LibraryClassification](#libraryclassification) · [LibraryClassifications](#libraryclassifications) · [LibraryComponent](#librarycomponent) · [LibraryComponents](#librarycomponents) · [LibraryDimension](#librarydimension) · [LibraryDimensions](#librarydimensions) · [LibraryHole](#libraryhole) · [LibraryHoles](#libraryholes) · [LibraryPad](#librarypad) · [LibraryPads](#librarypads) · [LibraryPart](#librarypart) · [LibraryParts](#libraryparts) · [LibraryPatternDrawing](#librarypatterndrawing) · [LibraryPatternDrawings](#librarypatterndrawings) · [LibraryPin](#librarypin) · [LibraryPins](#librarypins) · [LibrarySubfolder](#librarysubfolder) · [LibrarySymbolDrawing](#librarysymboldrawing) · [LibrarySymbolDrawings](#librarysymboldrawings) · [Model3D](#model3d) · [ModelBody](#modelbody) · [ModelLine](#modelline) · [ModelOffset](#modeloffset) · [ModelRotate](#modelrotate) · [ModelZoom](#modelzoom) · [PadTerminal](#padterminal) · [PasteSegment](#pastesegment) · [PasteSegments](#pastesegments) · [Pattern](#pattern) · [PatternInternalConnection](#patterninternalconnection) · [PatternLocalGroup](#patternlocalgroup) · [PatternLocalGroups](#patternlocalgroups) · [Point](#point) · [Points](#points) · [PossibleName](#possiblename) · [PossibleNames](#possiblenames) · [Prices](#prices) · [Quote](#quote) · [Subfolders](#subfolders) · [Suppliers](#suppliers) · [TextLine](#textline) · [TextLines](#textlines) · [UnresolvedKey](#unresolvedkey) · [UnresolvedKeys](#unresolvedkeys) · [UserField](#userfield) · [UserFields](#userfields)
+[CatalogCategory](#catalogcategory) · [CatalogSubtype](#catalogsubtype) · [CatalogType](#catalogtype) · [Categories](#categories) · [CategoryType](#categorytype) · [Classifications](#classifications) · [ComponentDocument](#componentdocument) · [ComponentLibrary](#componentlibrary) · [InternalConnections](#internalconnections) · [LibraryClassification](#libraryclassification) · [LibraryClassifications](#libraryclassifications) · [LibraryComponent](#librarycomponent) · [LibraryComponents](#librarycomponents) · [LibraryDimension](#librarydimension) · [LibraryDimensions](#librarydimensions) · [LibraryHole](#libraryhole) · [LibraryHoles](#libraryholes) · [LibraryPad](#librarypad) · [LibraryPads](#librarypads) · [LibraryPart](#librarypart) · [LibraryParts](#libraryparts) · [LibraryPatternDrawing](#librarypatterndrawing) · [LibraryPatternDrawings](#librarypatterndrawings) · [LibraryPin](#librarypin) · [LibraryPins](#librarypins) · [LibrarySubfolder](#librarysubfolder) · [LibrarySymbolDrawing](#librarysymboldrawing) · [LibrarySymbolDrawings](#librarysymboldrawings) · [Model3D](#model3d) · [ModelBody](#modelbody) · [ModelLine](#modelline) · [ModelOffset](#modeloffset) · [ModelRotate](#modelrotate) · [ModelZoom](#modelzoom) · [PadTerminal](#padterminal) · [PasteSegment](#pastesegment) · [PasteSegments](#pastesegments) · [Pattern](#pattern) · [PatternInternalConnection](#patterninternalconnection) · [PatternLocalGroup](#patternlocalgroup) · [PatternLocalGroups](#patternlocalgroups) · [Point](#point) · [Points](#points) · [PossibleName](#possiblename) · [PossibleNames](#possiblenames) · [Prices](#prices) · [Quote](#quote) · [Subfolders](#subfolders) · [Suppliers](#suppliers) · [TextLine](#textline) · [TextLines](#textlines) · [UserField](#userfield) · [UserFields](#userfields)
 
 ## CatalogCategory
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
 | Name | text | yes | no | `''` | — | stored |
-| Index | integer | yes | no | `-1` | — | stored; Declared catalog key; independent of collection position. |
+| Index | integer | yes | no | `-1` | — | stored. Declared catalog key; independent of collection position. |
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -59,22 +59,20 @@ For relationship ownership, scope, lifecycle and validation see the
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
 | Name | text | yes | no | `''` | — | stored |
-| Index | integer | yes | no | `-1` | — | stored; Declared catalog key; independent of collection position. |
+| Index | integer | yes | no | `-1` | — | stored. Declared catalog key; independent of collection position. |
 
 ## CatalogType
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
 | Name | text | yes | no | `''` | — | stored |
-| Index | integer | yes | no | `-1` | — | stored; Declared catalog key; independent of collection position. |
+| Index | integer | yes | no | `-1` | — | stored. Declared catalog key; independent of collection position. |
 
 | Child | Record type | Count |
 | --- | --- | --- |
 | Subtype | [CatalogSubtype](#catalogsubtype) | 0..many |
 
 ## Categories
-
-An ordered collection of CatalogCategory records.
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -84,14 +82,12 @@ An ordered collection of CatalogCategory records.
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| Type | text | yes | no | `''` | — | stored; Classification type name. |
-| SubType | text | yes | no | `''` | — | stored; Classification subtype name. |
-| TypeIndex | integer | yes | no | `-1` | — | stored; Declared type key. |
-| SubTypeIndex | integer | yes | no | `-1` | — | stored; Declared subtype key. |
+| Type | text | yes | no | `''` | — | stored. Classification type name. |
+| SubType | text | yes | no | `''` | — | stored. Classification subtype name. |
+| TypeIndex | integer | yes | no | `-1` | — | stored. Declared type key. |
+| SubTypeIndex | integer | yes | no | `-1` | — | stored. Declared subtype key. |
 
 ## Classifications
-
-An ordered collection of CategoryType records.
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -126,16 +122,17 @@ An ordered collection of CategoryType records.
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| Type | text | yes | no | `''` | — | relationship; Classification type name. |
-| SubType | text | yes | no | `''` | — | relationship; Classification subtype name. |
-| TypeIndex | integer | yes | no | `-1` | — | relationship; Declared type key. |
-| SubTypeIndex | integer | yes | no | `-1` | — | relationship; Declared subtype key. |
-| TypeDefinition | reference | no | yes | — | — | relationship; Selected catalogue definition; its declared key and label stay coordinated. |
-| SubTypeDefinition | reference | no | yes | — | — | relationship; Selected catalogue definition; its declared key and label stay coordinated. |
+| TypeDefinition | reference | yes | yes | — | — | relationship to `CatalogType` |
+| SubTypeDefinition | reference | yes | yes | — | — | relationship to `CatalogSubtype` |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Type | writable view |
+| TypeIndex | writable view |
+| SubType | writable view |
+| SubTypeIndex | writable view |
 
 ## LibraryClassifications
-
-An ordered collection of CategoryType records.
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -149,12 +146,15 @@ An ordered collection of CategoryType records.
 | RefDes | text | yes | no | `''` | — | stored |
 | Manufacturer | text | yes | no | `''` | — | stored |
 | Datasheet | text | yes | no | `''` | — | stored |
-| Category | reference | no | yes | — | — | relationship; Selected catalogue definition; its declared key and label stay coordinated. |
-| Component_CategoryName | text | yes | no | `''` | — | relationship |
-| Component_CategoryIndex | integer | yes | no | `-1` | — | relationship |
-| Folder | reference | no | yes | — | — | relationship |
-| SubfolderIndex | integer | no | no | — | — | calculated |
-| UnresolvedSubfolderIndex | integer | no | no | — | — | stored |
+| Folder | reference | yes | yes | — | — | relationship to `LibrarySubfolder` |
+| Category | reference | yes | yes | — | — | relationship to `CatalogCategory` |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| SubfolderIndex | read-only |
+| UnresolvedSubfolderIndex | writable view |
+| Component_CategoryName | writable view |
+| Component_CategoryIndex | writable view |
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -177,14 +177,6 @@ An ordered collection of CategoryType records.
 | Enabled | boolean | yes | no | — | — | stored |
 | Locked | boolean | yes | no | — | — | stored |
 | Type | integer | yes | no | — | — | stored |
-| Connected1 | integer | yes | no | — | — | stored |
-| Object1 | integer | yes | no | — | — | stored |
-| SubObject1 | integer | yes | no | — | — | stored |
-| Point1 | integer | yes | no | — | — | stored |
-| Connected2 | integer | yes | no | — | — | stored |
-| Object2 | integer | yes | no | — | — | stored |
-| SubObject2 | integer | yes | no | — | — | stored |
-| Point2 | integer | yes | no | — | — | stored |
 | Layer | integer | yes | no | — | — | stored |
 | X1 | number | yes | no | — | shared length | stored |
 | Y1 | number | yes | no | — | shared length | stored |
@@ -198,21 +190,34 @@ An ordered collection of CategoryType records.
 | FontName | text | yes | no | — | — | stored |
 | FontSize | number | yes | no | — | font size | stored |
 | FontScale | number | yes | no | — | ratio | stored |
-| FontWidth | number | yes | no | — | shared length | stored; Negative pen/width values are style selections, not physical lengths. |
+| FontWidth | number | yes | no | — | shared length | stored. Units apply only to nonnegative values. |
 | ShowUnits | boolean | yes | no | — | — | stored |
 | Angle | number | yes | no | — | angle | stored |
 | ExternalRadius | number | yes | no | — | selection | stored |
 | PointerMode | integer | yes | no | — | — | stored |
 | PointerText | text | yes | no | — | — | stored |
 | FontMono | boolean | no | no | `False` | — | stored |
-| Index | integer | yes | no | `0` | — | calculated |
-| Group | reference | no | yes | — | — | relationship |
-| GroupId | integer | no | no | — | — | calculated |
-| UnresolvedGroupId | integer | no | no | — | — | stored |
+| Anchor1 | integer | yes | yes | `None` | — | stored. Fixed anchor on a physical attachment. Vertices have their own identity. |
+| Anchor2 | integer | yes | yes | `None` | — | stored. Fixed anchor on a physical attachment. Vertices have their own identity. |
+| Group | reference | yes | yes | — | — | relationship to `PatternLocalGroup` |
+| Attachment1 | reference | yes | yes | — | — | relationship to `LibraryPad`, `LibraryHole`, `LibraryPatternDrawing`, `PadTerminal`, `Point` |
+| AttachmentContainer1 | reference | yes | yes | — | — | relationship to `LibraryPad`, `LibraryPatternDrawing`, `PadTerminal` |
+| Attachment2 | reference | yes | yes | — | — | relationship to `LibraryPad`, `LibraryHole`, `LibraryPatternDrawing`, `PadTerminal`, `Point` |
+| AttachmentContainer2 | reference | yes | yes | — | — | relationship to `LibraryPad`, `LibraryPatternDrawing`, `PadTerminal` |
 
-| Child | Record type | Count |
-| --- | --- | --- |
-| UnresolvedKeys | [UnresolvedKeys](#unresolvedkeys) | 0..1 |
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Index | read-only |
+| GroupId | read-only |
+| UnresolvedGroupId | writable view |
+| Connected1 | read-only |
+| Object1 | read-only |
+| SubObject1 | read-only |
+| Point1 | read-only |
+| Connected2 | read-only |
+| Object2 | read-only |
+| SubObject2 | read-only |
+| Point2 | read-only |
 
 ## LibraryDimensions
 
@@ -228,15 +233,14 @@ An ordered collection of CategoryType records.
 | Locked | boolean | yes | no | `False` | — | stored |
 | X | number | yes | no | `0` | shared length | stored |
 | Y | number | yes | no | `0` | shared length | stored |
-| Diam | number | yes | no | `0` | shared length | stored; Outer diameter. |
-| HoleDiam | number | yes | no | `0` | shared length | stored; Drill diameter. |
-| Group | reference | no | yes | — | — | relationship |
-| GroupId | integer | no | no | — | — | calculated |
-| UnresolvedGroupId | integer | no | no | — | — | stored |
+| Diam | number | yes | no | `0` | shared length | stored. Outer diameter. |
+| HoleDiam | number | yes | no | `0` | shared length | stored. Drill diameter. |
+| Group | reference | yes | yes | — | — | relationship to `PatternLocalGroup` |
 
-| Child | Record type | Count |
-| --- | --- | --- |
-| UnresolvedKeys | [UnresolvedKeys](#unresolvedkeys) | 0..1 |
+| Calculated or forwarded field | Access |
+| --- | --- |
+| GroupId | read-only |
+| UnresolvedGroupId | writable view |
 
 ## LibraryHoles
 
@@ -254,13 +258,13 @@ An ordered collection of CategoryType records.
 | DisableBottomMask | integer | yes | no | — | — | stored |
 | DisableTopPaste | integer | yes | no | — | — | stored |
 | DisableBottomPaste | integer | yes | no | — | — | stored |
-| CustomSwell_New | number | yes | no | — | shared length | stored; Unit-independent selections: -1000. |
-| CustomShrink_New | number | yes | no | — | shared length | stored; Unit-independent selections: -1000. |
+| CustomSwell_New | number | yes | no | — | shared length | stored. Unit-independent selections are -1000. |
+| CustomShrink_New | number | yes | no | — | shared length | stored. Unit-independent selections are -1000. |
 | PadHole | number | yes | no | — | shared length | stored |
 | PadHoleH | number | yes | no | — | shared length | stored |
 | PadHoleType | integer | yes | no | — | — | stored |
 | SurfacePad | boolean | yes | no | — | — | stored |
-| PadShape_New | integer | yes | no | — | — | stored; Pad-shape code: 0 ellipse, 1 obround, 2 rectangle, 3 polygon, 4 D-shape, 5 unnamed, 20 fiducial; other numeric codes remain explicit. |
+| PadShape_New | integer | yes | no | — | — | stored. Pad-shape code: 0 ellipse, 1 obround, 2 rectangle, 3 polygon, 4 D-shape, 5 unnamed, 20 fiducial; other numeric codes remain explicit. |
 | PadAngle | number | yes | no | — | radians | stored |
 | PadShape_X | number | yes | no | — | shared length | stored |
 | PadShape_Y | number | yes | no | — | shared length | stored |
@@ -268,20 +272,23 @@ An ordered collection of CategoryType records.
 | PadWidth_New | number | yes | no | — | shared length | stored |
 | PadHeight_New | number | yes | no | — | shared length | stored |
 | Standard | boolean | yes | no | — | — | stored |
-| PadTerminalCount | integer | no | no | — | — | calculated; Calculated number of current terminal records. |
 | PadMask_Percent | number | yes | no | — | percent | stored |
 | PadMask_EdgeGap | number | yes | no | — | shared length | stored |
 | PadMask_SegmentGap | number | yes | no | — | shared length | stored |
 | PadMask_SegmentSide | number | yes | no | — | shared length | stored |
-| Index | integer | yes | no | `0` | — | calculated |
 | StringNumber | text | yes | no | `''` | — | stored |
 | Name | text | yes | no | `''` | — | stored |
 | X | number | yes | no | `0` | shared length | stored |
 | Y | number | yes | no | `0` | shared length | stored |
-| Id | integer | no | no | — | — | calculated; Current one-based public pad key; references use object identity. |
-| Group | reference | no | yes | — | — | relationship |
-| GroupId | integer | no | no | — | — | calculated |
-| UnresolvedGroupId | integer | no | no | — | — | stored |
+| Group | reference | yes | yes | — | — | relationship to `PatternLocalGroup` |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Index | read-only |
+| Id | read-only |
+| PadTerminalCount | read-only |
+| GroupId | read-only |
+| UnresolvedGroupId | writable view |
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -289,7 +296,6 @@ An ordered collection of CategoryType records.
 | PadMask_BotSegments | [PasteSegments](#pastesegments) | 0..1 |
 | PadPoints_New | [Points](#points) | 0..1 |
 | PadTerminal | [PadTerminal](#padterminal) | 0..many |
-| UnresolvedKeys | [UnresolvedKeys](#unresolvedkeys) | 0..1 |
 
 ## LibraryPads
 
@@ -308,23 +314,26 @@ An ordered collection of CategoryType records.
 | Type | integer | yes | no | — | — | stored |
 | Number1 | integer | yes | no | — | — | stored |
 | Number2 | integer | yes | no | — | — | stored |
-| Width | number | yes | no | — | shared length | stored |
-| Height | number | yes | no | — | shared length | stored |
 | Value | text | no | no | `''` | — | stored |
 | LockProperties | boolean | yes | no | — | — | stored |
 | Origin_X | number | yes | no | — | shared length | stored |
 | Origin_Y | number | yes | no | — | shared length | stored |
 | ModelType | integer | yes | no | — | — | stored |
 | ModelString | text | yes | no | — | — | stored |
-| Verification | tuple | yes | no | `(False, False, False, False, False, False, False)` | — | stored; Seven compatibility verification states in their established order. |
+| Verification | tuple | yes | no | `(False, False, False, False, False, False, False)` | — | stored. Seven compatibility verification states in their established order. |
 | ↳ items | boolean | — | — | — | — | 7 items |
-| Name | text | yes | no | — | — | relationship; Shared component metadata; assigning through a part edits its component. |
-| RefDes | text | yes | no | — | — | relationship; Shared component metadata; assigning through a part edits its component. |
-| Manufacturer | text | yes | no | — | — | relationship; Shared component metadata; assigning through a part edits its component. |
-| Datasheet | text | yes | no | — | — | relationship; Shared component metadata; assigning through a part edits its component. |
-| Component_CategoryName | text | yes | no | — | — | relationship; Shared component metadata; assigning through a part edits its component. |
-| Component_CategoryIndex | integer | yes | no | — | — | relationship; Shared component metadata; assigning through a part edits its component. |
-| SubfolderIndex | integer | yes | no | — | — | relationship; Shared component metadata; assigning through a part edits its component. |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Name | writable view |
+| RefDes | writable view |
+| Manufacturer | writable view |
+| Datasheet | writable view |
+| Component_CategoryName | writable view |
+| Component_CategoryIndex | writable view |
+| SubfolderIndex | writable view |
+| Width | read-only |
+| Height | read-only |
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -350,29 +359,31 @@ An ordered collection of CategoryType records.
 | VectorFont | boolean | no | no | — | — | stored |
 | FontSize | number | no | no | — | font size | stored |
 | FontScale | number | no | no | — | ratio | stored |
-| FontWidth | number | no | no | — | shared length | stored; Negative pen/width values are style selections, not physical lengths. |
+| FontWidth | number | no | no | — | shared length | stored. Units apply only to nonnegative values. |
 | FontMono | boolean | no | no | — | — | stored |
 | TextShow | integer | no | no | — | — | stored |
-| Width | number | no | no | — | shared length | stored; Geometric drawing stroke; text uses FontWidth and has no Width.; Negative pen/width values are style selections, not physical lengths. |
+| Width | number | no | no | — | shared length | stored. Geometric drawing stroke; text uses FontWidth and has no Width. Units apply only to nonnegative values. |
 | TextAngle | number | no | no | — | radians | stored |
 | TextHorz | integer | no | no | — | — | stored |
 | TextVert | integer | no | no | — | — | stored |
 | TextAlign | integer | no | no | — | — | stored |
 | LineSpacing | number | no | no | — | ratio | stored |
 | AllLayers | boolean | yes | no | — | — | stored |
-| Index | integer | yes | no | `0` | — | calculated |
-| Pad | reference | no | yes | — | — | relationship |
-| PadId | integer | no | no | — | — | calculated |
-| UnresolvedPadId | integer | no | no | — | — | stored |
-| Group | reference | no | yes | — | — | relationship |
-| GroupId | integer | no | no | — | — | calculated |
-| UnresolvedGroupId | integer | no | no | — | — | stored |
+| Group | reference | yes | yes | — | — | relationship to `PatternLocalGroup` |
+| Pad | reference | yes | yes | — | — | relationship to `LibraryPad` |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Index | read-only |
+| GroupId | read-only |
+| UnresolvedGroupId | writable view |
+| PadId | read-only |
+| UnresolvedPadId | writable view |
 
 | Child | Record type | Count |
 | --- | --- | --- |
 | Points_New | [Points](#points) | 0..1 |
 | TextLine | [TextLines](#textlines) | 0..1 |
-| UnresolvedKeys | [UnresolvedKeys](#unresolvedkeys) | 0..1 |
 
 ## LibraryPatternDrawings
 
@@ -391,7 +402,7 @@ An ordered collection of CategoryType records.
 | Orientation | integer | yes | no | — | — | stored |
 | Length | number | yes | no | — | shared length | stored |
 | Name | text | yes | no | — | — | stored |
-| StringNumber | text | yes | no | — | — | stored; Authored symbol pin label; independent of the selected physical pad label. |
+| StringNumber | text | yes | no | — | — | stored. Authored symbol pin label; independent of the selected physical pad label. |
 | ShowName | boolean | yes | no | — | — | stored |
 | PinNumXShift | number | yes | no | — | shared length | stored |
 | PinNumYShift | number | yes | no | — | shared length | stored |
@@ -399,26 +410,25 @@ An ordered collection of CategoryType records.
 | PinNameYShift | number | yes | no | — | shared length | stored |
 | ElectricType | integer | yes | no | — | — | stored |
 | NameFontSize | number | yes | no | — | font size | stored |
-| NameFontWidth | number | yes | no | — | shared length | stored; Negative pen/width values are style selections, not physical lengths. |
+| NameFontWidth | number | yes | no | — | shared length | stored. Units apply only to nonnegative values. |
 | NameFontScale | number | yes | no | — | ratio | stored |
-| PinNameRotate | integer | yes | no | — | — | stored; Pin-name orientation choice in the standalone symbol. |
-| PinNumRotate | integer | yes | no | — | — | stored; Pin-number orientation choice in the standalone symbol. |
+| PinNameRotate | integer | yes | no | — | — | stored. Pin-name orientation choice in the standalone symbol. |
+| PinNumRotate | integer | yes | no | — | — | stored. Pin-number orientation choice in the standalone symbol. |
 | NameFontMono | boolean | no | no | `False` | — | stored |
 | SignalDelay | number | no | no | — | delay | stored |
-| Index | integer | yes | no | `0` | — | calculated |
 | X | number | yes | no | `0` | shared length | stored |
 | Y | number | yes | no | `0` | shared length | stored |
-| Pad | reference | no | yes | — | — | relationship |
-| PadId | integer | no | no | — | — | calculated |
-| UnresolvedPadId | integer | no | no | — | — | stored |
-| Number | integer | no | no | — | — | calculated; Calculated pad key; edit Pad to change its identity. |
-| Group | reference | no | yes | — | — | relationship |
-| GroupId | integer | no | no | — | — | calculated |
-| UnresolvedGroupId | integer | no | no | — | — | stored |
+| Group | reference | yes | yes | — | — | relationship to `PatternLocalGroup` |
+| Pad | reference | yes | yes | — | — | relationship to `LibraryPad` |
 
-| Child | Record type | Count |
-| --- | --- | --- |
-| UnresolvedKeys | [UnresolvedKeys](#unresolvedkeys) | 0..1 |
+| Calculated or forwarded field | Access |
+| --- | --- |
+| GroupId | read-only |
+| UnresolvedGroupId | writable view |
+| PadId | read-only |
+| UnresolvedPadId | writable view |
+| Index | read-only |
+| Number | read-only |
 
 ## LibraryPins
 
@@ -440,9 +450,8 @@ An ordered collection of CategoryType records.
 | Type | integer | yes | no | — | — | stored |
 | FontSize | number | no | no | — | font size | stored |
 | FontColor | integer | no | no | — | — | stored |
-| FontType | integer | no | no | — | — | stored; Placement text choice; values20+ follow UserField identity. TextLine remains authored. |
 | FontName | text | no | no | — | — | stored |
-| PenWidth | number | no | no | — | shared length | stored; Geometric drawing stroke; text uses FontWidth and has no PenWidth.; Negative pen/width values are style selections, not physical lengths. |
+| PenWidth | number | no | no | — | shared length | stored. Geometric drawing stroke; text uses FontWidth and has no PenWidth. Units apply only to nonnegative values. |
 | TextAngle | number | no | no | — | radians | stored |
 | TextHorz | integer | no | no | — | — | stored |
 | TextVert | integer | no | no | — | — | stored |
@@ -450,20 +459,23 @@ An ordered collection of CategoryType records.
 | LineSpacing | number | no | no | — | ratio | stored |
 | Locked | boolean | yes | no | — | — | stored |
 | VectorFont | boolean | no | no | — | — | stored |
-| FontWidth | number | no | no | — | shared length | stored; Negative pen/width values are style selections, not physical lengths. |
+| FontWidth | number | no | no | — | shared length | stored. Units apply only to nonnegative values. |
 | FontScale | number | no | no | — | ratio | stored |
 | FontMono | boolean | no | no | — | — | stored |
-| Index | integer | yes | no | `0` | — | calculated |
-| UserField | reference | no | yes | — | — | relationship; Component user field selected for placement; clearing selects literal template text. |
-| Group | reference | no | yes | — | — | relationship |
-| GroupId | integer | no | no | — | — | calculated |
-| UnresolvedGroupId | integer | no | no | — | — | stored |
+| Group | reference | yes | yes | — | — | relationship to `PatternLocalGroup` |
+| UserField | integer or reference | no | no | — | — | relationship to `UserField` |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| GroupId | read-only |
+| UnresolvedGroupId | writable view |
+| Index | read-only |
+| FontType | writable view |
 
 | Child | Record type | Count |
 | --- | --- | --- |
 | Points_New | [Points](#points) | 0..1 |
 | TextLine | [TextLines](#textlines) | 0..1 |
-| UnresolvedKeys | [UnresolvedKeys](#unresolvedkeys) | 0..1 |
 
 ## LibrarySymbolDrawings
 
@@ -495,8 +507,6 @@ An ordered collection of CategoryType records.
 
 ## ModelBody
 
-An ordered collection of ModelLine records.
-
 | Child | Record type | Count |
 | --- | --- | --- |
 | Line | [ModelLine](#modelline) | 0..many |
@@ -511,38 +521,41 @@ An ordered collection of ModelLine records.
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| X | number | yes | no | `0` | shared length | stored; Model offset on this axis. |
-| Y | number | yes | no | `0` | shared length | stored; Model offset on this axis. |
-| Z | number | yes | no | `0` | shared length | stored; Model offset on this axis. |
+| X | number | yes | no | `0` | shared length | stored. Model offset on this axis. |
+| Y | number | yes | no | `0` | shared length | stored. Model offset on this axis. |
+| Z | number | yes | no | `0` | shared length | stored. Model offset on this axis. |
 
 ## ModelRotate
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| X | number | yes | no | `0` | angle | stored; Model rotate on this axis. |
-| Y | number | yes | no | `0` | angle | stored; Model rotate on this axis. |
-| Z | number | yes | no | `0` | angle | stored; Model rotate on this axis. |
+| X | number | yes | no | `0` | angle | stored. Model rotate on this axis. |
+| Y | number | yes | no | `0` | angle | stored. Model rotate on this axis. |
+| Z | number | yes | no | `0` | angle | stored. Model rotate on this axis. |
 
 ## ModelZoom
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| X | number | yes | no | `1` | ratio | stored; Model zoom on this axis. |
-| Y | number | yes | no | `1` | ratio | stored; Model zoom on this axis. |
-| Z | number | yes | no | `1` | ratio | stored; Model zoom on this axis. |
+| X | number | yes | no | `1` | ratio | stored. Model zoom on this axis. |
+| Y | number | yes | no | `1` | ratio | stored. Model zoom on this axis. |
+| Z | number | yes | no | `1` | ratio | stored. Model zoom on this axis. |
 
 ## PadTerminal
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| Index | integer | no | no | — | — | calculated; Current terminal position. |
-| Type | integer\|text | yes | no | `0` | — | stored; Terminal shape code or a public text selection, including empty text. |
-| Angle | number | yes | no | `0` | angle | stored; Unquantized terminal angle in its public field representation. |
+| Type | integer or text | yes | no | `0` | — | stored. Terminal shape code or a public text selection, including empty text. |
+| Angle | number | yes | no | `0` | angle | stored. Unquantized terminal angle in its public field representation. |
 | X | number | yes | no | `0` | shared length | stored |
 | Y | number | yes | no | `0` | shared length | stored |
 | ShapeWidth | number | yes | no | `0` | shared length | stored |
 | ShapeHeight | number | yes | no | `0` | shared length | stored |
 | ShapeCorner | number | yes | no | `0` | percent | stored |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Index | read-only |
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -558,8 +571,6 @@ An ordered collection of ModelLine records.
 | Y2 | number | yes | no | `0` | shared length | stored |
 
 ## PasteSegments
-
-An ordered collection of PasteSegment records.
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -582,8 +593,6 @@ An ordered collection of PasteSegment records.
 | Spacing3 | number | yes | no | — | shared length | stored |
 | LockProperties | boolean | yes | no | — | — | stored |
 | PatternOrientation | number | yes | no | — | orientation | stored |
-| Width | number | yes | no | — | shared length | stored |
-| Height | number | yes | no | — | shared length | stored |
 | OriginCross | boolean | yes | no | — | — | stored |
 | OriginCircle | boolean | yes | no | — | — | stored |
 | OriginCommon | integer | yes | no | — | — | stored |
@@ -599,18 +608,17 @@ An ordered collection of PasteSegment records.
 | PadShape_Y | number | yes | no | — | shared length | stored |
 | PadWidth | number | yes | no | — | shared length | stored |
 | PadHeight | number | yes | no | — | shared length | stored |
-| PadShape | integer | yes | no | — | — | stored; Pad-shape code: 0 ellipse, 1 obround, 2 rectangle, 3 polygon, 4 D-shape, 5 unnamed, 20 fiducial; other numeric codes remain explicit. |
+| PadShape | integer | yes | no | — | — | stored. Pad-shape code: 0 ellipse, 1 obround, 2 rectangle, 3 polygon, 4 D-shape, 5 unnamed, 20 fiducial; other numeric codes remain explicit. |
 | SurfacePad | boolean | yes | no | — | — | stored |
 | PadHole | number | yes | no | — | shared length | stored |
 | PadHoleH | number | yes | no | — | shared length | stored |
 | PadHoleType | integer | yes | no | — | — | stored |
-| PadTerminalCount | integer | no | no | — | — | calculated; Calculated number of current terminal records. |
 | TopMask_State | integer | yes | no | — | — | stored |
 | BotMask_State | integer | yes | no | — | — | stored |
 | TopPaste_State | integer | yes | no | — | — | stored |
 | BotPaste_State | integer | yes | no | — | — | stored |
-| CustomSwell_New | number | yes | no | — | shared length | stored; Unit-independent selections: -1000. |
-| CustomShrink_New | number | yes | no | — | shared length | stored; Unit-independent selections: -1000. |
+| CustomSwell_New | number | yes | no | — | shared length | stored. Unit-independent selections are -1000. |
+| CustomShrink_New | number | yes | no | — | shared length | stored. Unit-independent selections are -1000. |
 | PadMask_Percent | number | yes | no | — | percent | stored |
 | PadMask_EdgeGap | number | yes | no | — | shared length | stored |
 | PadMask_SegmentGap | number | yes | no | — | shared length | stored |
@@ -624,6 +632,12 @@ An ordered collection of PasteSegment records.
 | Sided | boolean | no | no | `False` | — | stored |
 | RefDes | text | no | no | — | — | stored |
 | Name | text | yes | no | `''` | — | stored |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| PadTerminalCount | read-only |
+| Width | read-only |
+| Height | read-only |
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -646,21 +660,27 @@ An ordered collection of PasteSegment records.
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| Pad1 | reference | no | yes | — | — | relationship |
-| X | integer | no | no | — | — | calculated |
-| UnresolvedX | integer | no | no | — | — | stored |
-| Pad2 | reference | no | yes | — | — | relationship |
-| Y | integer | no | no | — | — | calculated |
-| UnresolvedY | integer | no | no | — | — | stored |
+| Pad1 | reference | yes | yes | — | — | relationship to `LibraryPad` |
+| Pad2 | reference | yes | yes | — | — | relationship to `LibraryPad` |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| X | read-only |
+| UnresolvedX | writable view |
+| Y | read-only |
+| UnresolvedY | writable view |
 
 ## PatternLocalGroup
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
 | Enabled | boolean | yes | no | `True` | — | stored |
-| Id | integer | no | no | — | — | calculated; Current local group position. |
-| X | number | no | no | — | shared length | calculated; Calculated centre of the current member-selection envelope. |
-| Y | number | no | no | — | shared length | calculated; Calculated centre of the current member-selection envelope. |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Id | read-only |
+| X | read-only |
+| Y | read-only |
 
 ## PatternLocalGroups
 
@@ -677,8 +697,6 @@ An ordered collection of PasteSegment records.
 
 ## Points
 
-An ordered collection of Point records.
-
 | Child | Record type | Count |
 | --- | --- | --- |
 | pt | [Point](#point) | 0..many |
@@ -691,15 +709,11 @@ An ordered collection of Point records.
 
 ## PossibleNames
 
-An ordered collection of PossibleName records.
-
 | Child | Record type | Count |
 | --- | --- | --- |
 | PossibleName | [PossibleName](#possiblename) | 0..many |
 
 ## Prices
-
-An ordered collection of Quote records.
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -710,11 +724,9 @@ An ordered collection of Quote records.
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
 | Quantity | integer | yes | no | `0` | — | stored |
-| Price | number | yes | no | `0` | currency | stored; Unit price in the supplier currency. |
+| Price | number | yes | no | `0` | currency | stored. Unit price in the supplier currency. |
 
 ## Subfolders
-
-An ordered collection of LibrarySubfolder records.
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -740,42 +752,23 @@ An ordered collection of LibrarySubfolder records.
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| Text | text | yes | no | `''` | — | stored; Literal text, or calculated content while bound to a component field. |
+| Text | text | yes | no | `''` | — | stored. Literal text, or calculated content while bound to a component field. |
 
 ## TextLines
-
-An ordered collection of TextLine records.
 
 | Child | Record type | Count |
 | --- | --- | --- |
 | pt | [TextLine](#textline) | 0..many |
 
-## UnresolvedKey
-
-| Field | Type | Required | Nullable | Default | Unit | Access / meaning |
-| --- | --- | --- | --- | --- | --- | --- |
-| Field | text | yes | no | `''` | — | stored; Name of the unresolved relationship field. |
-| Id | integer | yes | no | `0` | — | stored; Unresolved public target key. |
-
-## UnresolvedKeys
-
-An ordered collection of UnresolvedKey records.
-
-| Child | Record type | Count |
-| --- | --- | --- |
-| Key | [UnresolvedKey](#unresolvedkey) | 0..many |
-
 ## UserField
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| Name | text | yes | no | `''` | — | stored; User-visible field name. |
-| Value | text | yes | no | `''` | — | stored; Field text or link. |
-| Type | integer | yes | no | `0` | — | stored; 0 Text, 1 Link. |
+| Name | text | yes | no | `''` | — | stored. User-visible field name. |
+| Value | text | yes | no | `''` | — | stored. Field text or link. |
+| Type | integer | yes | no | `0` | — | stored. 0 Text, 1 Link. |
 
 ## UserFields
-
-An ordered collection of UserField records.
 
 | Child | Record type | Count |
 | --- | --- | --- |

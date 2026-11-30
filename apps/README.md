@@ -5,6 +5,11 @@ companions in Git, convert formats, find prior component usage and build bills
 of materials. You can also check how the library handles your own designs.
 These tools show a few uses of the library rather than its full API.
 
+[Install the Python wheel](../doc/BUILDING.md#install-a-python-wheel) to use
+`diptrace-convert`, `diptrace-check`, `diptrace-bom`, `diptrace-db` and
+`git-diptrace`. You can also run the commands below from a checkout with the
+native extension built.
+
 ## Designs in Git
 
 `diptrace_git` maintains generated ASC/XML artifacts for ordinary Git commands

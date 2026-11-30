@@ -6,7 +6,7 @@ import csv
 from pathlib import Path
 import re
 
-from lib import ConversionReport, read, split_refdes
+import lib
 from apps.common.components import Component, Signature, physical_components
 from apps.common.cli import Console, PROCESSING_ERRORS, add_report_argument
 from apps.common.paths import require_distinct_paths
@@ -24,7 +24,7 @@ def natural_key(reference: str) -> tuple:
     )
 
 
-def group_bom(components: Iterable[Component]) -> list[dict[str, str]]:
+def group_bom(components: Iterable[Component], *, api=lib) -> list[dict[str, str]]:
     """Group identical parts, retaining the first occurrence of each RefDes."""
     seen_references = set()
     groups: dict[Signature, list[str]] = defaultdict(list)
@@ -32,7 +32,7 @@ def group_bom(components: Iterable[Component]) -> list[dict[str, str]]:
         # A multipart component can occur more than once in a schematic. Count
         # the physical reference once, preserving the first occurrence's facts.
         try:
-            identity = split_refdes(component.reference)
+            identity = api.split_refdes(component.reference)
         except ValueError:
             identity = component.reference
         if identity in seen_references:
@@ -53,10 +53,10 @@ def group_bom(components: Iterable[Component]) -> list[dict[str, str]]:
     return rows
 
 
-def build_bom(path: Path, *, report=None) -> tuple[list[dict[str, str]], bool]:
+def build_bom(path: Path, *, report=None, api=lib) -> tuple[list[dict[str, str]], bool]:
     """Return CSV rows and import completeness through the shared model."""
-    design = read(path, report=report)
-    return group_bom(physical_components(design)), design.complete
+    design = api.read(path, report=report)
+    return group_bom(physical_components(design, api=api), api=api), design.complete
 
 
 def write_bom(path: Path, rows: list[dict[str, str]]) -> None:
@@ -71,7 +71,7 @@ def write_bom(path: Path, rows: list[dict[str, str]]) -> None:
         writer.writerows(rows)
 
 
-def main(argv=None) -> int:
+def main(argv=None, *, api=lib) -> int:
     parser = argparse.ArgumentParser(prog="diptrace_bom", description=__doc__)
     parser.add_argument("input_design", type=Path, help="DCH, ASC or DCHXML schematic")
     parser.add_argument("output_csv", type=Path, help="semicolon-delimited BOM CSV")
@@ -82,11 +82,11 @@ def main(argv=None) -> int:
         require_distinct_paths(args.input_design, args.output_csv)
     except ValueError as error:
         parser.error(str(error))
-    report = ConversionReport()
+    report = api.ConversionReport()
     try:
         # Import and group before opening an existing CSV, so a bad schematic
         # leaves the previous BOM intact.
-        rows, _ = build_bom(args.input_design, report=report)
+        rows, _ = build_bom(args.input_design, report=report, api=api)
         write_bom(args.output_csv, rows)
     except PROCESSING_ERRORS as error:
         return console.failure("BOM export failed", error, report=report)

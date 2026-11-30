@@ -51,8 +51,8 @@ conversions, analyze the data, refactor the implementation and expand the
 regression checks. The result is a library that finally opens up DipTrace files
 to scripts and tools. You can read, edit and write the design data directly,
 without manual exports or having to decode the binary formats yourself.
-Earlier exploratory attempts are preserved as [deprecated history](lib/deprecated/README.md);
-they show some prior approaches that led up to this working implementation.
+Earlier exploratory attempts are preserved as [deprecated history](https://github.com/stg/diptrace_library/tree/master/lib/deprecated).
+They show some prior approaches that led up to this working implementation.
 My collection of hand-written tests, notes and scattered one-off experiments with
 the binary formats will **not** be made public :D
 
@@ -84,7 +84,8 @@ All schematic schemas within the listed ranges are supported, including those
 between the release checkpoints above. Older versions outside these ranges are
 not supported because their behavior has not been verified.
 
-[^1]: XML input coverage extends up to DipTrace 5.3.5.1. See the
+[^1]: XML input covers recognized fields through DipTrace 5.3.5.1. Some exports
+    from that release can still contain fields the reader rejects. See the
     [capability register](references/FORMAT_CAPABILITIES.txt) for field-specific limits.
 
 ### Regenerated binaries
@@ -147,10 +148,10 @@ format conversion and version conversion, with automatic reference maintenance.
 | --- | --- | --- |
 | Binary PCB (`.dip`) | Schemas 31–62 | Schemas 54–62; default 62 |
 | ASCII PCB (`.asc`) | PCB dialect 53 | PCB dialect 53 |
-| XML PCB (`.dipxml`) | DipTrace 4.3, 4.9, 5.2 and 5.3 | Schema targets 54, 58, 60 and 62; default 62 |
+| XML PCB (`.dipxml`) | Recognized fields from DipTrace 4.3, 4.9, 5.2 and 5.3[^1] | Schema targets 54, 58, 60 and 62; default 62 |
 
-Start with [the PCB guide](doc/PCB_GUIDE.md) or the
-[PCB examples](examples/pcb/README.md). The generated [PCB catalogue](doc/PCB.md)
+Start with the [PCB examples](examples/pcb/README.md) or the
+[PCB guide](doc/PCB_GUIDE.md). The generated [PCB catalogue](doc/PCB.md)
 describes every record and field. As with schematics, these are data operations;
 moving components does not route their traces, and editing a pour does not
 calculate its fill.
@@ -170,7 +171,7 @@ references, so reordering or renaming their targets keeps the data coordinated.
 
 Start with [the library guide](doc/LIBRARIES.md), the
 [component catalogue](doc/COMPONENT.md) or the
-[component example](examples/component/create.py). Editing a library reference
+[native component example](examples/component/native_edit.py). Editing a library reference
 does not load another library or replace an attached pattern.
 
 ## Patterns
@@ -188,7 +189,7 @@ edits that setting; it does not redraw the footprint.
 
 See [the library guide](doc/LIBRARIES.md), the
 [pattern catalogue](doc/PATTERN.md) and the
-[pattern example](examples/pattern/create.py).
+[native pattern example](examples/pattern/native_edit.py).
 
 ## Validation
 
@@ -226,15 +227,21 @@ help find bugs or areas that need improvement. If a check fails or reports somet
 unexpected, please [let me know](#bugs-and-contributions) with the report and a
 design you can share.
 
-## Known problems
+## Speed, memory and the native wheel
 
-### Speed and memory
+This was originally written in pure Python (the implementation is still
+available as [deprecated history](https://github.com/stg/diptrace_library/tree/master/lib/deprecated/python_core)), but
+large designs showed the limits of Python even after optimizing field storage
+and building records directly during import. This led to a rewrite of the core
+in C++ over several weeks.
 
-I've reduced storage and conversion overhead substantially, but large designs
-can still be slow and use considerable memory. I think the Python implementation
-is now close to its practical limits. My longer-term goal is a native core for
-importing, exporting and the data model, with a Python layer on top for scripts
-and applications.
+The core is now native, so using it from Python means
+[installing a wheel](doc/BUILDING.md#install-a-python-wheel). I hope you will
+agree that the **17–47× speed increase** and **64–97% reduction in peak memory**
+are worth the extra hassle of a wheel.
+
+In fact, the new binary core can be approximately **1.6–2.9× faster than
+DipTrace itself** on large files ;)
 
 ## Accuracy and responsibility
 
@@ -247,9 +254,14 @@ you produce with it. The library is provided without warranty; see the
 
 ## Requirements
 
-Tested with **CPython 3.12.3 on Windows**. The active library and applications
-use only the Python standard library; no third-party Python packages are needed.
-The Git companion also requires Git installed and available on `PATH`.
+The wheel requires **CPython 3.12 or newer**. I have tested native wheels on
+Windows and GNU Linux with CPython 3.12. The Git companion also requires Git
+installed and available on `PATH`. The build guide covers
+[installing a wheel](doc/BUILDING.md#install-a-python-wheel),
+[building a wheel from source](doc/BUILDING.md#build-a-python-wheel) and
+[building the standalone C++ library](doc/BUILDING.md#build-the-c-library).
+
+Builds with system-font support are based in part on the work of the FreeType Team.
 
 ## Things that use the library
 
@@ -261,11 +273,21 @@ but show only a small part of what the library can do:
 - **[BOM generator](apps/diptrace_bom/README.md):** group components and their reference designators into a CSV.
 - **[Format converter](apps/diptrace_convert/README.md):** convert between formats or output versions.
 
-The [schematic](examples/schematic/README.md) and [PCB examples](examples/pcb/README.md)
-cover creation, inspection/editing and conversion. For your own scripts, start with
-[Getting started](doc/GETTING_STARTED.md) and [the model guide](doc/MODEL.md).
-The [API reference](doc/API.md) covers the supported operations with focused examples;
-the [schematic](doc/SCHEMATIC.md) and [PCB catalogues](doc/PCB.md) list every declared record and field.
+For your own scripts, start with [Getting started](doc/GETTING_STARTED.md),
+the [Python API reference](doc/API.md) and the
+[model guide](doc/MODEL.md). The paired examples exercise the same design
+operations in both languages.
+
+| Design | Python | C++ |
+| --- | --- | --- |
+| Schematic | [Edit a schematic and its net](examples/schematic/native_edit.py) | [Schematic editing](examples/schematic/native_edit.cpp) |
+| PCB layout | [Rename a copper plane's net](examples/pcb/native_edit.py) | [PCB editing](examples/pcb/native_edit.cpp) |
+| Component | [Edit a component with a footprint](examples/component/native_edit.py) | [Component editing](examples/component/native_edit.cpp) |
+| Pattern | [Edit a footprint and its pad](examples/pattern/native_edit.py) | [Pattern editing](examples/pattern/native_edit.cpp) |
+
+The [C++ editing reference](doc/CPP_API.md) explains the native model and
+build integration. The [schematic](doc/SCHEMATIC.md) and [PCB catalogues](doc/PCB.md)
+list every declared record and field.
 
 ## Bugs and contributions
 
@@ -298,4 +320,4 @@ python -m unittest discover -s apps -t .
 ## License
 
 This project is licensed under the [MIT License](LICENSE). Included Unicode data
-retains its [Unicode license](lib/common/text/LICENSE.unicode.txt).
+retains its [Unicode license](licenses/Unicode.txt).

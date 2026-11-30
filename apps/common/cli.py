@@ -3,7 +3,7 @@ import sys
 
 
 LEVELS = {"info": 0, "warning": 1, "error": 2}
-PROCESSING_ERRORS = (OSError, ValueError, TypeError, LookupError, NotImplementedError)
+PROCESSING_ERRORS = (OSError, ValueError, TypeError, LookupError, RuntimeError)
 
 
 def version_argument(value):
@@ -46,11 +46,13 @@ class Console:
 
     def report(self, report, *, include_errors=True):
         for notice in report.notices:
-            if notice.severity == "error" and not include_errors:
+            severity = notice.severity
+            severity = severity if isinstance(severity, str) else severity.name
+            if severity == "error" and not include_errors:
                 continue
             source = notice.label or notice.file
             message = f"{source}: {notice.message}" if source else notice.message
-            self.diagnostic(notice.severity, message)
+            self.diagnostic(severity, message)
 
     def failure(self, action, error, *, report=None):
         # A report's terminal error describes the exception about to be shown.

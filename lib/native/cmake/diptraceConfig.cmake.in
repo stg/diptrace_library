@@ -1,0 +1,23 @@
+@PACKAGE_INIT@
+
+include(CMakeFindDependencyMacro)
+if(@diptrace_bundled_expat@)
+    find_dependency(expat 2.10 CONFIG)
+else()
+    find_dependency(EXPAT 2.10)
+endif()
+
+include("${CMAKE_CURRENT_LIST_DIR}/diptraceCoreTargets.cmake")
+set(diptrace_core_FOUND TRUE)
+
+if(@DIPTRACE_SYSTEM_FONTS@ AND "fonts" IN_LIST diptrace_FIND_COMPONENTS)
+    find_package(Threads QUIET)
+    find_package(Freetype 2.11 QUIET)
+    find_package(harfbuzz CONFIG QUIET)
+    if(TARGET Threads::Threads AND TARGET Freetype::Freetype AND TARGET harfbuzz::harfbuzz)
+        include("${CMAKE_CURRENT_LIST_DIR}/diptraceFontTargets.cmake")
+        set(diptrace_fonts_FOUND TRUE)
+    endif()
+endif()
+
+check_required_components(diptrace)

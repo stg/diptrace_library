@@ -1,7 +1,7 @@
 """Inspect and edit the example design, including identity-based relationships."""
 import argparse
 
-from lib import new_net, new_pin, read, write
+from lib import RecordInit, read, schematic, write
 
 
 def edit(design):
@@ -11,21 +11,26 @@ def edit(design):
     for part in design.select('/Schematic/Components/Part[Value="Signal input"]'):
         part['Value'] = 'Edited input'
     part = design.one('/Schematic/Components/Part[RefDes="J1"]')
-    field = part.child('UserFields').add('UserField')
-    field['Name'], field['Value'] = 'Assembly', 'Fit'
+    field = RecordInit('ComponentUserField', fields={
+        'Name': 'Assembly', 'Value': 'Fit', 'Type': 0,  # Text field
+        'Show': 0, 'Align': 0, 'Horz': 0, 'Vert': 0,
+        'X': 0., 'Y': 0., 'Angle': 0.,
+    })
+    part.child('UserFields').add('UserField', field)
 
     nets = design.one('/Schematic/Nets')
-    alternate = nets.append(new_net('ALTERNATE'))
+    alternate = nets.add('Net', schematic.new_net('ALTERNATE'))
     pin = part.one('Pins/Pin')
-    pin['Net'] = alternate
-    member = design.references.incoming(pin, role='net-member')[0]
-    replacement = part.child('Pins').append(new_pin())
-    replacement['Number'], replacement['StringNumber'] = 2, '2'
-    design.references.retarget(member, replacement)
-    alternate.move_to(nets, 0)  # Membership still names this same net.
+    schematic.assign_net(pin, alternate)
+    member = alternate.one('Parts/pt')
+    replacement = part.child('Pins').add('Pin', schematic.new_pin())
+    replacement.update({'Number': 2, 'StringNumber': '2'})
+    member['Pin'] = replacement
+    alternate.move_to(nets, 'Net', 0)  # Membership still names this same net.
 
     # Copy owned links and geometry; incoming users still refer to the original.
-    drawing = design.copy(design.one('/Schematic/Shapes/Shape'))
+    shapes = design.one('/Schematic/Shapes')
+    drawing = shapes.child('Shape').copy_to(shapes, 'Shape')
     drawing.one('Points_New/pt[1]')['Y'] = 18
     design.validate()
     return design

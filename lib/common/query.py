@@ -4,7 +4,7 @@ from __future__ import annotations
 from decimal import Decimal, InvalidOperation
 from functools import lru_cache
 import re
-from .model import (ELEMENT_NAME)
+from .syntax_values import ELEMENT_NAME
 from .numbers import same_number
 
 

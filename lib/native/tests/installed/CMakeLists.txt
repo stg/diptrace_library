@@ -1,0 +1,22 @@
+cmake_minimum_required(VERSION 3.20)
+project(diptrace_installed_consumer LANGUAGES CXX)
+
+option(CHECK_FONTS "Check the installed optional font target" OFF)
+if(CHECK_FONTS)
+    find_package(diptrace CONFIG REQUIRED COMPONENTS core fonts)
+else()
+    find_package(diptrace CONFIG REQUIRED)
+    if(TARGET diptrace::fonts)
+        message(FATAL_ERROR "Loading the core alone should not load font dependencies")
+    endif()
+endif()
+
+add_executable(diptrace_installed_consumer main.cpp)
+target_link_libraries(diptrace_installed_consumer PRIVATE diptrace::core)
+if(CHECK_FONTS)
+    target_link_libraries(diptrace_installed_consumer PRIVATE diptrace::fonts)
+    target_compile_definitions(diptrace_installed_consumer PRIVATE CHECK_FONTS)
+endif()
+
+enable_testing()
+add_test(NAME diptrace_installed_consumer COMMAND diptrace_installed_consumer)

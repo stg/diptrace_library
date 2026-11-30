@@ -53,6 +53,10 @@ XML is the default. Use `init --text-format asc` for new ASC companions. Existin
 pairs retain the format recorded by their artifact filenames. Keep the library
 checkout and its Python environment available; rerun `init` if they move.
 
+When verifying or regenerating component and pattern XML companions, the tool
+allows a fresh XML header save token. A change to that value alone does not
+rewrite an existing companion.
+
 Selection uses Git pathspecs, evaluated against native filenames relative to the
 repository root. A group can include Git's exclusion magic:
 

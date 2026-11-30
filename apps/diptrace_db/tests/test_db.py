@@ -8,14 +8,15 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from lib import new_schematic, new_symbol
+from lib import new_schematic
+from apps.common.tests.design_cases import add_schematic_part
 from apps.diptrace_db.build_db import build_db, main, read_components
 from apps.diptrace_db.database import assemble_database, cached_files
 
 
 def save_design(path, value="10k"):
     document = new_schematic()
-    part = document.one("/Schematic/Components").append(new_symbol("RES", "R1"))
+    part = add_schematic_part(document, "RES", "R1")
     part["Value"] = value
     part.child("Pattern")["Name"] = "RES_0603"
     path.write_bytes(document.to_dch_bytes())
@@ -27,10 +28,9 @@ class DatabaseTests(unittest.TestCase):
         with TemporaryDirectory(dir=Path(__file__).parent) as folder:
             path = Path(folder) / "input.dch"
             document = save_design(path)
-            parts = document.one("/Schematic/Components")
-            logical = parts.append(new_symbol("Port", "PORT1"))
+            logical = add_schematic_part(document, "Port", "PORT1")
             logical["PartType"] = 2
-            disabled = parts.append(new_symbol("Unused", "R99"))
+            disabled = add_schematic_part(document, "Unused", "R99")
             disabled["Enabled"] = False
             path.write_bytes(document.to_dch_bytes())
 

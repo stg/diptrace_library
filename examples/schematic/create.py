@@ -1,25 +1,23 @@
 """Create component, pin, net and drawing data without a template file."""
 import argparse
 
-from lib import (new_schematic, new_symbol, new_pin, new_net,
-                        new_schematic_shape, write)
+from lib import RecordInit, schematic, write
 
 
 def build():
-    design = new_schematic(sheet_name='Example')
-    part = design.one('/Schematic/Components').append(new_symbol('Connector', 'J1'))
-    part['Value'] = 'Signal input'
-    part['Width'], part['Height'] = 12, 9
-    pin = part.child('Pins').append(new_pin())
-    pin['Number'], pin['StringNumber'] = 1, '1'
-    net = design.one('/Schematic/Nets').append(new_net('SIGNAL'))
-    pin['Net'] = net
+    design = schematic.new_schematic('Example')
+    sheet = design.one('/Schematic/Pages/Page')
+    part = design.one('/Schematic/Components').add('Part', schematic.new_part(sheet, 'Connector', 'J1'))
+    part.update({'Value': 'Signal input', 'Width': 12, 'Height': 9})
+    pin = part.child('Pins').add('Pin', schematic.new_pin())
+    pin.update({'Number': 1, 'StringNumber': '1'})
+    net = design.one('/Schematic/Nets').add('Net', schematic.new_net('SIGNAL'))
+    schematic.assign_net(pin, net)
 
-    drawing = design.one('/Schematic/Shapes').append(new_schematic_shape())
+    drawing = design.one('/Schematic/Shapes').add('Shape', schematic.new_shape(sheet))
     drawing['Type'] = 1  # Line. Lengths are three units per millimetre.
     for x, y in ((0, 15), (30, 15)):
-        point = drawing.child('Points_New').add('pt')
-        point['X'], point['Y'] = x, y
+        drawing.child('Points_New').add('pt', RecordInit('Point', fields={'X': x, 'Y': y}))
     design.validate()
     return design
 

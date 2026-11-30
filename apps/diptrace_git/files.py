@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import tempfile
 
 
@@ -27,6 +28,42 @@ def digest(data, *, text=False):
     if text:
         data = data.replace(b'\r\n', b'\n')
     return hashlib.sha256(data).hexdigest()
+
+
+_ATTRIBUTE = rb"\s+([A-Za-z_:][\w:.-]*)\s*=\s*(?:\"([^\"]*)\"|'([^']*)')"
+_ATTRIBUTES = re.compile(_ATTRIBUTE)
+_LIBRARY_HEADER = re.compile(rb'\A(?:\xef\xbb\xbf)?\s*(?:<\?xml\s+[^?]*\?>\s*)?<Library((?:' + _ATTRIBUTE + rb')+)\s*/?>')
+_LIBRARY_TYPES = {'elixml': b'DipTrace-ComponentLibrary', 'libxml': b'DipTrace-PatternLibrary'}
+
+
+def _save_token(data, format):
+    header = _LIBRARY_HEADER.match(data)
+    if header is None:
+        return None
+    matches = list(_ATTRIBUTES.finditer(data, header.start(1), header.end(1)))
+    attributes = {match[1]: match for match in matches}
+    if len(matches) != len(attributes) or b'UID32' not in attributes or b'Type' not in attributes:
+        return None
+    type_attribute = attributes[b'Type']
+    if (type_attribute[2] or type_attribute[3]) != _LIBRARY_TYPES[format]:
+        return None
+    token = attributes[b'UID32']
+    group = 2 if token[2] is not None else 3
+    value = token[group]
+    return token.span(group) if value.isdigit() and len(value) <= 10 and int(value) <= 0xFFFFFFFF else None
+
+
+def equivalent_library_xml(first, second, format):
+    """Compare generated library XML while allowing a fresh header token."""
+    if format not in _LIBRARY_TYPES:
+        return False
+    first = first.replace(b'\r\n', b'\n')
+    second = second.replace(b'\r\n', b'\n')
+    a, b = _save_token(first, format), _save_token(second, format)
+    if a is None or b is None:
+        return False
+    left, right = memoryview(first), memoryview(second)
+    return left[:a[0]] == right[:b[0]] and left[a[1]:] == right[b[1]:]
 
 
 def atomic_write(path, data):

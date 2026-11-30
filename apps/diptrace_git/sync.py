@@ -3,10 +3,11 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 import os
 
-from lib import ConversionNotice, ConversionReport, UnsupportedFileError, format_capabilities, input_identity, parse, serialize
+import lib
+from apps.common.cli import PROCESSING_ERRORS
 
 from .config import FAMILIES, METADATA_SUFFIX, companion_format, companions, load_config, load_manifest, manifest, native_format, serialization
-from .files import atomic_write, digest, json_bytes, read_json, snapshot, unchanged
+from .files import atomic_write, digest, equivalent_library_xml, json_bytes, read_json, snapshot, unchanged
 from .locking import internal_commands, locked
 
 
@@ -14,7 +15,7 @@ from .locking import internal_commands, locked
 class Result:
     actions: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
-    notices: list[ConversionNotice] = field(default_factory=list)
+    notices: list[lib.ConversionNotice] = field(default_factory=list)
     staged: set[str] = field(default_factory=set)
     pending: list[str] = field(default_factory=list)
 
@@ -100,8 +101,8 @@ def index_hash(repo, name, *, text=False):
     return None
 
 
-def error_message(error):
-    if isinstance(error, UnsupportedFileError):
+def error_message(error, *, api=lib):
+    if isinstance(error, api.UnsupportedFileError):
         identity = ' '.join(str(v) for v in (error.family, error.format, error.version) if v is not None)
         return identity + ': ' + str(error)
     return str(error)
@@ -121,7 +122,7 @@ def invalidate(repo):
 
 
 def synchronize(repo, *, direction='auto', force=False, stage=False, untrack=False,
-                verify=False, dry_run=False, files=None, installed=False, require_installation=False):
+                verify=False, dry_run=False, files=None, installed=False, require_installation=False, api=lib):
     with internal_commands(), locked(repo):
         if require_installation:
             installation = repo.common_dir / 'diptrace-git/installation.json'
@@ -134,23 +135,23 @@ def synchronize(repo, *, direction='auto', force=False, stage=False, untrack=Fal
         try:
             result = _synchronize(repo, direction=direction, force=force, stage=stage,
                                   untrack=untrack, verify=verify, dry_run=dry_run,
-                                  files=files, installed=installed, result=result)
+                                  files=files, installed=installed, result=result, api=api)
             if not dry_run:
                 from .setup import refresh_ignore
                 refresh_ignore(repo)
                 if error_path.exists():
                     error_path.unlink()
             return result
-        except (OSError, ValueError, TypeError, LookupError, NotImplementedError) as error:
+        except PROCESSING_ERRORS as error:
             error.diptrace_result = result
             if not dry_run:
-                atomic_write(error_path, json_bytes({'message': error_message(error)}))
+                atomic_write(error_path, json_bytes({'message': error_message(error, api=api)}))
                 invalidate(repo)
             raise
 
 
 def _synchronize(repo, *, direction='auto', force=False, stage=False, untrack=False,
-                verify=False, dry_run=False, files=None, installed=False, result=None):
+                 verify=False, dry_run=False, files=None, installed=False, result=None, api):
     if force and direction == 'auto':
         raise ValueError('--force needs export or rebuild to choose which side wins')
     config = load_config(repo)
@@ -222,8 +223,8 @@ def _synchronize(repo, *, direction='auto', force=False, stage=False, untrack=Fa
             t_changed = t is not None and (not previous or t.sha256 != previous['text']['sha256'])
             native = native_format(binary)
             family = FAMILIES[native]
-            capabilities = format_capabilities(native, family=family)
-            format_capabilities(text_format, family=family)
+            capabilities = api.format_capabilities(native, family=family)
+            api.format_capabilities(text_format, family=family)
             integrating = installed or any(repo.git_path(name).exists() for name in
                 ('rebase-merge', 'rebase-apply', 'MERGE_HEAD', 'CHERRY_PICK_HEAD'))
             if settings_changed and not force:
@@ -236,7 +237,7 @@ def _synchronize(repo, *, direction='auto', force=False, stage=False, untrack=Fa
                     and index_hash(repo, text, text=True) != t.sha256):
                 raise ValueError(f'{text}: generated companion was edited; regenerate with export --force '
                                  'or explicitly accept it with rebuild --force')
-            report = ConversionReport(result.notices)
+            report = api.ConversionReport(result.notices)
             generated = None
             binary_design = None
 
@@ -245,15 +246,15 @@ def _synchronize(repo, *, direction='auto', force=False, stage=False, untrack=Fa
                 if b is None:
                     raise ValueError(f'{binary}: binary is missing')
                 data = b.data if b.data is not None else binary_path.read_bytes()
-                binary_design = parse(data, family=family, report=report, label=binary)
+                binary_design = api.parse(data, family=family, report=report, label=binary)
                 if metadata is None or refresh_version:
-                    metadata = manifest(binary, input_identity(data).version, text_format)
+                    metadata = manifest(binary, api.input_identity(data).version, text_format)
                 version = output_version()
-                text_capabilities = format_capabilities(text_format, family=family)
+                text_capabilities = api.format_capabilities(text_format, family=family)
                 options = ({'version': version} if text_format.endswith('xml')
                            and text_capabilities.supports_write(version) else {})
-                generated = serialize(binary_design, format=text_format, family=family, report=report,
-                                      label=text, **options)
+                generated = api.serialize(binary_design, format=text_format, family=family, report=report,
+                                          label=text, **options)
                 return generated
 
             def output_version():
@@ -271,7 +272,8 @@ def _synchronize(repo, *, direction='auto', force=False, stage=False, untrack=Fa
             # original DCH entirely untouched. Otherwise require a direction.
             adopted = False
             if previous is None and b is not None and t is not None and not force:
-                adopted = digest(export_binary(), text=True) == t.sha256
+                exported = export_binary()
+                adopted = digest(exported, text=True) == t.sha256 or equivalent_library_xml(exported, t.data, text_format)
                 if not adopted:
                     raise ValueError(f'{binary}: no synchronization baseline and companions differ; '
                                      'choose export --force or rebuild --force')
@@ -303,10 +305,10 @@ def _synchronize(repo, *, direction='auto', force=False, stage=False, untrack=Fa
             elif action == 'text':
                 if t is None or metadata is None:
                     raise ValueError(f'{binary}: text and reconstruction metadata are required')
-                design = parse(t.data if t.data is not None else text_path.read_bytes(),
-                               format=text_format, family=family, report=report, label=text)
-                updates[binary] = serialize(design, format=native, family=family, version=output_version(),
-                                            report=report, label=binary)
+                design = api.parse(t.data if t.data is not None else text_path.read_bytes(),
+                                   format=text_format, family=family, report=report, label=text)
+                updates[binary] = api.serialize(design, format=native, family=family, version=output_version(),
+                                                report=report, label=binary)
                 message = f'rebuild {text} -> {binary}'
             elif action == 'adopt':
                 message = f'verify {binary} (original preserved)'
@@ -317,6 +319,10 @@ def _synchronize(repo, *, direction='auto', force=False, stage=False, untrack=Fa
             updates = {name: data for name, data in updates.items()
                        if current[name] is None or
                        current[name].sha256 != digest(data, text=name == text)}
+            if text in updates and t is not None and text_format in ('elixml', 'libxml'):
+                previous_text = t.data if t.data is not None else text_path.read_bytes()
+                if equivalent_library_xml(updates[text], previous_text, text_format):
+                    del updates[text]
             # Updating a generated file must not replace a partially staged
             # snapshot. Only generated companions are automatically added.
             if stage and set(updates) & staged_changes:

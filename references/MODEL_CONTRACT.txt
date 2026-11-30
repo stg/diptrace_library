@@ -8,6 +8,9 @@ read a file, inspect or edit the design programmatically, then write a file,
 with optional context. Each document family's supported serializations import
 into the same model, using shared infrastructure across families.
 Public ASC/DCHXML vocabulary guides names. The current design is the authority.
+This vocabulary helps users understand the interface; native structures need not
+mirror a serialization. Choose an independently designed layout around current
+design meaning, editing invariants, speed and memory.
 Import consumes one supplied design file. It does not discover companion files;
 unavailable external resources remain explicit unresolved references.
 Built-in imports identify both format and family from the supplied content:
@@ -168,6 +171,10 @@ an extra availability flag when presence already supplies that information.
 An absent value and a known empty collection may differ when the domain requires
 that distinction. Caches have clear ownership and invalidation; they are never
 a second authoritative design value.
+Packed presence/null state may implement optional native fields, without adding
+another public property. Hash/relationship/dependency indexes are private derived
+state with measured memory cost. Saved design content, including supplied pour
+geometry, is not an evictable cache merely because an editor can recalculate it.
 
 Generated component markings illustrate this rule: current component text and
 label choices own content and placement. A MarkingGenerated drawing carries
@@ -209,9 +216,11 @@ Source spelling, comments, syntax trees, byte spans and transformation history
 may support explicitly requested inspection or private research. Normal model
 editing and serialization must not depend on them. Actual document properties
 and authored library information are ordinary data, even when called metadata.
-Document.representation describes the current schematic or syntax API view,
-independently of diagnostic provenance. Normal imports all use schematic;
-source inspection views normalize before semantic conversion. Clearing import
+Document.representation describes the current document family or syntax API view,
+independently of diagnostic provenance or storage backend. Normal imports use
+schematic, pcb, component or pattern as appropriate; a native backend does not
+create another semantic representation. Source inspection views normalize before
+semantic conversion. Clearing import
 metadata cannot change reference binding, writer selection or output eligibility.
 Import and export share ConversionReport and the info/warning/error severity
 contract. Modernization/reconstruction is informational; unresolved constraints
@@ -225,6 +234,17 @@ data naturally because the model is complete and the adapters are correct.
 A lost meaningful value identifies a missing model property or adapter mapping.
 Fix that cause rather than adding source backups or preservation-only fields.
 Required target fields with no independent meaning should be regenerated.
+
+An explicitly unattached dimension endpoint has no selected object or anchor. Unused
+selector integers beside that state are serialization slots, not a historical
+target retained in the model. Preserve the endpoint's authored coordinates and
+style; generate neutral selector slots when a destination requires them. A
+declared but unavailable attachment remains meaningful unresolved data.
+
+Calculated output caches should describe the receiving representation. Derive
+physical extents from projected geometry at the destination's precision, so a
+subsequent import does not have to correct a cache computed from higher-precision
+source values. This calculation does not quantize or replace the source model.
 
 Byte equality is a useful diagnostic, not the architectural goal. Normalizing
 an arbitrary file may change bytes just as an editor's own load/save can.

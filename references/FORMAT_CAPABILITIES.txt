@@ -114,6 +114,13 @@ Expanding the active prefix registers additional recognized links. Guards use
 current entry positions, not a historical count snapshot. Shrinking or moving an
 active entry beyond the limit requires explicit relationship disposal first;
 otherwise the edit fails atomically. Unresolved entries retain their scopes.
+DCHXML describes the active prefix with DesignCache Count and component order.
+It has no per-link slot selector. When two active links select one slot, XML
+export emits a definition for each link in order and reports cache-slot-alias.
+Each entry carries its own local pin assignments. The shared slot remains in
+the editable source, and reopening the XML gives the entries independent
+identities. Compare the selectors of a repeated active DCH link with its
+DesignCache and Component entries after XML conversion to observe the limit.
 For agreeing resolved pin/net occurrences, ordered Net.Parts members own the
 pin identity. Pin.Net is the derived/editable reverse view; NetNumber and member
 indices are calculated compatibility values. No duplicate numeric membership
@@ -182,6 +189,13 @@ asc-cell-text-compatibility info   A redundant old cell string is normalized;
 unresolved-pad-assignment warning  Missing target exports as unassigned.
 inactive-pad-assignment   warning  XML omits an inactive pad but retains its pin
                                    assignments as unresolved public pad keys.
+inactive-pad-terminals    warning  DCHXML omits terminal geometry attached to a
+                                   pad slot that has no output pad.
+cached-footprint-variants warning  Schematic ASC shares the first footprint of
+                                   each cached component across its variants.
+schematic-group-position  warning  DCHXML omits the schematic group origin.
+normal-sheet-id           warning  DCHXML omits a normal sheet's saved nonzero
+                                   identifier. The sheet's links use its XML key.
 unresolved-local-reference warning Missing public group/object keys export as
                                    unassigned in positional destinations.
 unresolved-picture-reference warning ASC retains an unresolved companion index;
@@ -189,6 +203,8 @@ unresolved-picture-reference warning ASC retains an unresolved companion index;
                                    DCH/XML export an unassigned picture source.
 net-hidden-id             warning  Nondefault persistent identity is omitted;
                                    not assumed disposable or reconstructible.
+net-route-preferences     warning  XML omits explicit per-net routing settings.
+active-route-selection    info     XML omits a saved routing UI selection.
 shape-pad-id              warning  A stored drawing-to-pad link is omitted.
 inactive-records and
 inactive-library-*        warning  Current projections omit inactive content or
@@ -200,7 +216,8 @@ metadata/resource rules   warning  Definition fields or unused resources omitted
                                    proof that every definition fact regenerates.
 supplier-source-locator   warning  Stored supplier source locator is omitted.
 supplier-quotes           warning  Saved quantity/price rows are omitted.
-empty-library-path        warning  XML omits paths on an empty library slot.
+empty-library-path        warning  DIPXML omits paths on an empty library slot.
+cache-slot-path           warning  DCHXML omits cached slot library paths.
 unattached-model-path     warning  XML omits a slot's independent 3D model path.
 supplier-preference       info     XML omits a cached preferred-supplier match.
 supplier-preference-default info   A missing old match flag uses an export default.
@@ -209,6 +226,7 @@ pad-standard-orientation  info     ASC derives its Standard value from angle
 pad-standard-style        warning  Older XML cannot keep the independent default-
                                    style choice when retained pad geometry or
                                    inactive points differ from that default.
+                                   Standalone XML reports this by footprint.
 static-via-style          info/warning PCB import resolves geometry from its
                                    selected via style; export warns about
                                    conflicting individual pad settings.
@@ -241,7 +259,12 @@ PCB          ASC      dialect 53                    dialect 53
 PCB          DIPXML   4.3/4.9/5.2/5.3 vocabulary   schema targets 54/58/60/62
 
 These ranges summarize the adapter declarations returned by format_capabilities().
-Component and pattern adapters remain unpublished and unsupported.
+See the COMPONENT and PATTERN sections below for library format coverage.
+
+Some XML exports from DipTrace 5.3.5.1 exceed the current reader's field
+coverage. Known examples are Path within a schematic symbol and Note within
+a PCB layout. The reader reports unsupported content when it encounters these
+elements. The same designs' DipTrace 4.3.0.5 XML exports were accepted.
 
 SCHEMATIC_VERSION
 Net.HiddenId requires output schema >=47; footprint Shape.PadId requires 48.
@@ -326,6 +349,10 @@ dchxml-reader-digital-arguments for nondefault values. Our reader preserves
 them; use the 5.3 dialect for application readback that also preserves them.
 This is a receiving-reader limitation, not a restriction of XML data storage.
 
+XML targets below 50 omit inactive simulator settings. Signal selections, ground
+selections and argument groups that differ from the restored defaults produce
+warning inactive-simulator. Reconstructable defaults are omitted quietly.
+
 PictureFlipped defaults to false and applies to sheet pictures. DCH >=51 stores
 the drawing flag; XML >=52 exports it on Picture drawings. The 5.2 XML dialect
 omits it despite supporting binary schema 51. ASC and earlier XML/DCH targets
@@ -380,6 +407,24 @@ font sizes or anchors, and does not accumulate into authoring coordinates.
 The proportional-font layout profile retains its established metrics; exact
 matching of every application/font engine's calculated text bounds is not claimed.
 
+SCHEMATIC_MULTIPART_FOOTPRINTS
+Individual symbol units may have their own placed footprint records. A file may
+also supply the component's physical footprint on only one unit, with saved pin
+selections on the other units. On export the multipart projection can supply
+that component's preferred footprint and map its saved pad selections. This
+happens on the detached export, with the original placement and footprint data
+still editable. The multipart-footprint-selection notice is informational when
+it supplies a missing footprint and warns when independent authored data is
+replaced. An incompatible existing assignment or affected external reference
+can prevent the export.
+
+The behavior is observable by opening a DCHXML schematic in which multiple
+units share one reference designator and a named physical footprint is present
+on only one unit. Save as DCH and reopen. Inspect the copied footprint's local
+pad labels and each unit's pin-to-pad selections. Check the pad and drill values
+against the authored footprint on the sibling unit. The exported pad numbers
+are assigned within each unit's own footprint.
+
 DOCUMENT_AND_PAGE_SETTINGS
 The actual input signature/version remain diagnostic document metadata. The
 nominal Source identification record does not select the output format/version.
@@ -429,6 +474,40 @@ consumes one supplied design file. Companion discovery is outside this boundary;
 an unresolved picture key remains ordinary editable reference data. ProjectLibs
 properties describe separate library preferences and are unrelated to this count.
 
+LEGACY_PCB_PROJECT_LIBRARIES
+----------------------------
+The native reader initializes the standard project-library catalogue for DIP
+revisions through 38, which omit the stored catalogue settings. The catalogue
+starts unsorted with empty folder and library path collections. DIP revision 39
+and later supply their own settings, which import as authored. The initialized
+catalogue is editable and available to ASC and XML exports.
+
+Open an earlier DIP in the PCB editor and export it to ASC and DIPXML. Inspect
+ProjectLibs_Name, ProjectLibs_Type and the folder and library collections in
+ASC. The XML ProjectLibs block shows the sorting state and path collections.
+
+LEGACY_PCB_FOOTPRINT_CACHE
+-------------------------
+The native reader reconstructs the footprint cache for DIP revisions through
+38 from the board's ordinary placed components. The first occurrence of each
+component name determines its slot position. The last placement with that name
+supplies the library paths, value, reference prefix and footprint geometry.
+Each unnamed placement gets its own slot, labelled with its footprint name.
+Active cache links follow most recent use. Bottom-side footprints are reflected
+into the reusable library frame.
+
+The cache retains current physical pads and their local geometry. Boundary and
+inactive pad slots remain serialization bookkeeping. Each reconstructed entry
+has an empty, disabled schematic symbol with a blank category and key zero.
+Import requires only the supplied PCB.
+
+Compare ASC and DIPXML exports of a legacy board with repeated component
+names. Give the instances different values and vary their order. The cache
+definitions and active link list expose the slot and selection rules. Compare
+an asymmetric footprint on both sides of the board to see the local frame
+transformation. In ASC, the cached pad marker distinguishes the retained pads
+from vacant saved positions.
+
 ASC_LABEL_SLOTS
 Modern imports discard obsolete global and instance label slots once modern
 choices are available. Writers generate compatibility slots from those choices;
@@ -466,6 +545,12 @@ through canonical import/reexport and subsequent stable point counts.
 Modernized imports discard redundant Name/Orientation fields and earlier first
 lines. Writers regenerate them. Generated-marking type tags are derived from
 current Type and MarkingGenerated, without an older competing Type occurrence.
+An empty ASC first-line header is a compatibility placeholder on schematic
+footprint geometry. An explicit ASC text-line list takes precedence. DCH
+normalizes a lone blank on geometric footprint drawings to no text. Text
+drawings retain blank lines, and nonempty drawing text remains editable.
+Compare geometric and text drawings with absent, blank and nonempty lines
+through ASC and DCH to observe the distinction.
 The placed DCH tag applies only to Type=10 with MarkingGenerated=true. Other
 drawing kinds keep their type even when that option is set; cached definitions
 use their ordinary type. Controlled public text fixtures varying those two fields
@@ -595,10 +680,17 @@ this is not a general permission to clamp design data.
 
 DISPLAY_COLORS
 Stored FontColor, Color and BrushColor are design facts. The model and writers
-preserve them. An application's display environment can adjust colors that
-match its canvas background while loading a document; such an adjustment is
-not a format requirement or a reason to rewrite the stored colors. Compare
-saved color values separately from environment-dependent exported appearance.
+preserve them where the destination represents the separate colors. An
+application's display environment can adjust colors that
+match its canvas background while loading a document. The editable model
+retains the saved values. Compare those values separately from
+environment-dependent exported appearance.
+
+Schematic DCHXML stores the geometric drawing's Color. Filled rectangles
+and obrounds reopen with BrushColor initialized to zero. An independent
+nonzero BrushColor produces a sheet-drawing-fill-color warning when writing
+DCHXML. To observe the difference, compare the Color and BrushColor in the
+schematic ASC and DCHXML exports of a filled drawing with separate colors.
 
 PAD_ORIENTATION_AND_MASK_MODES
 PadAngle is the current footprint rotation in radians. Inverted is a generated
@@ -606,6 +698,10 @@ legacy output flag, absent from the shared model. Binary and ASC compatibility
 flags have different rules: binary tests proximity to the positive upright
 quarter turns; ASC indicates the legacy contour transposition. Their established
 0.001-radian comparisons do not normalize or restrict the current pad angle.
+Standalone ASC keeps the current local vertices in PadPoints_New and
+generates its compatibility contour separately. The current pad angle and
+the ordered local polygon are independent. An asymmetric pad at a half-turn
+can be checked by comparing those fields with the corresponding XML export.
 The primitive binary writer always reads current properties, without selecting
 saved occurrences or a source-version preservation mode.
 Standard is one current choice independent of PadAngle. DCH import and output
@@ -884,6 +980,25 @@ informational, while character substitutions in the current lines remain warning
 ASC table ColWidths and RowHeights have bare headers; Cells carries its column
 count. The grid and cell coordinates remain editable independently.
 
+PCB XML documentation-table cells use the same column-major rectangle as
+schematic tables. RowComponents selects positions in the current placement
+list; AutoUpdate selects a position in the current assembly-variant list.
+The writer derives both selectors from current references. Known unavailable
+positions remain repairable and produce diagnostics. Earlier PCB XML output
+profiles express cell LineSpacing in display-length units and leave FontWidth
+in its shared units. Current output expresses cell LineSpacing as a ratio
+and positive FontWidth in display-length units. The table-wide line spacing
+is a ratio in both. Table XML carries literal cell text without independent
+color, orientation or calculated-text mode.
+
+A controlled documentation table can expose these conventions by using
+different overall and cell spacing, a positive stroke, two component rows and
+two named assembly variants. Save and reopen in two display units, with both
+an earlier and a current supported XML profile. Reorder each referenced list
+to check the selector independently of geometry. Changing the cell text mode
+or color separately reveals which properties survive. This is a reproducible
+file-comparison procedure.
+
 USER_FIELD_NAME_IMPORT
 Enabled placed components modernize empty or ASCII-space-only user-field names
 to Untitled during every supported import. Tabs, other whitespace and nonempty
@@ -916,10 +1031,20 @@ Placed footprint compaction removes disabled dimensions and inactive interior
 pad, drawing and hole records. Pads are active when Number_New identifies their
 current array position; drawings use a positive Type; holes use their enabled
 flag. The first and last pad, drawing and hole boundary records remain.
+Placed ASC omits the pad boundary rows. A DCH saved after loading that ASC can
+write group zero for the reconstructed rows. The native DCH reader treats that
+zero as no membership on the two placed boundary rows, while retaining the rest
+of each pad. The same value links to the first group on an interior pad when
+that group exists. Compare placed pad rows and group lists after converting a
+grouped footprint to ASC and saving it back as DCH to observe the distinction.
+Cached pad rows are explicit in ASC and are outside this normalization.
 Attachments follow their target identities through index changes. Cached
 definition records are independent of this placed-record compaction. Retained
 unresolved links still guard their target arrays; compaction does not invent
 a replacement link.
+The native schematic model keeps pad activity through reordering and copying.
+If an inactive marker equals its new slot, native DCH export writes -1 and
+reports the adaptation as info so reopening preserves the inactive pad.
 XML keeps inactive nets, buses, page connectors and groups. Other inactive placed
 records are omitted with a warning. XML also compacts cached footprint pads with
 negative activity markers, inactive drawings, holes and dimensions. It must not
@@ -929,6 +1054,17 @@ Pin assignments to omitted pads remain explicit unresolved PadId keys in XML,
 with inactive-pad-assignment warnings. Those keys are reserved when numbering
 the retained pads, so an assignment cannot silently move to a different pad.
 This changes only the detached output view; the source pad and binding remain.
+If an omitted pad owns terminal records, inactive-pad-terminals identifies
+that pad. Blank slots without terminals produce no terminal warning. Export an
+inactive cached pad with a terminal and reopen both the DCH and the DCHXML to
+observe that only the DCH retains the terminal on its saved inactive owner.
+DCH uses positions to select physical pads. If an unavailable selector would
+select a live position in the receiving footprint, the DCH writer saves an
+unassigned pin and reports unresolved-pad-assignment. The source remains
+unavailable, and selectors outside the receiving range can still be written.
+To observe the difference, give an XML footprint two pads with explicit keys
+that skip key 2, then use 2 for a cached pin's PadId. Compare the XML pad keys
+with the second interior pad position after saving and reopening DCH.
 Inactive cached symbol pins/drawings produce inactive-library-records. The cached symbol's own
 Enabled flag has no XML slot: its definition content remains exported, and
 inactive-library-state reports the omitted activation state.
@@ -974,6 +1110,15 @@ about every future XML dialect. An observable derivation toggles the switches
 individually in a fixed-geometry ASC fixture and compares canonical conversions,
 checking the same named physical definition and its unchanged numeric values.
 
+SCHEMATIC_FOOTPRINT_PARAMETER_CHOICES
+DCH and schematic ASC retain the VariableParameter flags independently of
+footprint geometry. DCHXML leaves those flags false when reopening and reports
+pattern-parameter-options for a footprint with enabled flags. To observe the
+projection, compare a placed footprint's enabled flags in the schematic ASC
+and DCHXML exports of the same DCH. Identify the footprint by its placement
+and check the numeric spacing alongside the flags. The current editable model
+retains the flags and the writer leaves the source unchanged.
+
 PCB_LIBRARY_CACHE_SELECTION
 DIPXML rebuilds the active library selection in exported definition order. It
 does not carry an independent cache-selection order or spare capacity. This
@@ -1015,11 +1160,33 @@ and reports page-title-blocks. Rendered lines or text do not establish that the
 editable grid definition can be recovered. Import does not replace the definition
 with a drawing or discard an unnamed grid to match another exporter's policy.
 
+PCB SheetSettings uses the same six title positions and column-major cell
+layout. The native XML writer uses the current field identity for each cell
+selector. Older PCB XML profiles omit fractional font settings, monospace and
+separate title text colors with diagnostics. Export trims trailing blank or
+ASCII-space-only lines from XML cell text while retaining interior blank lines.
+
+PCB DIPXML documentation tables retain each nonempty cell font family,
+including a saved family on a vector cell. The table default and the cell
+family are independent. Export a PCB containing a formatted documentation
+table to DIPXML and inspect the inner Cell's FontName alongside FontVector
+and the outer Table's FontName. An omitted cell family reopens as empty.
+
 FOOTPRINT_METADATA
 Footprint Datasheet, RefDes prefix and default pad side remain separate fields.
 Known DCH/ASC omissions warn and continue without changing source data.
 Cached ASC footprints carry Datasheet directly; that field is retained through
 ASC import/export. Embedded DCH footprints do not carry it.
+Absent footprint prefixes and datasheets in DIPXML remain absent in both the
+template and its placed footprint. An optional template value can still supply
+the corresponding component's default where applicable. A footprint prefix
+and the placed component's reference designator are independent.
+PCB DIP has individual component names, designators and values. It omits the
+placed footprint's own prefix, value, datasheet and manufacturer. Nonempty
+footprint text produces a placed-pattern-metadata warning. To check the scope,
+give a PCB XML footprint and its placed component distinct values, convert to
+DIP and reopen. The new binary carries the component values supported by that
+revision. DIPXML retains the editable template values independently.
 An owned Pattern may have an empty name; this does not remove its geometry,
 settings or pin-to-pad relationships. XML emits the complete definition under a
 generated style key, including an empty Name. Complete projected content controls
@@ -1041,6 +1208,13 @@ otherwise unnamed values; output may use a numeric spelling to retain them.
 An empty input does not reveal a previous numeric code, so none is reconstructed.
 No source label or export-only shape override is retained in the model.
 
+The shared native XML reader treats a Fiducial MainStack with Width and no
+Height as a circular mark with that copper diameter. An explicit Height keeps
+its supplied value. The separate Hole dimension on a surface fiducial gives
+its mask diameter. To observe the shorthand, save a circular fiducial with
+a different mask diameter, then compare its pad size in ASC and the Width
+and Hole attributes in the corresponding XML pad style.
+
 These conventions can be determined with small XML fixtures containing empty
 main/terminal labels, named Fiducial and numeric aliases. Import each with
 installed, licensed DipTrace and inspect the shape fields in its canonical ASC
@@ -1060,6 +1234,58 @@ the assignment first. DCH/ASC use positional IDs: resolved rekeying is info;
 an unresolved assignment exported as unassigned is a warning. These rules leave
 the shared source facts intact.
 
+SCHEMATIC_ASC_CACHED_FOOTPRINTS
+Each ASC cached component stores one physical footprint for all its symbol
+variants. The writer uses the first variant's footprint and reports
+cached-footprint-variants when a different variant footprint is projected to it.
+The document keeps its editable footprints. A pin on a variant that originally
+had no physical pad domain can carry a literal Number. On reopening ASC, that
+number can resolve to a pad at the same position in the shared footprint.
+An existing assignment that would select an incompatible pad or become invalid
+in the shared footprint prevents export. An unavailable selector cannot become
+an assignment merely because the receiving footprint has a pad at that index.
+
+The layout is observable by saving a multipart cached component whose first
+unit has a footprint and another unit has a literal pin number. Compare the
+variant pin Number, shared footprint and resolved pad after canonical ASC
+export and reopening with installed, licensed DipTrace.
+
+SCHEMATIC_GROUP_ORIGINS
+DCH and schematic ASC carry the X/Y origin of each schematic group. DCHXML
+carries the group key and its activation/selection flags. Reopening XML supplies
+zero for X/Y. Export reports schematic-group-position for a nonzero origin.
+Existing group membership and member locations use their own fields.
+
+The difference is observable by exporting a design with a nonzero group origin
+from installed, licensed DipTrace into ASC and DCHXML. Reopen the copies and
+compare their ASC group origins and ordered membership.
+
+SCHEMATIC_XML_ROUTING_PREFERENCES
+DCH and schematic ASC retain independent per-net Width and Clearance. DCHXML
+reopens these fields with the inherited value -1 and retains the net class and
+the rules available on that class. Export reports net-route-preferences when
+an explicit net override is omitted. Omitting an active wire or point selection
+on a net or bus produces active-route-selection information. Saved wires and
+electrical connectivity use independent fields. The source retains its settings
+and selections.
+
+Use a schematic ASC fixture with a named net class, a distinct width or
+clearance on one net, and wire point selections on a net and a bus. Save it as
+DCH, export it as DCHXML using installed, licensed DipTrace, then reopen both
+and compare their ASC routing fields, class references and wire endpoints.
+
+SCHEMATIC_SHEET_IDENTIFIERS
+DCH and schematic ASC retain PageHiddenId for both normal and hierarchy
+sheets. DCHXML writes it as BlockId on hierarchy sheets. A normal sheet
+with a nonzero PageHiddenId produces a normal-sheet-id warning when written
+to DCHXML. The destination's separate sheet key retains its ordered sheet
+identity and references. The source retains the saved identifier.
+
+An observable check compares a design with a nonzero PageHiddenId on a normal
+sheet and a hierarchy sheet. Export with installed, licensed DipTrace to ASC
+and DCHXML. Inspect PageHiddenId and BlockId, then inspect member and active
+sheet references separately from those identifiers.
+
 PCB_CACHED_PIN_ASSIGNMENTS
 Cached symbol Pin.Number belongs to its primary physical footprint's pad domain.
 Display labels and separately placed footprints do not supply fallback targets.
@@ -1070,9 +1296,12 @@ warning. Symbol text and geometry remain. Negative choices keep their meaning.
 Other inputs may retain an unavailable selector as an explicit reference issue.
 Export leaves that source model unchanged. DIP/PCB ASC retain the selector when
 it is outside the current positional pad range. If it would instead select an
-unrelated current pad, they write the unassigned value -1. XML output also uses
-the unassigned value for an unresolved cached-pin slot. These adaptations report
-unresolved-cached-pin warnings; they never bind by display label or pad position.
+unrelated current pad, they write the unassigned value -1. DIPXML can write an
+unavailable positive public key while reserving that key against any live pad.
+A positional-only unavailable selector projects as -1. The DIPXML reader
+clears unavailable keys on import, matching the editor's observed behavior.
+These adaptations report unresolved-cached-pin warnings on export. Display
+labels and current pad positions remain independent of public key selection.
 
 An observable check uses a cached symbol whose footprint has public pad keys
 17 and 41. Give a pin an unavailable positive PadId, including 1 to distinguish
@@ -1134,11 +1363,33 @@ Component and pattern catalogs use separate scopes; nested keys belong to their
 parent category or type. Redundant ASC catalog counts are consumed on import
 and regenerated by that writer, rather than becoming shared model arguments.
 
+PCB XML builds the destination catalogues before writing embedded parts and
+physical definitions. An entry can be produced by a named part or footprint
+classification even when the DIP cache has no corresponding catalogue.
+Converting a board containing multiple classifications to DIPXML makes the
+labels and the generated links observable. Use a declared resource and an
+unnamed, unavailable selection to distinguish their keys from generated keys.
+
 STANDALONE_LIBRARY_RESOURCES
 CacheLib/Patterns, CacheLib/PadStyles and PatternCategories retain unused resources
 and labels. XML exports them. DCH/ASC warn when omitting standalone resources
-that their embedded schematic representation cannot carry. An unresolved external
-reference requiring an unimplemented resource mapping still fails.
+that their embedded schematic representation cannot carry. The component
+catalogue and each cached footprint's own classification are separate and
+remain available in DCH. Reports use standalone-library-resources for standalone
+patterns or pad styles and unused-pattern-catalog for the separate registry.
+To see the boundary, save DCHXML with distinct component and physical catalogues,
+an unreferenced pad style, and a classified embedded footprint. Compare the two
+catalogues and the footprint classification with the reopened DCH. An unresolved
+external reference requiring an unimplemented resource mapping still fails.
+
+DCH retains the primary definition's variable 3D model path once per cache slot.
+Secondary definitions retain their literal paths. A secondary expression that
+differs from its literal path warns with cached-secondary-model-path. Compare
+the model path and expression on each definition of a multi-part cache slot
+before and after saving DCH from schematic ASC. Literal copies are reconstructable.
+DCH also warns for nondefault cached datasheets, pin delays, user-field label
+choices and drawing flags, and for footprint default sides, prefixes and
+datasheets on the projected footprint. Zero and empty field values are quiet.
 
 ENVIRONMENT_AND_CALCULATED_MARKINGS
 Font metrics, display choices, path aliases and picture resources are explicit
@@ -1312,6 +1563,9 @@ removal or compaction of an earlier object cannot change a surviving target.
 The editable model exposes current selector views derived from its links, without
 retaining the consumed saved keys. XML maps its footprint-local public member
 keys into those local maps while retaining board object keys until binding.
+In the native PCB model, a free board dimension endpoint uses its authored
+coordinates. The object, member and point columns are unused for a free
+endpoint. Native ASC output writes zero for those columns.
 
 This mapping can be derived from complete fixtures with nonconsecutive object
 and trace keys, dimensions selecting each supported domain, and independently
@@ -1322,6 +1576,9 @@ remapping from accidental rebinding. No source history is needed for these rules
 For PCB XML output, ordinary local members use public object keys, while terminal
 owners still use real-pad ordinals. Reordering pads, terminals and polygon points
 updates those selectors by identity without replacing their authored geometry.
+An attached local pad, drawing or hole uses zero for its enclosing footprint
+selector. Canonical XML from a footprint with attached measurements exposes
+the enclosing selector independently of its referenced member keys.
 
 PCB XML omits calculated marking text from placed physical drawing records.
 If a local or board dimension attaches to such a drawing, export retains its
@@ -1357,6 +1614,11 @@ text and ordered custom fields come from current marking data. Supplied drawings
 and their dimension attachments retain their identities; literal bound text is
 independent. Unplaced library definitions are not given placement captions.
 XML continues to carry marking settings without these calculated drawings.
+For an implicit static via, DIPXML reload hides the named markings. Export can
+omit these groups when visibility is hidden or absent and every other setting
+is at its default. Independently supplied nondefault settings are retained in
+the XML. A board with both an ordinary component and a single pad using a
+via style exposes the group-presence rule in a canonical XML export.
 
 Generation uses the shared text services and stored global or component font
 settings. ExportContext.text_layout can supply system-font measurements; vector
@@ -1496,6 +1758,20 @@ values, attach it to a pattern pad and convert to ASC. Surface and round variant
 expose the retained settings there. Removing HoleH from the XML distinguishes
 the inherited height from an explicit zero. No external file lookup is needed.
 
+STANDALONE_PATTERN_DEFAULT_VALUE
+--------------------------------
+The native reader imports an empty standalone LIB pattern default Value as
+absent. LIB stores both an absent and an empty default in the same text slot. A
+nonempty default remains editable and is carried to text exports. In LIBXML,
+an explicitly supplied Value remains present, including an empty attribute.
+An unavailable default from LIB therefore exports to LIBXML without a Value
+attribute. This rule concerns unplaced patterns and leaves component values
+and attribute text alone.
+
+To observe the binary convention, save a standalone LIB pattern with its
+default value cleared and export the saved library as LIBXML. Compare the
+pattern's metadata against the same export with a nonempty default value.
+
 PHYSICAL_RECOVERY_SETTINGS
 -------------------------
 RecoveryCode text and its Generator/Model switches are separate authoring
@@ -1578,19 +1854,22 @@ An empty CacheLib/Slots/Slot remains an empty XML Component entry, without a
 synthetic Part or physical definition. XML import accepts that entry; a placed
 component referring to a missing Part remains an import error.
 
-Slot.LibPath and Slot.VariablePath normally project to a Part's LibPath/Path
-and LibPath/Var. Without a definition there is no XML owner for these paths;
-nonempty values produce empty-library-path warnings. An independent
-Slot.Model3DFile_Variable likewise has no XML field and produces
-unattached-model-path. Physical definitions retain their own model paths.
-Empty metadata is quiet. These exports leave the authoring model unchanged.
-The omitted paths cannot be reconstructed from that XML alone.
+In DIPXML, Slot.LibPath and Slot.VariablePath project to a definition's
+Part/LibPath/Path and Part/LibPath/Var. Nonempty values on a slot without a
+definition produce empty-library-path warnings. DCHXML reports cache-slot-path
+for nonempty cached library paths. DCHXML's placed schematic Part has its own
+LibPath element for the placement's paths.
 
-The capacity can be determined with an empty cached component carrying library
-and 3D model paths, contrasted with a component containing one Part and a
-physical definition with its own model path. Canonical XML conversion exposes
-the empty Component, the Part-owned library paths and the physical model path.
-Reopening the XML distinguishes retained metadata from omitted metadata.
+An independent Slot.Model3DFile_Variable has no XML field in either family
+and produces unattached-model-path. Physical definitions have their own model
+paths. Empty metadata is quiet. These exports leave the authoring model
+unchanged. The omitted paths cannot be reconstructed from that XML alone.
+
+To check this capacity, compare XML exports of an empty cached component with
+library and 3D model paths, a populated cache component with the same paths,
+and a placed component and footprint with their own paths. Inspect the empty
+Component, Part-owned paths and physical model paths. Reopen the XML and
+inspect the corresponding model owners to see which paths survive.
 
 PCB_PLACEMENT_COORDINATES
 -------------------------
@@ -1614,16 +1893,39 @@ relationships or caches are mutated, including when projection fails. Ordinary
 frame conversion is quiet; it is not data loss or a repair diagnostic. Nominal
 size and recentering use the separate mapping below.
 
+Cached and placed pads independently retain paste modes, dimensions and ordered
+rectangles. XML can use separate physical styles for two owners of a footprint
+with the same name. A bottom-side placement can use segmented paste on a
+different side from its cached definition. Export preserves both owners'
+settings and applies the placement reflection to the placed data.
+
 An external derivation uses an asymmetric footprint with separately numbered
 pads, a nonzero copper offset, a polygon terminal, a text anchor, a local hole,
 a dimension and paste rectangles. Place it on each side and compare canonical
 DIP/ASC placed coordinates with XML's physical style and placement options.
 Vary Side, Flip and HorzFlip separately, and reopen controlled XML copies to
 distinguish side installation from stored editor choices. Include a cached
-definition to establish which geometry remains independent of the placement.
+definition. Change the paste side on one placed pad and follow each owner's
+XML style selection to check the independent modes and rectangle coordinates.
 
 PCB_LEGACY_TEXT_PLACEMENT
 -------------------------
+Older DIP placement angles combine the quarter turn and an extra rotation.
+Import puts both in the placement angle and counter-rotates the older local
+geometry. The older horizontal-flip choice for ordinary footprints composes
+with a half turn and the current Flip choice. Round copper needs no extra
+contour. When an older non-round basic pad needs an explicit outline, its
+dimensions define the outline in the new frame. An older horizontal or vertical
+dimension that needs the extra rotation becomes an ordinary free-angle
+dimension. Current placements own these facts once.
+
+An external derivation uses older boards with distinguishable placement angles,
+one round and one non-round pad, an asymmetric drawing and a local dimension.
+Canonical readable exports reveal the combined angle, local anchors and the
+shape and ordering of the explicit contour. A second save after reopening
+distinguishes modernization from a continuing rotation. Comparing absolute
+positions verifies that changing the frame preserves board geometry.
+
 Before DIP schema47, footprint text uses a normalized box and quarter-turn
 choice. Bottom-side placement selects the opposite horizontal box corner as
 its current text anchor. This is independent of the saved Flip choice. Cached
@@ -1708,6 +2010,15 @@ net identities and existing board traces stay independent. The output-only
 adaptation emits binary-footprint-frame info. Normal scalar/angle precision limits
 still apply; this does not promise arbitrary source-byte reconstruction.
 
+PCB ASC uses the same compensated frame selection with its own four-place
+coordinate and angle precision. An off-grid local frame can project around
+the authored origin or another physical anchor while keeping world geometry
+and named references in place. A nonzero adaptation emits asc-footprint-frame
+information. This can be checked with a pad and an asymmetric footprint line
+whose bounding center falls halfway between consecutive ASC coordinates.
+Compare board-space pad and fixed-marking positions across repeated ASC saves
+with both cardinal and continuous placement angles.
+
 Common fiducial visibility uses the stored ShowCompFiducials choice, falling back
 to ImportContext.show_component_fiducials (True). Individual Show/Hide choices
 override Common. A standalone fiducial contributes its own physical geometry.
@@ -1764,10 +2075,11 @@ prevent these classifications, while additional non-text physical objects do.
 Incompatible Pad/MtHole/Via classifications become Free. Other compound types
 are retained rather than arbitrarily becoming Free.
 
-Import applies this rule before binding the editable model. Export applies it
-to the detached view using normal model edits, including automatic reference
-ownership updates. Adding non-text geometry to a selected via can therefore
-produce a Free object without losing its geometry, connections or style reference.
+Import applies this rule to the physical placement before publishing the
+editable model. Export computes the destination kind and marking visibility
+from a read-only placement projection. Adding non-text geometry to a selected
+via can produce a Free object that retains its geometry, connections and style
+reference.
 Its dimensions become independent of the selected via style. Removing that
 geometry later does not restore a remembered historical Via classification.
 Classification changes report standalone-object-normalization as information.
@@ -1972,6 +2284,16 @@ XML via fixtures with omitted/empty style keys and contrasting them with explici
 None, Through, SMD or Mixed mounting and Y/N type locks, then comparing ordinary
 ASC/XML conversions. Unknown nonempty styles still fail to resolve.
 
+The native DIPXML writer recognizes both generated single-pad label forms.
+One stores `1` as the pad name with a blank number, and the other stores `1`
+as the number with a blank name. Implicit XML reload regenerates the latter.
+Independent template data uses an explicit physical style. If the receiving
+editor reinitializes independent pad data, the export reports a warning. The
+style-driven copper and drill, connectivity and placed options remain available.
+A selected single-pad via saved in DIP and exported as implicit XML exposes
+the label transition. Compare its pin number, pad name, physical size and net
+before and after opening the exported XML.
+
 XML physical library patterns use the shared pattern-type vocabulary (Free
 through IPC-7351), separately from PCB placement types such as Pad, MtHole, Via
 and Fiducial. A placed object's PCB-only kind projects to a Free physical style;
@@ -2084,6 +2406,57 @@ initialization. Repeat with schema-40 inputs containing distinct forward/back
 values to distinguish initialization from overwriting existing data. Portable
 tests cover every supported earlier binary schema and the first later schema,
 including stream alignment and preservation of explicit later values.
+
+PCB_TRACE_POINT_ROUTING_DEFAULTS
+--------------------------------
+
+Trace-point PairNecked, Meander and MeanderAngle are independent settings.
+An absent setting loads with its false or zero default. Saved nondefault
+values carry through the model, including a nonzero angle with Meander zero.
+
+DIPXML omits default values on ordinary trace points. Separate trace points
+write the values explicitly and use the Necked attribute. PCB ASC writes
+these fields positionally. DIP writes them where the revision defines them.
+These defaults are separate from the availability of calculated phase data.
+
+To observe the distinction, compare the ordinary and separate trace points in
+a board's canonical PCB ASC and DIPXML exports. The ASC point records show
+the default values positionally. DIPXML stores the separate points' settings
+as attributes and can omit the same default settings on ordinary points.
+
+PCB_XML_INACTIVE_ROUTE_FIELDS
+-----------------------------
+
+DIPXML omits false trace selection, false point arc and selection flags, zero
+point jumper codes, and empty connected-teardrop collections. Active flags,
+nonzero jumper codes and connected teardrop references remain explicit. The
+omissions encode ordinary default values and leave the source model unchanged.
+This is independent of optional point phase lengths, where zero and absence
+carry different meanings.
+
+False net lock, ratline visibility, length display, highlight and custom color
+flags use the same omission convention. The separate saved trace color remains
+explicit, including when custom coloring is inactive.
+
+External derivation: export a board containing ordinary routed traces to
+DIPXML. Inspect its Trace and Point attributes and ConnectedTeardrops children.
+Compare routes with selected and unselected points, curved and straight
+segments, jumper and ordinary vertices, and traces with and without connected
+teardrops. Vary the net flags while holding its assigned trace color fixed.
+Reopen the XML and inspect the corresponding routing facts.
+
+PCB_TEXT_DRAWING_BOX_CORNERS
+----------------------------
+
+PCB ASC and DIPXML project two-corner board rectangles and obrounds using the
+bounds of the stored points. The corners go from top left to bottom right,
+regardless of which diagonal was used in the editor. The box stays the same.
+Lines, arcs and polygons use their ordered vertices. Footprint drawings use
+their own coordinate rules.
+
+External derivation: place rectangles and obrounds using both diagonals in
+PCB Layout. Export ASC and DIPXML and compare the two points with the original
+bounds. Use lines and arcs as controls for ordered endpoints.
 
 PCB_MAIN_LENGTH_RULE_SELECTION
 ------------------------------
@@ -2296,6 +2669,16 @@ Cached definitions keep their own coordinates, identities, unresolved-reference
 rules and key allocation. Calculated marking drawings omitted from XML do not
 contribute to its group membership.
 
+The native PCB model can regenerate a placement-only template's group list
+when every group has a zero origin, at least two copied members and no
+unavailable group selection. The group numbers follow the imported active
+order. This is the same group list that the placement can emit on its own.
+A footprint with independent group positions, memberships or references keeps
+its definition in the cache. A template used by a cached symbol retains that
+definition through the symbol's own footprint, and an unused footprint keeps
+its own definition. Via placement initialization replaces template pads, so a
+via alone cannot establish that all template memberships were copied.
+
 An external derivation starts with a footprint containing grouped drawings and
 one or more placements. Canonical DIP/ASC/XML conversions expose the numeric
 placement fields independently of the definition's Groups collection. Controlled
@@ -2352,6 +2735,24 @@ class results from independently authored policies. These are concrete proposed
 file/conversion procedures, not a claim of a new application experiment. Portable
 checks cover every supported output profile, source immutability, preserved
 class limits and reactivation with the original connection results.
+
+PCB_XML_SAVED_CHECK_SELECTORS
+-----------------------------
+Saved checks use current target identities and the output stack order. XML
+refers to placed pads and holes by the physical keys in the emitted footprint.
+Its positional copper mask can retain set positions beyond the current stack.
+RuleLay and ObjectNetClass selections instead require keys declared in the
+document. An unavailable named qualification must be repaired or cleared
+before XML export. The saved measurements and source references stay editable.
+Distinct check kinds with the same displayed label use a numeric type for the
+kind that would otherwise resolve to its sibling.
+
+To observe the address spaces, save checks involving a pad and a hole on
+different components and distinguish their footprint keys from their positions.
+Canonical XML conversion exposes the result selectors and the copper mask.
+Reordering the source copper stack, classes, and referenced placements tests
+their independence. Editing an XML mask position and a named rule-layer key
+separately exposes how each is interpreted when reopened.
 
 PCB_INACTIVE_TEMPLATE_EXPORT
 ----------------------------
@@ -2571,6 +2972,13 @@ Its detached view unassigns unavailable links or the affected dimension endpoint
 with unresolved-local-reference warnings. An incomplete electrical internal
 connection is omitted with unresolved-internal-connection. Source unresolved
 selectors, coordinates and valid opposite endpoints remain unchanged.
+The native component ELI and ASC writers retain unavailable pin pad keys when
+the destination can keep them unassigned. A key that would collide with a
+compacted pad gets an inactive output slot. Live pads keep their relative order.
+The writer projects pin, connection, drawing and dimension selections through
+the saved pad positions wherever the destination supports those relationships.
+Inactive slots have no editable geometry. Retaining an unavailable selector
+produces unresolved-local-reference information.
 Standalone pattern formats do not carry electrical internal connections;
 pattern-internal-connections warns when those component-style facts are omitted.
 Unsupported fields and unknown relationship roles remain errors, even when
@@ -2583,9 +2991,21 @@ missing key equal to another object's compacted position, and missing polyline
 vertices distinguish genuine identities from numeric coincidences. Repeated
 conversion and source-immutability checks cover the library's own projection;
 these checks do not imply that the canonical editor preserves malformed links.
+For pin pad selections, a component ASC export can show a pin Number aimed at
+an interior Pad whose Number_New is -1. Consecutive active pad keys on either
+side of the inactive row make the positional distinction observable. Reopening
+such a component and converting to ELI and back to ASC tests the binary pad
+array and pin selectors with the same sparse slots.
 
-The component-library implementation is still an unpublished adapter. Its
-current internal ELI writers cover revisions 31, 32 and 33; standalone ASC uses
+Standalone component and pattern ASC output uses the authored origin on
+any axis where body centering would put that origin between representable
+coordinates. The same translation applies to the footprint geometry and
+local offsets. A footprint with an asymmetric line and a pad can expose
+this case if the body's center falls half a tick from the ASC grid. The
+pad and line retain their positions relative to the authored origin through
+successive ASC saves.
+
+The component-library ELI writers cover revisions 31, 32 and 33; standalone ASC uses
 revision 31. Pattern-library ASC uses revision 24. An ASC revision alone does
 not identify the receiving editor's font support: older readers require integral
 font sizes, while the 5.3 application family accepts fractional sizes without
@@ -2655,9 +3075,26 @@ folder's current position automatically. Reordering or renaming a folder does
 not change which folder the component selects. A missing imported selection has
 one explicit UnresolvedSubfolderIndex and a scoped diagnostic; it never binds a
 different folder by coincidence. Resolve Folder or assign None before editing
-that unavailable selection's collection. Detached outputs unassign unavailable
-folders with an unresolved-library-folder warning, keeping the source selection
-intact. XML receiver-specific folder omissions remain a separate capability rule.
+that unavailable selection's collection. Native ELI, ASC and ELIXML output can
+keep the numeric selector when it lies outside the emitted folder positions.
+If it would select an existing folder, output uses an unassigned selector and
+reports a warning. The current Python writers unassign unavailable folders and
+retain the selection in the source. XML receiver-specific folder omissions
+remain a separate capability rule.
+
+COMPONENT_XML_PIN_NAME_TERMINATORS
+----------------------------------
+ELI can carry U+0000 within a counted pin name. The native ELIXML writer emits
+the name before the first U+0000, matching the observed component-editor export.
+The model and ELI retain the full value. A dropped suffix produces a warning.
+A trailing terminator with no suffix is informational. Other fields still use
+the XML character rules for their destination.
+
+Compare the counted name in an ELI pin record with its Name in a canonical
+ELIXML export. Match the component, part, pin number and position. An embedded
+terminator with text on both sides distinguishes prefix output from deleting
+the character. The XML writer continues to reject characters that it cannot
+represent in other active text.
 
 BINARY_DISPLAY_SCALE_PRECISION
 ----------------------------

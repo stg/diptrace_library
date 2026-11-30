@@ -1,6 +1,8 @@
 """Reports filter by severity without hiding progress or changing exit status."""
 from contextlib import redirect_stderr, redirect_stdout
+from enum import Enum
 import io
+from types import SimpleNamespace
 import unittest
 
 from lib import ConversionNotice, ConversionReport
@@ -40,3 +42,13 @@ class ConsoleTests(unittest.TestCase):
         self.assertEqual(status, 1)
         self.assertEqual(output.getvalue(), 'Info: Started\n')
         self.assertEqual(errors.getvalue(), 'Error: conversion failed: cannot export\n')
+
+    def test_native_enum_severities_use_the_same_streams(self):
+        Severity = Enum('Severity', ['info', 'warning', 'error'])
+        report = SimpleNamespace(notices=[SimpleNamespace(severity=Severity[notice.severity], message=notice.message,
+            label=notice.label, file=notice.file) for notice in self.report().notices])
+        output, errors = io.StringIO(), io.StringIO()
+        with redirect_stdout(output), redirect_stderr(errors):
+            Console('info').report(report, include_errors=False)
+        self.assertEqual(output.getvalue(), 'Info: design.asc: normalized\n')
+        self.assertEqual(errors.getvalue(), 'Warning: omitted\n')

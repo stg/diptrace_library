@@ -6,7 +6,7 @@ Generated from `pcb_schema()`. Use this as a lookup reference; start with the
 Normal DIP, PCB ASC and DIPXML imports share these definitions. Record type names
 identify schemas; owned-child names are the names used in paths. Fields hold
 values, while children hold records or ordered collections. Tuple members are
-named below their field. Reflection returns immutable definitions.
+named below their field. Calculated and forwarded fields are listed separately.
 
 The main hierarchy is `/Board/{Components,Nets,NetClasses,DifferentialPairs,
 CopperPours,Shapes,Tables,Groups,Layers,CacheLib}`. Components own their physical
@@ -23,23 +23,23 @@ list established enum meanings; other typed compatibility values remain valid.
 Component Angle uses radians. Other angle domains remain separate; PCB placement
 does not use the schematic quarter-turn rule.
 
-`Required` concerns field presence; absence differs from a present `None`.
-A listed default is an adapter/construction fallback, not an implicit read of an
-absent field. Constructors also supply initial authoring choices. A dash means
-no schema fallback. Calculated fields have no independently stored value.
-Assignments to stored fields remain subject to relationship constraints.
+`Required` concerns field presence. An absent field and a present `None` are distinct.
+A listed default is an adapter or construction fallback. Constructors can also
+supply initial authoring choices. A dash indicates that the schema supplies no fallback.
+Calculated fields derive their value when read.
+Assignments to stored fields and writable views remain subject to their constraints.
 
-Child cardinalities permit incremental construction; writers enforce complete
+Child cardinalities permit incremental construction. Writers enforce complete
 destination requirements. Collection order determines calculated positions.
-In-memory `uid` is not a persistent file key. Resolved links use target identity;
-unresolved keys and compatibility values are explicit data until resolved.
+In-memory `uid` identifies a record during editing. Resolved links use target identity.
+Unresolved keys and compatibility values remain explicit data until resolved.
 
 For relationship ownership, scope, lifecycle and validation see the
 [model guide](MODEL.md#ownership-and-relationships).
 
 ## Record index
 
-[BlindPadLayers](#blindpadlayers) · [Board](#board) · [Borders](#borders) · [Bounds](#bounds) · [CacheLibrary](#cachelibrary) · [CachedPart](#cachedpart) · [CatalogCategory](#catalogcategory) · [CatalogSubtype](#catalogsubtype) · [CatalogType](#catalogtype) · [Categories](#categories) · [CategoryType](#categorytype) · [Cell](#cell) · [Classifications](#classifications) · [ColumnWidth](#columnwidth) · [ColumnWidths](#columnwidths) · [ComponentUserField](#componentuserfield) · [ComponentUserFields](#componentuserfields) · [DesignCacheLink](#designcachelink) · [DesignCacheLinks](#designcachelinks) · [HiddenPadLayers](#hiddenpadlayers) · [Hole](#hole) · [LibraryDefinition](#librarydefinition) · [LibraryDimension](#librarydimension) · [LibraryDimensions](#librarydimensions) · [LibraryHole](#libraryhole) · [LibraryHoles](#libraryholes) · [LibraryInternalConnections](#libraryinternalconnections) · [LibraryPad](#librarypad) · [LibraryPads](#librarypads) · [LibraryPath](#librarypath) · [LibraryPatternDrawing](#librarypatterndrawing) · [LibraryPatternDrawings](#librarypatterndrawings) · [LibraryPin](#librarypin) · [LibraryPins](#librarypins) · [LibrarySlot](#libraryslot) · [LibrarySubfolder](#librarysubfolder) · [LibrarySymbolDrawing](#librarysymboldrawing) · [LibrarySymbolDrawings](#librarysymboldrawings) · [Model3D](#model3d) · [ModelBody](#modelbody) · [ModelLine](#modelline) · [ModelOffset](#modeloffset) · [ModelRotate](#modelrotate) · [ModelZoom](#modelzoom) · [PadStyle](#padstyle) · [PadStyles](#padstyles) · [PadTerminal](#padterminal) · [PadThermals](#padthermals) · [PasteSegment](#pastesegment) · [PasteSegments](#pastesegments) · [Pattern](#pattern) · [Patterns](#patterns) · [PcbAllowedVia](#pcballowedvia) · [PcbAllowedVias](#pcballowedvias) · [PcbAssemblyExclusion](#pcbassemblyexclusion) · [PcbAssemblyExclusions](#pcbassemblyexclusions) · [PcbAssemblyVariant](#pcbassemblyvariant) · [PcbAssemblyVariants](#pcbassemblyvariants) · [PcbBoardDrawing](#pcbboarddrawing) · [PcbBoardDrawings](#pcbboarddrawings) · [PcbBorderZones](#pcbborderzones) · [PcbClassClearance](#pcbclassclearance) · [PcbClassClearanceDetails](#pcbclassclearancedetails) · [PcbClassClearances](#pcbclassclearances) · [PcbClassLayerProperties](#pcbclasslayerproperties) · [PcbClassLayerProperty](#pcbclasslayerproperty) · [PcbClassLengthResults](#pcbclasslengthresults) · [PcbComponent](#pcbcomponent) · [PcbComponents](#pcbcomponents) · [PcbConnectivityCheck](#pcbconnectivitycheck) · [PcbCopperLayer](#pcbcopperlayer) · [PcbCopperLayers](#pcbcopperlayers) · [PcbCopperPour](#pcbcopperpour) · [PcbCopperPours](#pcbcopperpours) · [PcbDesignError](#pcbdesignerror) · [PcbDesignErrors](#pcbdesignerrors) · [PcbDesignRules](#pcbdesignrules) · [PcbDifferentialPair](#pcbdifferentialpair) · [PcbDifferentialPairs](#pcbdifferentialpairs) · [PcbDimension](#pcbdimension) · [PcbDimensions](#pcbdimensions) · [PcbDocument](#pcbdocument) · [PcbDrcClearanceDetails](#pcbdrcclearancedetails) · [PcbDrcLayerClearance](#pcbdrclayerclearance) · [PcbDrcLayerClearances](#pcbdrclayerclearances) · [PcbDrcLayerSize](#pcbdrclayersize) · [PcbDrcLayerSizes](#pcbdrclayersizes) · [PcbErrorLayer](#pcberrorlayer) · [PcbErrorLayers](#pcberrorlayers) · [PcbFillLine](#pcbfillline) · [PcbFillLines](#pcbfilllines) · [PcbFillPolygon](#pcbfillpolygon) · [PcbFillPolygons](#pcbfillpolygons) · [PcbGlobalUserField](#pcbglobaluserfield) · [PcbGlobalUserFields](#pcbglobaluserfields) · [PcbGroup](#pcbgroup) · [PcbGroups](#pcbgroups) · [PcbHoles](#pcbholes) · [PcbInternalConnectionDefinition](#pcbinternalconnectiondefinition) · [PcbInternalConnectionDefinitions](#pcbinternalconnectiondefinitions) · [PcbInternalConnectionPolicies](#pcbinternalconnectionpolicies) · [PcbInternalConnectionPolicy](#pcbinternalconnectionpolicy) · [PcbLayerClearance](#pcblayerclearance) · [PcbLayerClearances](#pcblayerclearances) · [PcbLayerMaterial](#pcblayermaterial) · [PcbLayerPanel](#pcblayerpanel) · [PcbLayerStackItem](#pcblayerstackitem) · [PcbLayerStackItems](#pcblayerstackitems) · [PcbLengthConnection](#pcblengthconnection) · [PcbLengthConnections](#pcblengthconnections) · [PcbLengthRule](#pcblengthrule) · [PcbLengthRules](#pcblengthrules) · [PcbLocalGroup](#pcblocalgroup) · [PcbLocalGroups](#pcblocalgroups) · [PcbNegativePoints](#pcbnegativepoints) · [PcbNegativeTraces](#pcbnegativetraces) · [PcbNet](#pcbnet) · [PcbNetClass](#pcbnetclass) · [PcbNetClasses](#pcbnetclasses) · [PcbNetMember](#pcbnetmember) · [PcbNetMembers](#pcbnetmembers) · [PcbNets](#pcbnets) · [PcbNonSignalLayer](#pcbnonsignallayer) · [PcbNonSignalLayers](#pcbnonsignallayers) · [PcbOutlinePoint](#pcboutlinepoint) · [PcbOutlinePoints](#pcboutlinepoints) · [PcbPad](#pcbpad) · [PcbPadLayer](#pcbpadlayer) · [PcbPadThermal](#pcbpadthermal) · [PcbPads](#pcbpads) · [PcbPairCenter](#pcbpaircenter) · [PcbPairCenters](#pcbpaircenters) · [PcbPairSegment](#pcbpairsegment) · [PcbPairSegments](#pcbpairsegments) · [PcbPairSidePoint](#pcbpairsidepoint) · [PcbPairedPad](#pcbpairedpad) · [PcbPairedPads](#pcbpairedpads) · [PcbPanel](#pcbpanel) · [PcbPanelTabPosition](#pcbpaneltabposition) · [PcbPanelTabPositions](#pcbpaneltabpositions) · [PcbPattern](#pcbpattern) · [PcbPatternDimension](#pcbpatterndimension) · [PcbPatternDimensions](#pcbpatterndimensions) · [PcbPatternDrawing](#pcbpatterndrawing) · [PcbPatternDrawings](#pcbpatterndrawings) · [PcbPositivePoints](#pcbpositivepoints) · [PcbPositiveTraces](#pcbpositivetraces) · [PcbPourFill](#pcbpourfill) · [PcbPourRegion](#pcbpourregion) · [PcbPourRegions](#pcbpourregions) · [PcbRatline](#pcbratline) · [PcbRatlines](#pcbratlines) · [PcbRemovedDifferentialPair](#pcbremoveddifferentialpair) · [PcbRemovedDifferentialPairs](#pcbremoveddifferentialpairs) · [PcbRouteLayer](#pcbroutelayer) · [PcbRouteLayers](#pcbroutelayers) · [PcbRoutingSettings](#pcbroutingsettings) · [PcbSeparateTrace](#pcbseparatetrace) · [PcbSettings](#pcbsettings) · [PcbSheetSettings](#pcbsheetsettings) · [PcbSpokeLine](#pcbspokeline) · [PcbSpokeLines](#pcbspokelines) · [PcbTable](#pcbtable) · [PcbTableComponentRow](#pcbtablecomponentrow) · [PcbTableComponentRows](#pcbtablecomponentrows) · [PcbTableRowComponent](#pcbtablerowcomponent) · [PcbTableUpdate](#pcbtableupdate) · [PcbTableUpdateColumn](#pcbtableupdatecolumn) · [PcbTableUpdateColumns](#pcbtableupdatecolumns) · [PcbTables](#pcbtables) · [PcbTeardrop](#pcbteardrop) · [PcbTeardrops](#pcbteardrops) · [PcbTitleBlock](#pcbtitleblock) · [PcbTitleBlocks](#pcbtitleblocks) · [PcbTitleCell](#pcbtitlecell) · [PcbTitleCells](#pcbtitlecells) · [PcbTitleFields](#pcbtitlefields) · [PcbTrace](#pcbtrace) · [PcbTracePoint](#pcbtracepoint) · [PcbTracePoints](#pcbtracepoints) · [PcbTraceTeardrop](#pcbtraceteardrop) · [PcbTraceTeardrops](#pcbtraceteardrops) · [PcbTraces](#pcbtraces) · [PcbUnresolvedCheckTarget](#pcbunresolvedchecktarget) · [PcbUserField](#pcbuserfield) · [PcbUserFields](#pcbuserfields) · [PcbVectorPicture](#pcbvectorpicture) · [PcbVectorPoint](#pcbvectorpoint) · [PcbVectorPoints](#pcbvectorpoints) · [PcbVectorPolygon](#pcbvectorpolygon) · [PcbVectorPolygons](#pcbvectorpolygons) · [PcbViaStyle](#pcbviastyle) · [PcbViaStyles](#pcbviastyles) · [Point](#point) · [Points](#points) · [PossibleName](#possiblename) · [PossibleNames](#possiblenames) · [Prices](#prices) · [ProjectFolders](#projectfolders) · [ProjectLibraries](#projectlibraries) · [Quote](#quote) · [RowHeight](#rowheight) · [RowHeights](#rowheights) · [SchematicHierarchyBlock](#schematichierarchyblock) · [SchematicHierarchyBlocks](#schematichierarchyblocks) · [SchematicHierarchyPath](#schematichierarchypath) · [SchematicHierarchyPathItem](#schematichierarchypathitem) · [SchematicHierarchySheet](#schematichierarchysheet) · [SchematicHierarchySheets](#schematichierarchysheets) · [Slots](#slots) · [Subfolders](#subfolders) · [Suppliers](#suppliers) · [TableCells](#tablecells) · [TeardropParameters](#teardropparameters) · [TextLine](#textline) · [TextLines](#textlines) · [TitleField](#titlefield) · [UnresolvedKey](#unresolvedkey) · [UnresolvedKeys](#unresolvedkeys) · [UserField](#userfield) · [UserFields](#userfields)
+[BlindPadLayers](#blindpadlayers) · [Board](#board) · [CacheLibrary](#cachelibrary) · [CachedPart](#cachedpart) · [CatalogCategory](#catalogcategory) · [CatalogSubtype](#catalogsubtype) · [CatalogType](#catalogtype) · [Categories](#categories) · [CategoryType](#categorytype) · [Cell](#cell) · [Classifications](#classifications) · [ColumnWidth](#columnwidth) · [ColumnWidths](#columnwidths) · [ComponentUserField](#componentuserfield) · [ComponentUserFields](#componentuserfields) · [DesignCacheLink](#designcachelink) · [DesignCacheLinks](#designcachelinks) · [HiddenPadLayers](#hiddenpadlayers) · [Hole](#hole) · [LibraryDefinition](#librarydefinition) · [LibraryDimension](#librarydimension) · [LibraryDimensions](#librarydimensions) · [LibraryHole](#libraryhole) · [LibraryHoles](#libraryholes) · [LibraryInternalConnections](#libraryinternalconnections) · [LibraryPad](#librarypad) · [LibraryPads](#librarypads) · [LibraryPath](#librarypath) · [LibraryPatternDrawing](#librarypatterndrawing) · [LibraryPatternDrawings](#librarypatterndrawings) · [LibraryPin](#librarypin) · [LibraryPins](#librarypins) · [LibrarySlot](#libraryslot) · [LibrarySubfolder](#librarysubfolder) · [LibrarySymbolDrawing](#librarysymboldrawing) · [LibrarySymbolDrawings](#librarysymboldrawings) · [Model3D](#model3d) · [ModelBody](#modelbody) · [ModelLine](#modelline) · [ModelOffset](#modeloffset) · [ModelRotate](#modelrotate) · [ModelZoom](#modelzoom) · [PadStyle](#padstyle) · [PadStyles](#padstyles) · [PadTerminal](#padterminal) · [PadThermals](#padthermals) · [PasteSegment](#pastesegment) · [PasteSegments](#pastesegments) · [Pattern](#pattern) · [Patterns](#patterns) · [PcbAllowedVia](#pcballowedvia) · [PcbAllowedVias](#pcballowedvias) · [PcbAssemblyExclusion](#pcbassemblyexclusion) · [PcbAssemblyExclusions](#pcbassemblyexclusions) · [PcbAssemblyVariant](#pcbassemblyvariant) · [PcbAssemblyVariants](#pcbassemblyvariants) · [PcbBoardDrawing](#pcbboarddrawing) · [PcbBoardDrawings](#pcbboarddrawings) · [PcbBorderZones](#pcbborderzones) · [PcbClassClearance](#pcbclassclearance) · [PcbClassClearanceDetails](#pcbclassclearancedetails) · [PcbClassClearances](#pcbclassclearances) · [PcbClassLayerProperties](#pcbclasslayerproperties) · [PcbClassLayerProperty](#pcbclasslayerproperty) · [PcbClassLengthResults](#pcbclasslengthresults) · [PcbComponent](#pcbcomponent) · [PcbComponents](#pcbcomponents) · [PcbConnectivityCheck](#pcbconnectivitycheck) · [PcbCopperLayer](#pcbcopperlayer) · [PcbCopperLayers](#pcbcopperlayers) · [PcbCopperPour](#pcbcopperpour) · [PcbCopperPours](#pcbcopperpours) · [PcbDesignError](#pcbdesignerror) · [PcbDesignErrors](#pcbdesignerrors) · [PcbDesignRules](#pcbdesignrules) · [PcbDifferentialPair](#pcbdifferentialpair) · [PcbDifferentialPairs](#pcbdifferentialpairs) · [PcbDimension](#pcbdimension) · [PcbDimensions](#pcbdimensions) · [PcbDocument](#pcbdocument) · [PcbDrcClearanceDetails](#pcbdrcclearancedetails) · [PcbDrcLayerClearance](#pcbdrclayerclearance) · [PcbDrcLayerClearances](#pcbdrclayerclearances) · [PcbDrcLayerSize](#pcbdrclayersize) · [PcbDrcLayerSizes](#pcbdrclayersizes) · [PcbErrorLayer](#pcberrorlayer) · [PcbErrorLayers](#pcberrorlayers) · [PcbFillLine](#pcbfillline) · [PcbFillLines](#pcbfilllines) · [PcbFillPolygon](#pcbfillpolygon) · [PcbFillPolygons](#pcbfillpolygons) · [PcbGlobalUserField](#pcbglobaluserfield) · [PcbGlobalUserFields](#pcbglobaluserfields) · [PcbGroup](#pcbgroup) · [PcbGroups](#pcbgroups) · [PcbHoles](#pcbholes) · [PcbInternalConnectionDefinition](#pcbinternalconnectiondefinition) · [PcbInternalConnectionDefinitions](#pcbinternalconnectiondefinitions) · [PcbInternalConnectionPolicies](#pcbinternalconnectionpolicies) · [PcbInternalConnectionPolicy](#pcbinternalconnectionpolicy) · [PcbLayerClearance](#pcblayerclearance) · [PcbLayerClearances](#pcblayerclearances) · [PcbLayerMaterial](#pcblayermaterial) · [PcbLayerPanel](#pcblayerpanel) · [PcbLayerStackItem](#pcblayerstackitem) · [PcbLayerStackItems](#pcblayerstackitems) · [PcbLengthConnection](#pcblengthconnection) · [PcbLengthConnections](#pcblengthconnections) · [PcbLengthRule](#pcblengthrule) · [PcbLengthRules](#pcblengthrules) · [PcbLocalGroup](#pcblocalgroup) · [PcbLocalGroups](#pcblocalgroups) · [PcbNegativePoints](#pcbnegativepoints) · [PcbNegativeTraces](#pcbnegativetraces) · [PcbNet](#pcbnet) · [PcbNetClass](#pcbnetclass) · [PcbNetClasses](#pcbnetclasses) · [PcbNetMember](#pcbnetmember) · [PcbNetMembers](#pcbnetmembers) · [PcbNets](#pcbnets) · [PcbNonSignalLayer](#pcbnonsignallayer) · [PcbNonSignalLayers](#pcbnonsignallayers) · [PcbOutlinePoint](#pcboutlinepoint) · [PcbOutlinePoints](#pcboutlinepoints) · [PcbPad](#pcbpad) · [PcbPadLayer](#pcbpadlayer) · [PcbPadThermal](#pcbpadthermal) · [PcbPads](#pcbpads) · [PcbPairCenter](#pcbpaircenter) · [PcbPairCenters](#pcbpaircenters) · [PcbPairSegment](#pcbpairsegment) · [PcbPairSegments](#pcbpairsegments) · [PcbPairSidePoint](#pcbpairsidepoint) · [PcbPairedPad](#pcbpairedpad) · [PcbPairedPads](#pcbpairedpads) · [PcbPanel](#pcbpanel) · [PcbPanelTabPosition](#pcbpaneltabposition) · [PcbPanelTabPositions](#pcbpaneltabpositions) · [PcbPattern](#pcbpattern) · [PcbPatternDimension](#pcbpatterndimension) · [PcbPatternDimensions](#pcbpatterndimensions) · [PcbPatternDrawing](#pcbpatterndrawing) · [PcbPatternDrawings](#pcbpatterndrawings) · [PcbPositivePoints](#pcbpositivepoints) · [PcbPositiveTraces](#pcbpositivetraces) · [PcbPourFill](#pcbpourfill) · [PcbPourRegion](#pcbpourregion) · [PcbPourRegions](#pcbpourregions) · [PcbRatline](#pcbratline) · [PcbRatlines](#pcbratlines) · [PcbRemovedDifferentialPair](#pcbremoveddifferentialpair) · [PcbRemovedDifferentialPairs](#pcbremoveddifferentialpairs) · [PcbRouteLayer](#pcbroutelayer) · [PcbRouteLayers](#pcbroutelayers) · [PcbRoutingSettings](#pcbroutingsettings) · [PcbSeparateTrace](#pcbseparatetrace) · [PcbSettings](#pcbsettings) · [PcbSheetSettings](#pcbsheetsettings) · [PcbSpokeLine](#pcbspokeline) · [PcbSpokeLines](#pcbspokelines) · [PcbTable](#pcbtable) · [PcbTableComponentRow](#pcbtablecomponentrow) · [PcbTableComponentRows](#pcbtablecomponentrows) · [PcbTableRowComponent](#pcbtablerowcomponent) · [PcbTableUpdate](#pcbtableupdate) · [PcbTableUpdateColumn](#pcbtableupdatecolumn) · [PcbTableUpdateColumns](#pcbtableupdatecolumns) · [PcbTables](#pcbtables) · [PcbTeardrop](#pcbteardrop) · [PcbTeardrops](#pcbteardrops) · [PcbTitleBlock](#pcbtitleblock) · [PcbTitleBlocks](#pcbtitleblocks) · [PcbTitleCell](#pcbtitlecell) · [PcbTitleCells](#pcbtitlecells) · [PcbTitleFields](#pcbtitlefields) · [PcbTrace](#pcbtrace) · [PcbTracePoint](#pcbtracepoint) · [PcbTracePoints](#pcbtracepoints) · [PcbTraceTeardrop](#pcbtraceteardrop) · [PcbTraceTeardrops](#pcbtraceteardrops) · [PcbTraces](#pcbtraces) · [PcbUserField](#pcbuserfield) · [PcbUserFields](#pcbuserfields) · [PcbVectorPicture](#pcbvectorpicture) · [PcbVectorPoint](#pcbvectorpoint) · [PcbVectorPoints](#pcbvectorpoints) · [PcbVectorPolygon](#pcbvectorpolygon) · [PcbVectorPolygons](#pcbvectorpolygons) · [PcbViaStyle](#pcbviastyle) · [PcbViaStyles](#pcbviastyles) · [Point](#point) · [Points](#points) · [PossibleName](#possiblename) · [PossibleNames](#possiblenames) · [Prices](#prices) · [ProjectFolders](#projectfolders) · [ProjectLibraries](#projectlibraries) · [Quote](#quote) · [RowHeight](#rowheight) · [RowHeights](#rowheights) · [SchematicHierarchyBlock](#schematichierarchyblock) · [SchematicHierarchyBlocks](#schematichierarchyblocks) · [SchematicHierarchyPath](#schematichierarchypath) · [SchematicHierarchyPathItem](#schematichierarchypathitem) · [SchematicHierarchySheet](#schematichierarchysheet) · [SchematicHierarchySheets](#schematichierarchysheets) · [Slots](#slots) · [Subfolders](#subfolders) · [Suppliers](#suppliers) · [TableCells](#tablecells) · [TeardropParameters](#teardropparameters) · [TextLine](#textline) · [TextLines](#textlines) · [TitleField](#titlefield) · [UserField](#userfield) · [UserFields](#userfields)
 
 ## BlindPadLayers
 
@@ -102,7 +102,6 @@ For relationship ownership, scope, lifecycle and validation see the
 | PanelY | integer | no | no | — | — | stored |
 | ProjectLibs_Type | integer | no | no | — | — | stored |
 | ProjectLibs_Content | integer | no | no | — | — | stored |
-| DesignCache_Count | integer | no | no | — | — | stored |
 | PanelDX | number | no | no | — | shared length | stored |
 | PanelDY | number | no | no | — | shared length | stored |
 | RailLeft | number | no | no | — | shared length | stored |
@@ -112,70 +111,54 @@ For relationship ownership, scope, lifecycle and validation see the
 | OriginX | number | no | no | — | shared length | stored |
 | OriginY | number | no | no | — | shared length | stored |
 | CompFontSize | number | no | no | — | font size | stored |
-| PatternFontWidth | number | no | no | — | shared length | stored; Negative pen/width values are style selections, not physical lengths. |
+| PatternFontWidth | number | no | no | — | shared length | stored. Units apply only to nonnegative values. |
 | PatternFontScale | number | no | no | — | ratio | stored |
 | Enabled | boolean | no | no | `True` | — | stored |
 | Selected | boolean | no | no | `False` | — | stored |
 | ShieldGroup | integer | no | no | `-1` | — | stored |
 | LayerStackName | text | no | no | `''` | — | stored |
 | ClassToClass | boolean | no | no | `False` | — | stored |
-| DefaultClass | reference | no | yes | — | — | relationship |
+| DefaultClass | reference | yes | yes | — | — | relationship to `PcbNetClass` |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| DesignCache_Count | read-only |
 
 | Child | Record type | Count |
 | --- | --- | --- |
-| AssemblyVariants | [PcbAssemblyVariants](#pcbassemblyvariants) | 0..1 |
+| Points | [PcbOutlinePoints](#pcboutlinepoints) | 0..1 |
 | Layers | [PcbCopperLayers](#pcbcopperlayers) | 0..1 |
-| Ratlines | [PcbRatlines](#pcbratlines) | 0..1 |
-| DesignErrors | [PcbDesignErrors](#pcbdesignerrors) | 0..1 |
+| NonSignals | [PcbNonSignalLayers](#pcbnonsignallayers) | 0..1 |
+| HierarchySheets | [SchematicHierarchySheets](#schematichierarchysheets) | 0..1 |
 | ViaStyles | [PcbViaStyles](#pcbviastyles) | 0..1 |
 | NetClasses | [PcbNetClasses](#pcbnetclasses) | 0..1 |
-| LayerStackItems | [PcbLayerStackItems](#pcblayerstackitems) | 0..1 |
 | ClassClearances | [PcbClassClearances](#pcbclassclearances) | 0..1 |
-| DRC | [PcbDesignRules](#pcbdesignrules) | 0..1 |
-| LastDRC | [PcbDesignRules](#pcbdesignrules) | 0..1 |
-| MainLengthRule | [PcbLengthRule](#pcblengthrule) | 0..1 |
-| LengthRules | [PcbLengthRules](#pcblengthrules) | 0..1 |
-| Points | [PcbOutlinePoints](#pcboutlinepoints) | 0..1 |
-| Groups | [PcbGroups](#pcbgroups) | 0..1 |
-| NonSignals | [PcbNonSignalLayers](#pcbnonsignallayers) | 0..1 |
-| Shapes | [PcbBoardDrawings](#pcbboarddrawings) | 0..1 |
-| CopperPours | [PcbCopperPours](#pcbcopperpours) | 0..1 |
-| Tables | [PcbTables](#pcbtables) | 0..1 |
-| Dimensions | [PcbDimensions](#pcbdimensions) | 0..1 |
 | Components | [PcbComponents](#pcbcomponents) | 1..1 |
 | Nets | [PcbNets](#pcbnets) | 1..1 |
-| DifferentialPairs | [PcbDifferentialPairs](#pcbdifferentialpairs) | 0..1 |
-| RemovedDifferentialPairs | [PcbRemovedDifferentialPairs](#pcbremoveddifferentialpairs) | 0..1 |
-| HierarchySheets | [SchematicHierarchySheets](#schematichierarchysheets) | 0..1 |
-| Settings | [PcbSettings](#pcbsettings) | 0..1 |
+| Ratlines | [PcbRatlines](#pcbratlines) | 0..1 |
+| Shapes | [PcbBoardDrawings](#pcbboarddrawings) | 0..1 |
+| Groups | [PcbGroups](#pcbgroups) | 0..1 |
 | SheetSettings | [PcbSheetSettings](#pcbsheetsettings) | 0..1 |
-| Panel | [PcbPanel](#pcbpanel) | 0..1 |
+| Tables | [PcbTables](#pcbtables) | 0..1 |
+| CopperPours | [PcbCopperPours](#pcbcopperpours) | 0..1 |
+| Dimensions | [PcbDimensions](#pcbdimensions) | 0..1 |
+| Settings | [PcbSettings](#pcbsettings) | 0..1 |
+| DRC | [PcbDesignRules](#pcbdesignrules) | 0..1 |
+| LastDRC | [PcbDesignRules](#pcbdesignrules) | 0..1 |
 | ConnectivityCheck | [PcbConnectivityCheck](#pcbconnectivitycheck) | 0..1 |
-| CacheLib | [CacheLibrary](#cachelibrary) | 0..1 |
+| DesignErrors | [PcbDesignErrors](#pcbdesignerrors) | 0..1 |
 | ProjectLibs_Folders | [ProjectFolders](#projectfolders) | 0..1 |
 | ProjectLibs_Libs | [ProjectLibraries](#projectlibraries) | 0..1 |
 | DesignCache_Links | [DesignCacheLinks](#designcachelinks) | 0..1 |
+| CacheLib | [CacheLibrary](#cachelibrary) | 0..1 |
+| DifferentialPairs | [PcbDifferentialPairs](#pcbdifferentialpairs) | 0..1 |
+| RemovedDifferentialPairs | [PcbRemovedDifferentialPairs](#pcbremoveddifferentialpairs) | 0..1 |
+| LayerStackItems | [PcbLayerStackItems](#pcblayerstackitems) | 0..1 |
+| MainLengthRule | [PcbLengthRule](#pcblengthrule) | 0..1 |
+| LengthRules | [PcbLengthRules](#pcblengthrules) | 0..1 |
 | Userfields_Global | [PcbGlobalUserFields](#pcbglobaluserfields) | 0..1 |
-
-## Borders
-
-| Field | Type | Required | Nullable | Default | Unit | Access / meaning |
-| --- | --- | --- | --- | --- | --- | --- |
-| TopLine | boolean | yes | no | `False` | — | stored |
-| BottomLine | boolean | yes | no | `False` | — | stored |
-| LeftLine | boolean | yes | no | `False` | — | stored |
-| RightLine | boolean | yes | no | `False` | — | stored |
-
-## Bounds
-
-Two opposite corners, retaining their authored order.
-
-| Field | Type | Required | Nullable | Default | Unit | Access / meaning |
-| --- | --- | --- | --- | --- | --- | --- |
-| X1 | number | yes | no | `0` | shared length | stored |
-| Y1 | number | yes | no | `0` | shared length | stored |
-| X2 | number | yes | no | `0` | shared length | stored |
-| Y2 | number | yes | no | `0` | shared length | stored |
+| AssemblyVariants | [PcbAssemblyVariants](#pcbassemblyvariants) | 0..1 |
+| Panel | [PcbPanel](#pcbpanel) | 0..1 |
 
 ## CacheLibrary
 
@@ -214,7 +197,7 @@ Two opposite corners, retaining their authored order.
 | Datasheet | text | no | no | — | — | stored |
 | Name | text | yes | no | `''` | — | stored |
 | RefDes | text | yes | no | `''` | — | stored |
-| Verification | tuple | yes | no | `(False, False, False, False, False, False, False)` | — | stored; Seven compatibility verification states in their established order. |
+| Verification | tuple | yes | no | `(False, False, False, False, False, False, False)` | — | stored. Seven compatibility verification states in their established order. |
 | ↳ items | boolean | — | — | — | — | 7 items |
 
 | Child | Record type | Count |
@@ -232,7 +215,7 @@ Two opposite corners, retaining their authored order.
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
 | Name | text | yes | no | `''` | — | stored |
-| Index | integer | yes | no | `-1` | — | stored; Declared catalog key; independent of collection position. |
+| Index | integer | yes | no | `-1` | — | stored. Declared catalog key; independent of collection position. |
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -243,22 +226,20 @@ Two opposite corners, retaining their authored order.
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
 | Name | text | yes | no | `''` | — | stored |
-| Index | integer | yes | no | `-1` | — | stored; Declared catalog key; independent of collection position. |
+| Index | integer | yes | no | `-1` | — | stored. Declared catalog key; independent of collection position. |
 
 ## CatalogType
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
 | Name | text | yes | no | `''` | — | stored |
-| Index | integer | yes | no | `-1` | — | stored; Declared catalog key; independent of collection position. |
+| Index | integer | yes | no | `-1` | — | stored. Declared catalog key; independent of collection position. |
 
 | Child | Record type | Count |
 | --- | --- | --- |
 | Subtype | [CatalogSubtype](#catalogsubtype) | 0..many |
 
 ## Categories
-
-An ordered collection of CatalogCategory records.
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -268,10 +249,10 @@ An ordered collection of CatalogCategory records.
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| Type | text | yes | no | `''` | — | stored; Classification type name. |
-| SubType | text | yes | no | `''` | — | stored; Classification subtype name. |
-| TypeIndex | integer | yes | no | `-1` | — | stored; Declared type key. |
-| SubTypeIndex | integer | yes | no | `-1` | — | stored; Declared subtype key. |
+| Type | text | yes | no | `''` | — | stored. Classification type name. |
+| SubType | text | yes | no | `''` | — | stored. Classification subtype name. |
+| TypeIndex | integer | yes | no | `-1` | — | stored. Declared type key. |
+| SubTypeIndex | integer | yes | no | `-1` | — | stored. Declared subtype key. |
 
 ## Cell
 
@@ -287,7 +268,7 @@ A table cell with authored bounds and derived grid position.
 | Text | text | yes | no | — | — | stored |
 | FontName | text | yes | no | — | — | stored |
 | VectorFont | boolean | yes | no | — | — | stored |
-| FontWidth | number | yes | no | — | shared length | stored; Negative pen/width values are style selections, not physical lengths. |
+| FontWidth | number | yes | no | — | shared length | stored. Units apply only to nonnegative values. |
 | FontScale | number | yes | no | — | ratio | stored |
 | LineSpacing | number | yes | no | — | ratio | stored |
 | FontMono | boolean | no | no | `False` | — | stored |
@@ -295,12 +276,13 @@ A table cell with authored bounds and derived grid position.
 | Y1 | number | yes | no | `0` | shared length | stored |
 | X2 | number | yes | no | `0` | shared length | stored |
 | Y2 | number | yes | no | `0` | shared length | stored |
-| Column | integer | no | no | — | — | calculated; Zero-based column in its containing grid. |
-| Row | integer | no | no | — | — | calculated; Zero-based row in its containing grid. |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Column | read-only |
+| Row | read-only |
 
 ## Classifications
-
-An ordered collection of CategoryType records.
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -314,8 +296,6 @@ An ordered collection of CategoryType records.
 
 ## ColumnWidths
 
-An ordered collection of ColumnWidth records.
-
 | Child | Record type | Count |
 | --- | --- | --- |
 | pt | [ColumnWidth](#columnwidth) | 0..many |
@@ -326,20 +306,18 @@ Component user text/link and its label display and placement.
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| Name | text | yes | no | `''` | — | stored; User-visible field name. |
-| Value | text | yes | no | `''` | — | stored; Field text or link. |
-| Type | integer | yes | no | `0` | — | stored; 0 Text, 1 Link. |
-| Show | integer | yes | no | `0` | — | stored; Display choice: 0 Common, 1 Show, 2 Hide. |
-| Align | integer | yes | no | `0` | — | stored; 0 Common, 1 Center, 2 Top, 3 Bottom, 4 Left, 5 Right, 6 Corner, 7 Auto, 8 Position. |
-| Horz | integer | yes | no | `0` | — | stored; Horizontal text alignment: 0 Center, 1 Right, -1 or 2 Left. |
-| Vert | integer | yes | no | `0` | — | stored; Vertical text alignment: 0 Center, 1 Bottom, -1 or 2 Top. |
-| X | number | yes | no | `0` | shared length | stored; Local horizontal offset. |
-| Y | number | yes | no | `0` | shared length | stored; Local vertical offset. |
-| Angle | number | yes | no | `0` | radians | stored; Local text angle. |
+| Name | text | yes | no | `''` | — | stored. User-visible field name. |
+| Value | text | yes | no | `''` | — | stored. Field text or link. |
+| Type | integer | yes | no | `0` | — | stored. 0 Text, 1 Link. |
+| Show | integer | yes | no | `0` | — | stored. Display choice: 0 Common, 1 Show, 2 Hide. |
+| Align | integer | yes | no | `0` | — | stored. 0 Common, 1 Center, 2 Top, 3 Bottom, 4 Left, 5 Right, 6 Corner, 7 Auto, 8 Position. |
+| Horz | integer | yes | no | `0` | — | stored. Horizontal text alignment: 0 Center, 1 Right, -1 or 2 Left. |
+| Vert | integer | yes | no | `0` | — | stored. Vertical text alignment: 0 Center, 1 Bottom, -1 or 2 Top. |
+| X | number | yes | no | `0` | shared length | stored. Local horizontal offset. |
+| Y | number | yes | no | `0` | shared length | stored. Local vertical offset. |
+| Angle | number | yes | no | `0` | radians | stored. Local text angle. |
 
 ## ComponentUserFields
-
-An ordered collection of ComponentUserField records.
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -349,11 +327,13 @@ An ordered collection of ComponentUserField records.
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| SlotIndex | integer | yes | no | `-1` | — | stored; Managed library-slot index in the active prefix; a literal capacity value beyond it. |
+| Slot | integer or reference | yes | no | — | — | relationship to `LibrarySlot` |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| SlotIndex | writable view |
 
 ## DesignCacheLinks
-
-An ordered collection of DesignCacheLink records.
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -373,19 +353,15 @@ An ordered collection of DesignCacheLink records.
 | Locked | boolean | yes | no | `False` | — | stored |
 | X | number | yes | no | `0` | shared length | stored |
 | Y | number | yes | no | `0` | shared length | stored |
-| Diam | number | yes | no | `0` | shared length | stored; Outer diameter. |
-| HoleDiam | number | yes | no | `0` | shared length | stored; Drill diameter. |
-| Group | integer | yes | no | `-1` | — | stored; Managed pattern-group index; -1 means no group. |
-
-| Child | Record type | Count |
-| --- | --- | --- |
-| UnresolvedKeys | [UnresolvedKeys](#unresolvedkeys) | 0..1 |
+| Diam | number | yes | no | `0` | shared length | stored. Outer diameter. |
+| HoleDiam | number | yes | no | `0` | shared length | stored. Drill diameter. |
+| Group | integer | yes | no | `-1` | — | stored. Managed pattern-group index; -1 means no group. |
 
 ## LibraryDefinition
 
-| Field | Type | Required | Nullable | Default | Unit | Access / meaning |
-| --- | --- | --- | --- | --- | --- | --- |
-| Index | integer | no | no | — | — | calculated; Current zero-based variant position within its library slot. |
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Index | read-only |
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -399,14 +375,6 @@ An ordered collection of DesignCacheLink records.
 | Enabled | boolean | yes | no | — | — | stored |
 | Locked | boolean | yes | no | — | — | stored |
 | Type | integer | yes | no | — | — | stored |
-| Connected1 | integer | yes | no | — | — | stored |
-| Object1 | integer | yes | no | — | — | stored |
-| SubObject1 | integer | yes | no | — | — | stored |
-| Point1 | integer | yes | no | — | — | stored |
-| Connected2 | integer | yes | no | — | — | stored |
-| Object2 | integer | yes | no | — | — | stored |
-| SubObject2 | integer | yes | no | — | — | stored |
-| Point2 | integer | yes | no | — | — | stored |
 | Layer | integer | yes | no | — | — | stored |
 | X1 | number | yes | no | — | shared length | stored |
 | Y1 | number | yes | no | — | shared length | stored |
@@ -420,21 +388,34 @@ An ordered collection of DesignCacheLink records.
 | FontName | text | yes | no | — | — | stored |
 | FontSize | number | yes | no | — | font size | stored |
 | FontScale | number | yes | no | — | ratio | stored |
-| FontWidth | number | yes | no | — | shared length | stored; Negative pen/width values are style selections, not physical lengths. |
+| FontWidth | number | yes | no | — | shared length | stored. Units apply only to nonnegative values. |
 | ShowUnits | boolean | yes | no | — | — | stored |
 | Angle | number | yes | no | — | angle | stored |
 | ExternalRadius | number | yes | no | — | selection | stored |
 | PointerMode | integer | yes | no | — | — | stored |
 | PointerText | text | yes | no | — | — | stored |
-| Group | reference | no | yes | — | — | relationship |
 | FontMono | boolean | no | no | `False` | — | stored |
-| Index | integer | yes | no | `0` | — | calculated |
-| GroupId | integer | no | no | — | — | calculated |
-| UnresolvedGroupId | integer | no | no | — | — | stored |
+| Anchor1 | integer | yes | yes | `None` | — | stored. Fixed anchor on a physical attachment. Vertices have their own identity. |
+| Anchor2 | integer | yes | yes | `None` | — | stored. Fixed anchor on a physical attachment. Vertices have their own identity. |
+| Group | reference | yes | yes | — | — | relationship to `PcbLocalGroup` |
+| Attachment1 | reference | yes | yes | — | — | relationship to `LibraryPad`, `LibraryHole`, `LibraryPatternDrawing`, `PadTerminal`, `Point` |
+| AttachmentContainer1 | reference | yes | yes | — | — | relationship to `LibraryPad`, `LibraryPatternDrawing`, `PadTerminal` |
+| Attachment2 | reference | yes | yes | — | — | relationship to `LibraryPad`, `LibraryHole`, `LibraryPatternDrawing`, `PadTerminal`, `Point` |
+| AttachmentContainer2 | reference | yes | yes | — | — | relationship to `LibraryPad`, `LibraryPatternDrawing`, `PadTerminal` |
 
-| Child | Record type | Count |
-| --- | --- | --- |
-| UnresolvedKeys | [UnresolvedKeys](#unresolvedkeys) | 0..1 |
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Index | read-only |
+| GroupId | read-only |
+| UnresolvedGroupId | writable view |
+| Connected1 | read-only |
+| Object1 | read-only |
+| SubObject1 | read-only |
+| Point1 | read-only |
+| Connected2 | read-only |
+| Object2 | read-only |
+| SubObject2 | read-only |
+| Point2 | read-only |
 
 ## LibraryDimensions
 
@@ -450,15 +431,14 @@ An ordered collection of DesignCacheLink records.
 | Locked | boolean | yes | no | `False` | — | stored |
 | X | number | yes | no | `0` | shared length | stored |
 | Y | number | yes | no | `0` | shared length | stored |
-| Diam | number | yes | no | `0` | shared length | stored; Outer diameter. |
-| HoleDiam | number | yes | no | `0` | shared length | stored; Drill diameter. |
-| Group | reference | no | yes | — | — | relationship |
-| GroupId | integer | no | no | — | — | calculated |
-| UnresolvedGroupId | integer | no | no | — | — | stored |
+| Diam | number | yes | no | `0` | shared length | stored. Outer diameter. |
+| HoleDiam | number | yes | no | `0` | shared length | stored. Drill diameter. |
+| Group | reference | yes | yes | — | — | relationship to `PcbLocalGroup` |
 
-| Child | Record type | Count |
-| --- | --- | --- |
-| UnresolvedKeys | [UnresolvedKeys](#unresolvedkeys) | 0..1 |
+| Calculated or forwarded field | Access |
+| --- | --- |
+| GroupId | read-only |
+| UnresolvedGroupId | writable view |
 
 ## LibraryHoles
 
@@ -482,34 +462,37 @@ An ordered collection of DesignCacheLink records.
 | DisableBottomMask | integer | yes | no | — | — | stored |
 | DisableTopPaste | integer | yes | no | — | — | stored |
 | DisableBottomPaste | integer | yes | no | — | — | stored |
-| CustomSwell_New | number | yes | no | — | shared length | stored; Unit-independent selections: -1000. |
-| CustomShrink_New | number | yes | no | — | shared length | stored; Unit-independent selections: -1000. |
+| CustomSwell_New | number | yes | no | — | shared length | stored. Unit-independent selections are -1000. |
+| CustomShrink_New | number | yes | no | — | shared length | stored. Unit-independent selections are -1000. |
 | PadHole | number | yes | no | — | shared length | stored |
 | PadHoleH | number | yes | no | — | shared length | stored |
 | PadHoleType | integer | yes | no | — | — | stored |
 | SurfacePad | boolean | yes | no | — | — | stored |
-| PadShape_New | integer | yes | no | — | — | stored; Pad-shape code: 0 ellipse, 1 obround, 2 rectangle, 3 polygon, 4 D-shape, 5 unnamed, 20 fiducial; other numeric codes remain explicit. |
+| PadShape_New | integer | yes | no | — | — | stored. Pad-shape code: 0 ellipse, 1 obround, 2 rectangle, 3 polygon, 4 D-shape, 5 unnamed, 20 fiducial; other numeric codes remain explicit. |
 | PadAngle | number | yes | no | — | radians | stored |
 | PadShape_X | number | yes | no | — | shared length | stored |
 | PadShape_Y | number | yes | no | — | shared length | stored |
 | PadCorner | number | yes | no | — | percent | stored |
 | PadWidth_New | number | yes | no | — | shared length | stored |
 | PadHeight_New | number | yes | no | — | shared length | stored |
-| Group | reference | no | yes | — | — | relationship |
 | Standard | boolean | yes | no | — | — | stored |
-| PadTerminalCount | integer | no | no | — | — | calculated; Calculated number of current terminal records. |
 | PadMask_Percent | number | yes | no | — | percent | stored |
 | PadMask_EdgeGap | number | yes | no | — | shared length | stored |
 | PadMask_SegmentGap | number | yes | no | — | shared length | stored |
 | PadMask_SegmentSide | number | yes | no | — | shared length | stored |
-| Index | integer | yes | no | `0` | — | calculated |
 | StringNumber | text | yes | no | `''` | — | stored |
 | Name | text | yes | no | `''` | — | stored |
 | X | number | yes | no | `0` | shared length | stored |
 | Y | number | yes | no | `0` | shared length | stored |
-| Id | integer | no | no | — | — | stored; Optional persistent public pad key; positional writers generate their own indices. |
-| GroupId | integer | no | no | — | — | calculated |
-| UnresolvedGroupId | integer | no | no | — | — | stored |
+| Id | integer | no | no | — | — | stored. Optional persistent public pad key; positional writers generate their own indices. |
+| Group | reference | yes | yes | — | — | relationship to `PcbLocalGroup` |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Index | read-only |
+| PadTerminalCount | read-only |
+| GroupId | read-only |
+| UnresolvedGroupId | writable view |
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -517,7 +500,6 @@ An ordered collection of DesignCacheLink records.
 | PadMask_BotSegments | [PasteSegments](#pastesegments) | 0..1 |
 | PadPoints_New | [Points](#points) | 0..1 |
 | PadTerminal | [PadTerminal](#padterminal) | 0..many |
-| UnresolvedKeys | [UnresolvedKeys](#unresolvedkeys) | 0..1 |
 
 ## LibraryPads
 
@@ -543,29 +525,31 @@ An ordered collection of DesignCacheLink records.
 | VectorFont | boolean | yes | no | — | — | stored |
 | FontSize | number | yes | no | — | font size | stored |
 | FontScale | number | yes | no | — | ratio | stored |
-| FontWidth | number | yes | no | — | shared length | stored; Negative pen/width values are style selections, not physical lengths. |
+| FontWidth | number | yes | no | — | shared length | stored. Units apply only to nonnegative values. |
 | FontMono | boolean | no | no | `False` | — | stored |
 | TextShow | integer | yes | no | — | — | stored |
-| Width | number | yes | no | — | shared length | stored; Negative pen/width values are style selections, not physical lengths. |
+| Width | number | yes | no | — | shared length | stored. Units apply only to nonnegative values. |
 | TextAngle | number | yes | no | — | radians | stored |
 | TextHorz | integer | yes | no | — | — | stored |
 | TextVert | integer | yes | no | — | — | stored |
 | TextAlign | integer | yes | no | — | — | stored |
 | LineSpacing | number | yes | no | — | ratio | stored |
 | AllLayers | boolean | yes | no | — | — | stored |
-| Group | reference | no | yes | — | — | relationship |
-| PadId | integer | no | no | — | — | calculated |
-| Index | integer | yes | no | `0` | — | calculated |
-| Pad | reference | no | yes | — | — | relationship |
 | ShieldGroup | integer | no | no | `-1` | — | stored |
-| GroupId | integer | no | no | — | — | calculated |
-| UnresolvedGroupId | integer | no | no | — | — | stored |
+| Group | reference | yes | yes | — | — | relationship to `PcbLocalGroup` |
+| Pad | reference | yes | yes | — | — | relationship to `LibraryPad` |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Index | read-only |
+| GroupId | read-only |
+| UnresolvedGroupId | writable view |
+| PadId | read-only |
 
 | Child | Record type | Count |
 | --- | --- | --- |
 | Points_New | [Points](#points) | 0..1 |
 | TextLine | [TextLines](#textlines) | 0..1 |
-| UnresolvedKeys | [UnresolvedKeys](#unresolvedkeys) | 0..1 |
 
 ## LibraryPatternDrawings
 
@@ -582,7 +566,6 @@ An ordered collection of DesignCacheLink records.
 | ModelSig | text | yes | no | — | — | stored |
 | Type | integer | yes | no | — | — | stored |
 | Orientation | integer | yes | no | — | — | stored |
-| Number | integer | yes | no | — | — | stored |
 | Length | number | yes | no | — | shared length | stored |
 | Name | text | yes | no | — | — | stored |
 | StringNumber | text | yes | no | — | — | stored |
@@ -593,22 +576,23 @@ An ordered collection of DesignCacheLink records.
 | PinNameYShift | number | yes | no | — | shared length | stored |
 | ElectricType | integer | yes | no | — | — | stored |
 | NameFontSize | number | yes | no | — | font size | stored |
-| NameFontWidth | number | yes | no | — | shared length | stored; Negative pen/width values are style selections, not physical lengths. |
+| NameFontWidth | number | yes | no | — | shared length | stored. Units apply only to nonnegative values. |
 | NameFontScale | number | yes | no | — | ratio | stored |
-| Group | reference | no | yes | — | — | relationship |
 | PinNameRotate | number | yes | no | — | angle | stored |
 | PinNumRotate | number | yes | no | — | angle | stored |
 | NameFontMono | boolean | no | no | `False` | — | stored |
 | SignalDelay | number | no | no | — | delay | stored |
-| Index | integer | yes | no | `0` | — | calculated |
 | X | number | yes | no | `0` | shared length | stored |
 | Y | number | yes | no | `0` | shared length | stored |
-| GroupId | integer | no | no | — | — | calculated |
-| UnresolvedGroupId | integer | no | no | — | — | stored |
+| Group | reference | yes | yes | — | — | relationship to `PcbLocalGroup` |
+| Pad | integer or reference | yes | no | — | — | relationship to `LibraryPad` |
 
-| Child | Record type | Count |
-| --- | --- | --- |
-| UnresolvedKeys | [UnresolvedKeys](#unresolvedkeys) | 0..1 |
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Index | read-only |
+| GroupId | read-only |
+| UnresolvedGroupId | writable view |
+| Number | writable view |
 
 ## LibraryPins
 
@@ -620,10 +604,14 @@ An ordered collection of DesignCacheLink records.
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| Index | integer | no | no | — | — | calculated; Current zero-based library slot position. |
-| LibPath | text | yes | no | `''` | — | stored; Library path associated with this slot. |
+| LibPath | text | yes | no | `''` | — | stored. Library path associated with this slot. |
 | VariablePath | text | no | no | `''` | — | stored |
-| Model3DFile_Variable | text | no | no | `''` | — | stored; Model path retained on a slot without a definition. |
+| Model3DFile_Variable | text | no | no | `''` | — | stored. Model path retained on a slot without a definition. |
+| PinDefinition | reference | yes | yes | — | — | relationship to `LibraryDefinition` |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Index | read-only |
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -645,29 +633,31 @@ An ordered collection of DesignCacheLink records.
 | FontColor | integer | yes | no | — | — | stored |
 | FontType | integer | yes | no | — | — | stored |
 | FontName | text | yes | no | — | — | stored |
-| PenWidth | number | yes | no | — | shared length | stored; Negative pen/width values are style selections, not physical lengths. |
+| PenWidth | number | yes | no | — | shared length | stored. Units apply only to nonnegative values. |
 | TextAngle | number | yes | no | — | radians | stored |
 | TextHorz | integer | yes | no | — | — | stored |
 | TextVert | integer | yes | no | — | — | stored |
 | TextAlign | integer | yes | no | — | — | stored |
 | LineSpacing | number | yes | no | — | ratio | stored |
-| Group | reference | no | yes | — | — | relationship |
 | ShowPart | boolean | yes | no | — | — | stored |
 | MarkingGenerated | boolean | yes | no | — | — | stored |
 | Locked | boolean | yes | no | — | — | stored |
 | VectorFont | boolean | yes | no | — | — | stored |
-| FontWidth | number | yes | no | — | shared length | stored; Negative pen/width values are style selections, not physical lengths. |
+| FontWidth | number | yes | no | — | shared length | stored. Units apply only to nonnegative values. |
 | FontScale | number | yes | no | — | ratio | stored |
 | FontMono | boolean | no | no | `False` | — | stored |
-| Index | integer | yes | no | `0` | — | calculated |
-| GroupId | integer | no | no | — | — | calculated |
-| UnresolvedGroupId | integer | no | no | — | — | stored |
+| Group | reference | yes | yes | — | — | relationship to `PcbLocalGroup` |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Index | read-only |
+| GroupId | read-only |
+| UnresolvedGroupId | writable view |
 
 | Child | Record type | Count |
 | --- | --- | --- |
 | Points_New | [Points](#points) | 0..1 |
 | TextLine | [TextLines](#textlines) | 0..1 |
-| UnresolvedKeys | [UnresolvedKeys](#unresolvedkeys) | 0..1 |
 
 ## LibrarySymbolDrawings
 
@@ -699,8 +689,6 @@ An ordered collection of DesignCacheLink records.
 
 ## ModelBody
 
-An ordered collection of ModelLine records.
-
 | Child | Record type | Count |
 | --- | --- | --- |
 | Line | [ModelLine](#modelline) | 0..many |
@@ -715,25 +703,25 @@ An ordered collection of ModelLine records.
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| X | number | yes | no | `0` | shared length | stored; Model offset on this axis. |
-| Y | number | yes | no | `0` | shared length | stored; Model offset on this axis. |
-| Z | number | yes | no | `0` | shared length | stored; Model offset on this axis. |
+| X | number | yes | no | `0` | shared length | stored. Model offset on this axis. |
+| Y | number | yes | no | `0` | shared length | stored. Model offset on this axis. |
+| Z | number | yes | no | `0` | shared length | stored. Model offset on this axis. |
 
 ## ModelRotate
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| X | number | yes | no | `0` | angle | stored; Model rotate on this axis. |
-| Y | number | yes | no | `0` | angle | stored; Model rotate on this axis. |
-| Z | number | yes | no | `0` | angle | stored; Model rotate on this axis. |
+| X | number | yes | no | `0` | angle | stored. Model rotate on this axis. |
+| Y | number | yes | no | `0` | angle | stored. Model rotate on this axis. |
+| Z | number | yes | no | `0` | angle | stored. Model rotate on this axis. |
 
 ## ModelZoom
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| X | number | yes | no | `1` | ratio | stored; Model zoom on this axis. |
-| Y | number | yes | no | `1` | ratio | stored; Model zoom on this axis. |
-| Z | number | yes | no | `1` | ratio | stored; Model zoom on this axis. |
+| X | number | yes | no | `1` | ratio | stored. Model zoom on this axis. |
+| Y | number | yes | no | `1` | ratio | stored. Model zoom on this axis. |
+| Z | number | yes | no | `1` | ratio | stored. Model zoom on this axis. |
 
 ## PadStyle
 
@@ -744,24 +732,27 @@ An ordered collection of ModelLine records.
 | PadHoleType | integer | yes | no | — | — | stored |
 | PadHole | number | yes | no | — | shared length | stored |
 | PadHoleH | number | yes | no | — | shared length | stored |
-| PadShape | integer | yes | no | — | — | stored; Pad-shape code: 0 ellipse, 1 obround, 2 rectangle, 3 polygon, 4 D-shape, 5 unnamed, 20 fiducial; other numeric codes remain explicit. |
+| PadShape | integer | yes | no | — | — | stored. Pad-shape code: 0 ellipse, 1 obround, 2 rectangle, 3 polygon, 4 D-shape, 5 unnamed, 20 fiducial; other numeric codes remain explicit. |
 | PadWidth | number | yes | no | — | shared length | stored |
 | PadHeight | number | yes | no | — | shared length | stored |
 | PadCorner | number | yes | no | — | percent | stored |
 | PadShape_X | number | yes | no | — | shared length | stored |
 | PadShape_Y | number | yes | no | — | shared length | stored |
-| PadTerminalCount | integer | no | no | — | — | calculated; Calculated number of current terminal records. |
 | TopMask_State | integer | yes | no | — | — | stored |
 | BotMask_State | integer | yes | no | — | — | stored |
 | TopPaste_State | integer | yes | no | — | — | stored |
 | BotPaste_State | integer | yes | no | — | — | stored |
-| CustomSwell_New | number | yes | no | — | shared length | stored; Unit-independent selections: -1000. |
-| CustomShrink_New | number | yes | no | — | shared length | stored; Unit-independent selections: -1000. |
+| CustomSwell_New | number | yes | no | — | shared length | stored. Unit-independent selections are -1000. |
+| CustomShrink_New | number | yes | no | — | shared length | stored. Unit-independent selections are -1000. |
 | PadMask_Percent | number | yes | no | — | percent | stored |
 | PadMask_EdgeGap | number | yes | no | — | shared length | stored |
 | PadMask_SegmentGap | number | yes | no | — | shared length | stored |
 | PadMask_SegmentSide | number | yes | no | — | shared length | stored |
 | Name | text | yes | no | `''` | — | stored |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| PadTerminalCount | read-only |
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -780,14 +771,17 @@ An ordered collection of ModelLine records.
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| Index | integer | no | no | — | — | calculated; Current terminal position. |
-| Type | integer\|text | yes | no | `0` | — | stored; Terminal shape code or a public text selection, including empty text. |
-| Angle | number | yes | no | `0` | angle | stored; Unquantized terminal angle in its public field representation. |
+| Type | integer or text | yes | no | `0` | — | stored. Terminal shape code or a public text selection, including empty text. |
+| Angle | number | yes | no | `0` | angle | stored. Unquantized terminal angle in its public field representation. |
 | X | number | yes | no | `0` | shared length | stored |
 | Y | number | yes | no | `0` | shared length | stored |
 | ShapeWidth | number | yes | no | `0` | shared length | stored |
 | ShapeHeight | number | yes | no | `0` | shared length | stored |
 | ShapeCorner | number | yes | no | `0` | percent | stored |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Index | read-only |
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -809,8 +803,6 @@ An ordered collection of ModelLine records.
 | Y2 | number | yes | no | `0` | shared length | stored |
 
 ## PasteSegments
-
-An ordered collection of PasteSegment records.
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -850,18 +842,17 @@ An ordered collection of PasteSegment records.
 | PadShape_Y | number | yes | no | — | shared length | stored |
 | PadWidth | number | yes | no | — | shared length | stored |
 | PadHeight | number | yes | no | — | shared length | stored |
-| PadShape | integer | yes | no | — | — | stored; Pad-shape code: 0 ellipse, 1 obround, 2 rectangle, 3 polygon, 4 D-shape, 5 unnamed, 20 fiducial; other numeric codes remain explicit. |
+| PadShape | integer | yes | no | — | — | stored. Pad-shape code: 0 ellipse, 1 obround, 2 rectangle, 3 polygon, 4 D-shape, 5 unnamed, 20 fiducial; other numeric codes remain explicit. |
 | SurfacePad | boolean | yes | no | — | — | stored |
 | PadHole | number | yes | no | — | shared length | stored |
 | PadHoleH | number | yes | no | — | shared length | stored |
 | PadHoleType | integer | yes | no | — | — | stored |
-| PadTerminalCount | integer | no | no | — | — | calculated; Calculated number of current terminal records. |
 | TopMask_State | integer | yes | no | — | — | stored |
 | BotMask_State | integer | yes | no | — | — | stored |
 | TopPaste_State | integer | yes | no | — | — | stored |
 | BotPaste_State | integer | yes | no | — | — | stored |
-| CustomSwell_New | number | yes | no | — | shared length | stored; Unit-independent selections: -1000. |
-| CustomShrink_New | number | yes | no | — | shared length | stored; Unit-independent selections: -1000. |
+| CustomSwell_New | number | yes | no | — | shared length | stored. Unit-independent selections are -1000. |
+| CustomShrink_New | number | yes | no | — | shared length | stored. Unit-independent selections are -1000. |
 | PadMask_Percent | number | yes | no | — | percent | stored |
 | PadMask_EdgeGap | number | yes | no | — | shared length | stored |
 | PadMask_SegmentGap | number | yes | no | — | shared length | stored |
@@ -875,7 +866,11 @@ An ordered collection of PasteSegment records.
 | Sided | boolean | no | no | — | — | stored |
 | RefDes | text | no | no | — | — | stored |
 | Name | text | yes | no | `''` | — | stored |
-| Value | text | no | no | — | — | stored; Default value supplied by an unplaced footprint template. |
+| Value | text | no | no | — | — | stored. Default value supplied by an unplaced footprint template. |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| PadTerminalCount | read-only |
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -904,8 +899,11 @@ An ordered collection of PasteSegment records.
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| Via | reference | no | yes | — | — | relationship |
-| Id | integer | no | no | — | — | calculated |
+| Via | reference | yes | yes | — | — | relationship to `PcbViaStyle` |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Id | read-only |
 
 ## PcbAllowedVias
 
@@ -917,9 +915,12 @@ An ordered collection of PasteSegment records.
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| Variant | reference | no | yes | — | — | relationship |
-| Index | integer | no | no | — | — | calculated |
-| UnresolvedIndex | integer | no | no | — | — | stored |
+| Variant | reference | yes | yes | — | — | relationship to `PcbAssemblyVariant` |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Index | read-only |
+| UnresolvedIndex | writable view |
 
 ## PcbAssemblyExclusions
 
@@ -932,7 +933,10 @@ An ordered collection of PasteSegment records.
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
 | Name | text | yes | no | `''` | — | stored |
-| Id | integer | no | no | — | — | calculated |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Id | read-only |
 
 ## PcbAssemblyVariants
 
@@ -944,14 +948,6 @@ An ordered collection of PasteSegment records.
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| Id | integer | no | no | — | — | calculated |
-| Group | reference | no | yes | — | — | relationship |
-| GroupId | integer | no | no | — | — | calculated |
-| Net | reference | no | yes | — | — | relationship |
-| NetId | integer | no | no | — | — | calculated |
-| NetNumber | integer | no | no | — | — | calculated |
-| LayerTarget | reference | no | yes | — | — | relationship |
-| LayId | integer | no | no | — | — | calculated |
 | Enabled | boolean | no | no | `False` | — | stored |
 | Selected | boolean | no | no | `False` | — | stored |
 | AllLayers | boolean | no | no | `False` | — | stored |
@@ -972,9 +968,9 @@ An ordered collection of PasteSegment records.
 | TextVert | integer | no | no | `0` | — | stored |
 | TextAlign | integer | no | no | `0` | — | stored |
 | ShieldGroup | integer | no | no | `-1` | — | stored |
-| PenWidth | number | no | no | `0` | shared length | stored; Negative pen/width values are style selections, not physical lengths. |
+| PenWidth | number | no | no | `0` | shared length | stored. Units apply only to nonnegative values. |
 | FontSize | number | no | no | `0` | font size | stored |
-| FontWidth | number | no | no | `0` | shared length | stored; Negative pen/width values are style selections, not physical lengths. |
+| FontWidth | number | no | no | `0` | shared length | stored. Units apply only to nonnegative values. |
 | FontScale | number | no | no | `0` | ratio | stored |
 | LineSpacing | number | no | no | `0` | ratio | stored |
 | TextAngle | number | no | no | `0` | radians | stored |
@@ -984,7 +980,18 @@ An ordered collection of PasteSegment records.
 | FontName | text | no | no | `''` | — | stored |
 | Picture_File | text | no | no | `''` | — | stored |
 | Picture_File_Variable | text | no | no | `''` | — | stored |
-| BitmapIndex | integer | no | no | `-1` | — | stored; Unresolved external companion-table reference; -1 when file-backed or unassigned. |
+| BitmapIndex | integer | no | no | `-1` | — | stored. Unresolved external companion-table reference; -1 when file-backed or unassigned. |
+| Group | reference | yes | yes | — | — | relationship to `PcbGroup` |
+| Net | reference | yes | yes | — | — | relationship to `PcbNet` |
+| LayerTarget | reference | yes | yes | — | — | relationship to `PcbCopperLayer`, `PcbNonSignalLayer` |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Id | read-only |
+| GroupId | read-only |
+| NetNumber | read-only |
+| NetId | read-only |
+| LayId | read-only |
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -1017,12 +1024,15 @@ An ordered collection of PasteSegment records.
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| Class1 | reference | no | yes | — | — | relationship |
-| Class2 | reference | no | yes | — | — | relationship |
-| NetClass1 | integer | no | no | — | — | calculated |
-| NetClass2 | integer | no | no | — | — | calculated |
 | AllLayers | boolean | no | no | `True` | — | stored |
 | Clearance | number | no | yes | `None` | shared length | stored |
+| Class1 | reference | yes | yes | — | — | relationship to `PcbNetClass` |
+| Class2 | reference | yes | yes | — | — | relationship to `PcbNetClass` |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| NetClass1 | read-only |
+| NetClass2 | read-only |
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -1032,20 +1042,20 @@ An ordered collection of PasteSegment records.
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| TraceToTrace | number | no | no | `-1` | shared length | stored; Unit-independent selections: -1. |
-| TraceToVia | number | no | no | `-1` | shared length | stored; Unit-independent selections: -1. |
-| TraceToPad | number | no | no | `-1` | shared length | stored; Unit-independent selections: -1. |
-| TraceToSmd | number | no | no | `-1` | shared length | stored; Unit-independent selections: -1. |
-| TraceToCopper | number | no | no | `-1` | shared length | stored; Unit-independent selections: -1. |
-| ViaToVia | number | no | no | `-1` | shared length | stored; Unit-independent selections: -1. |
-| ViaToPad | number | no | no | `-1` | shared length | stored; Unit-independent selections: -1. |
-| ViaToSmd | number | no | no | `-1` | shared length | stored; Unit-independent selections: -1. |
-| ViaToCopper | number | no | no | `-1` | shared length | stored; Unit-independent selections: -1. |
-| PadToPad | number | no | no | `-1` | shared length | stored; Unit-independent selections: -1. |
-| PadToSmd | number | no | no | `-1` | shared length | stored; Unit-independent selections: -1. |
-| PadToCopper | number | no | no | `-1` | shared length | stored; Unit-independent selections: -1. |
-| SmdToSmd | number | no | no | `-1` | shared length | stored; Unit-independent selections: -1. |
-| SmdToCopper | number | no | no | `-1` | shared length | stored; Unit-independent selections: -1. |
+| TraceToTrace | number | no | no | `-1` | shared length | stored. Unit-independent selections are -1. |
+| TraceToVia | number | no | no | `-1` | shared length | stored. Unit-independent selections are -1. |
+| TraceToPad | number | no | no | `-1` | shared length | stored. Unit-independent selections are -1. |
+| TraceToSmd | number | no | no | `-1` | shared length | stored. Unit-independent selections are -1. |
+| TraceToCopper | number | no | no | `-1` | shared length | stored. Unit-independent selections are -1. |
+| ViaToVia | number | no | no | `-1` | shared length | stored. Unit-independent selections are -1. |
+| ViaToPad | number | no | no | `-1` | shared length | stored. Unit-independent selections are -1. |
+| ViaToSmd | number | no | no | `-1` | shared length | stored. Unit-independent selections are -1. |
+| ViaToCopper | number | no | no | `-1` | shared length | stored. Unit-independent selections are -1. |
+| PadToPad | number | no | no | `-1` | shared length | stored. Unit-independent selections are -1. |
+| PadToSmd | number | no | no | `-1` | shared length | stored. Unit-independent selections are -1. |
+| PadToCopper | number | no | no | `-1` | shared length | stored. Unit-independent selections are -1. |
+| SmdToSmd | number | no | no | `-1` | shared length | stored. Unit-independent selections are -1. |
+| SmdToCopper | number | no | no | `-1` | shared length | stored. Unit-independent selections are -1. |
 
 ## PcbClassClearances
 
@@ -1063,17 +1073,20 @@ An ordered collection of PasteSegment records.
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| Layer | reference | no | yes | — | — | relationship |
-| Lay | integer | no | no | — | — | calculated |
-| LayerName | text | no | no | — | — | calculated |
-| Width | number | no | no | `-1` | shared length | stored; Unit-independent selections: -1. |
-| MinWidth | number | no | no | `-1` | shared length | stored; Unit-independent selections: -1. |
-| MaxWidth | number | no | no | `-1` | shared length | stored; Unit-independent selections: -1. |
-| Clearance | number | no | no | `-1` | shared length | stored; Unit-independent selections: -1. |
-| DifClearance | number | no | no | `-1` | shared length | stored; Unit-independent selections: -1. |
-| Neck_Width | number | no | no | `-1` | shared length | stored; Unit-independent selections: -1. |
-| Neck_DifClearance | number | no | no | `-1` | shared length | stored; Unit-independent selections: -1. |
-| Neck_MaxLength | number | no | no | `-1` | shared length | stored; Unit-independent selections: -1. |
+| Width | number | no | no | `-1` | shared length | stored. Unit-independent selections are -1. |
+| MinWidth | number | no | no | `-1` | shared length | stored. Unit-independent selections are -1. |
+| MaxWidth | number | no | no | `-1` | shared length | stored. Unit-independent selections are -1. |
+| Clearance | number | no | no | `-1` | shared length | stored. Unit-independent selections are -1. |
+| DifClearance | number | no | no | `-1` | shared length | stored. Unit-independent selections are -1. |
+| Neck_Width | number | no | no | `-1` | shared length | stored. Unit-independent selections are -1. |
+| Neck_DifClearance | number | no | no | `-1` | shared length | stored. Unit-independent selections are -1. |
+| Neck_MaxLength | number | no | no | `-1` | shared length | stored. Unit-independent selections are -1. |
+| Layer | reference | yes | yes | — | — | relationship to `PcbCopperLayer` |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Lay | read-only |
+| LayerName | read-only |
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -1081,9 +1094,9 @@ An ordered collection of PasteSegment records.
 
 ## PcbClassLengthResults
 
-| Field | Type | Required | Nullable | Default | Unit | Access / meaning |
-| --- | --- | --- | --- | --- | --- | --- |
-| AnyError | boolean | no | no | — | — | calculated; Aggregate of the stored connection error results; does not calculate route length. |
+| Calculated or forwarded field | Access |
+| --- | --- |
+| AnyError | read-only |
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -1197,21 +1210,24 @@ An ordered collection of PasteSegment records.
 | GsType | integer | no | no | `0` | — | stored |
 | ShowFiducial | integer | no | no | `0` | — | stored |
 | ShieldGroup | integer | no | no | `-1` | — | stored |
-| Group | reference | no | yes | — | — | relationship |
-| GroupId | integer | no | no | — | — | calculated |
-| Layer | reference | no | yes | — | — | relationship |
-| ConnectedLayer | integer | no | no | — | — | calculated |
-| Via | reference | no | yes | — | — | relationship |
-| ViaStyle | integer | no | no | — | — | calculated |
 | Enabled | boolean | yes | no | `True` | — | stored |
 | X | number | yes | no | `0` | shared length | stored |
 | Y | number | yes | no | `0` | shared length | stored |
 | Angle | number | yes | no | `0` | radians | stored |
-| PlacementClearance | number | no | no | `-1` | shared length | stored; Unit-independent selections: -1. |
+| PlacementClearance | number | no | no | `-1` | shared length | stored. Unit-independent selections are -1. |
 | MarkingFontSize | number | no | no | `5` | font size | stored |
 | Component_CategoryName | text | no | no | `''` | — | stored |
 | Component_CategoryIndex | integer | no | no | `-1` | — | stored |
-| Number | integer | no | no | — | — | calculated |
+| Layer | reference | yes | yes | — | — | relationship to `PcbCopperLayer` |
+| Via | reference | yes | yes | — | — | relationship to `PcbViaStyle` |
+| Group | reference | yes | yes | — | — | relationship to `PcbGroup` |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Number | read-only |
+| ConnectedLayer | read-only |
+| ViaStyle | read-only |
+| GroupId | read-only |
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -1243,15 +1259,18 @@ An ordered collection of PasteSegment records.
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
 | Name | text | yes | no | `''` | — | stored |
-| Number | integer | no | no | — | — | calculated |
 | Enabled | boolean | no | no | `True` | — | stored |
 | Color | integer | no | no | `0` | — | stored |
 | Type | integer | no | no | `0` | — | stored |
 | HoleType | integer | no | no | `0` | — | stored |
 | HoleRing | number | no | no | `0` | shared length | stored |
 | Locked | boolean | no | no | `False` | — | stored |
-| Net | reference | no | yes | — | — | relationship |
-| NetNumber | integer | no | no | — | — | calculated |
+| Net | reference | yes | yes | — | — | relationship to `PcbNet` |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Number | read-only |
+| NetNumber | read-only |
 
 ## PcbCopperLayers
 
@@ -1263,14 +1282,6 @@ An ordered collection of PasteSegment records.
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| Id | integer | no | no | — | — | calculated |
-| Group | reference | no | yes | — | — | relationship |
-| GroupId | integer | no | no | — | — | calculated |
-| Net | reference | no | yes | — | — | relationship |
-| NetId | integer | no | no | — | — | calculated |
-| NetNumber | integer | no | no | — | — | calculated |
-| Layer | reference | no | yes | — | — | relationship |
-| Lay | integer | no | no | — | — | calculated |
 | Enabled | boolean | no | no | `False` | — | stored |
 | Selected | boolean | no | no | `False` | — | stored |
 | Poured | boolean | no | no | `False` | — | stored |
@@ -1297,6 +1308,17 @@ An ordered collection of PasteSegment records.
 | BoardClearance | number | no | no | `0` | shared length | stored |
 | SMD_SpokeWidth | number | no | no | `0` | shared length | stored |
 | MinimumArea | number | no | no | `0` | shared length squared | stored |
+| Group | reference | yes | yes | — | — | relationship to `PcbGroup` |
+| Net | reference | yes | yes | — | — | relationship to `PcbNet` |
+| Layer | reference | yes | yes | — | — | relationship to `PcbCopperLayer` |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Id | read-only |
+| GroupId | read-only |
+| NetNumber | read-only |
+| NetId | read-only |
+| Lay | read-only |
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -1313,7 +1335,6 @@ An ordered collection of PasteSegment records.
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| Id | integer | no | no | — | — | calculated |
 | Enabled | boolean | no | no | `True` | — | stored |
 | X | number | no | no | `0` | shared length | stored |
 | Y | number | no | no | `0` | shared length | stored |
@@ -1323,31 +1344,35 @@ An ordered collection of PasteSegment records.
 | RuleType | integer | no | no | `-1` | — | stored |
 | ObjectType1 | integer | no | no | `-1` | — | stored |
 | ObjectType2 | integer | no | no | `-1` | — | stored |
-| Target1 | reference | no | yes | — | — | relationship |
-| Object1 | integer | no | no | — | — | calculated |
-| SubObject1 | integer | no | no | — | — | calculated |
-| Point1 | integer | no | no | — | — | calculated |
-| ExtObject1 | integer | no | no | — | — | calculated |
-| Target2 | reference | no | yes | — | — | relationship |
-| Object2 | integer | no | no | — | — | calculated |
-| SubObject2 | integer | no | no | — | — | calculated |
-| Point2 | integer | no | no | — | — | calculated |
-| ExtObject2 | integer | no | no | — | — | calculated |
-| NetClass1 | reference | no | yes | — | — | relationship |
-| ObjectNetClass1 | integer | no | no | — | — | calculated |
-| UnresolvedObjectNetClass1 | integer | no | no | — | — | stored |
-| NetClass2 | reference | no | yes | — | — | relationship |
-| ObjectNetClass2 | integer | no | no | — | — | calculated |
-| UnresolvedObjectNetClass2 | integer | no | no | — | — | stored |
-| RuleLayer | reference | no | yes | — | — | relationship |
-| RuleLay | integer | no | no | — | — | calculated |
-| UnresolvedRuleLay | integer | no | no | — | — | stored |
+| RuleLayer | reference | yes | yes | — | — | relationship to `PcbCopperLayer` |
+| NetClass1 | reference | yes | yes | — | — | relationship to `PcbNetClass` |
+| NetClass2 | reference | yes | yes | — | — | relationship to `PcbNetClass` |
+| Target1 | reference | yes | yes | — | — | relationship to `Board`, `PcbOutlinePoint`, `PcbPad`, `Hole`, `PcbTrace`, `PcbTracePoint`, `PcbBoardDrawing`, `PcbComponent`, `PcbCopperPour`, `PcbTeardrop`, `PcbPairCenter`, `PcbLengthConnection` |
+| TargetScope1 | reference | yes | yes | — | — | relationship to `PcbNet`, `PcbTrace`, `PcbDifferentialPair`, `PcbPairSegment`, `PcbClassLengthResults`, `PcbLengthRule` |
+| Target2 | reference | yes | yes | — | — | relationship to `Board`, `PcbOutlinePoint`, `PcbPad`, `Hole`, `PcbTrace`, `PcbTracePoint`, `PcbBoardDrawing`, `PcbComponent`, `PcbCopperPour`, `PcbTeardrop`, `PcbPairCenter`, `PcbLengthConnection` |
+| TargetScope2 | reference | yes | yes | — | — | relationship to `PcbNet`, `PcbTrace`, `PcbDifferentialPair`, `PcbPairSegment`, `PcbClassLengthResults`, `PcbLengthRule` |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Id | read-only |
+| RuleLay | read-only |
+| ObjectNetClass1 | read-only |
+| ObjectNetClass2 | read-only |
+| UnresolvedRuleLay | writable view |
+| UnresolvedObjectNetClass1 | writable view |
+| UnresolvedObjectNetClass2 | writable view |
+| Object1 | read-only |
+| SubObject1 | read-only |
+| Point1 | read-only |
+| ExtObject1 | read-only |
+| Object2 | read-only |
+| SubObject2 | read-only |
+| Point2 | read-only |
+| ExtObject2 | read-only |
 
 | Child | Record type | Count |
 | --- | --- | --- |
 | Layers | [PcbErrorLayers](#pcberrorlayers) | 0..1 |
-| UnresolvedTarget1 | [PcbUnresolvedCheckTarget](#pcbunresolvedchecktarget) | 0..1 |
-| UnresolvedTarget2 | [PcbUnresolvedCheckTarget](#pcbunresolvedchecktarget) | 0..1 |
 
 ## PcbDesignErrors
 
@@ -1386,19 +1411,22 @@ An ordered collection of PasteSegment records.
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| Class | reference | no | yes | — | — | relationship |
-| NetClass | integer | no | no | — | — | calculated |
-| Id | integer | no | no | — | — | calculated |
 | Name | text | no | no | `''` | — | stored |
 | Enabled | boolean | no | no | `True` | — | stored |
 | CustomColor | boolean | no | no | `False` | — | stored |
 | TraceColor | integer | no | no | `0` | — | stored |
 | AutoPadPoints | boolean | no | no | `True` | — | stored |
 | RouteMode | integer | no | no | `0` | — | stored |
-| PosNet | reference | no | yes | — | — | relationship |
-| NegNet | reference | no | yes | — | — | relationship |
-| PosNetIndex | integer | no | no | — | — | calculated |
-| NegNetIndex | integer | no | no | — | — | calculated |
+| Class | reference | yes | yes | — | — | relationship to `PcbNetClass` |
+| PosNet | reference | yes | yes | — | — | relationship to `PcbNet` |
+| NegNet | reference | yes | yes | — | — | relationship to `PcbNet` |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Id | read-only |
+| NetClass | read-only |
+| PosNetIndex | read-only |
+| NegNetIndex | read-only |
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -1420,14 +1448,6 @@ An ordered collection of PasteSegment records.
 | Enabled | boolean | yes | no | — | — | stored |
 | Locked | boolean | yes | no | — | — | stored |
 | Type | integer | yes | no | — | — | stored |
-| Connected1 | integer | yes | no | — | — | stored |
-| Object1 | integer | yes | no | — | — | stored |
-| SubObject1 | integer | yes | no | — | — | stored |
-| Point1 | integer | yes | no | — | — | stored |
-| Connected2 | integer | yes | no | — | — | stored |
-| Object2 | integer | yes | no | — | — | stored |
-| SubObject2 | integer | yes | no | — | — | stored |
-| Point2 | integer | yes | no | — | — | stored |
 | Layer | integer | yes | no | — | — | stored |
 | X1 | number | yes | no | — | shared length | stored |
 | Y1 | number | yes | no | — | shared length | stored |
@@ -1441,25 +1461,45 @@ An ordered collection of PasteSegment records.
 | FontName | text | yes | no | — | — | stored |
 | FontSize | number | yes | no | — | font size | stored |
 | FontScale | number | yes | no | — | ratio | stored |
-| FontWidth | number | yes | no | — | shared length | stored; Negative pen/width values are style selections, not physical lengths. |
+| FontWidth | number | yes | no | — | shared length | stored. Units apply only to nonnegative values. |
 | ShowUnits | boolean | yes | no | — | — | stored |
 | Angle | number | yes | no | — | angle | stored |
 | ExternalRadius | number | yes | no | — | selection | stored |
 | PointerMode | integer | yes | no | — | — | stored |
 | PointerText | text | yes | no | — | — | stored |
-| Group | reference | no | yes | — | — | relationship |
 | FontMono | boolean | no | no | `False` | — | stored |
-| Index | integer | yes | no | `0` | — | calculated |
-| GroupId | integer | no | no | — | — | calculated |
 | Selected | boolean | no | no | `False` | — | stored |
 | PanelExclude | boolean | no | no | `False` | — | stored |
-| NonSignalLayer | reference | no | yes | — | — | relationship |
-| NonSignal | integer | no | no | — | — | calculated |
-| UnresolvedNonSignal | integer | no | no | — | — | stored |
+| Anchor1 | integer | yes | yes | `None` | — | stored |
+| PanelAnchor1 | tuple | no | no | — | — | stored |
+| ↳ Object | integer | yes | no | — | — |  |
+| ↳ SubObject | integer | yes | no | — | — |  |
+| ↳ Point | integer | yes | no | — | — |  |
+| Anchor2 | integer | yes | yes | `None` | — | stored |
+| PanelAnchor2 | tuple | no | no | — | — | stored |
+| ↳ Object | integer | yes | no | — | — |  |
+| ↳ SubObject | integer | yes | no | — | — |  |
+| ↳ Point | integer | yes | no | — | — |  |
+| Group | reference | yes | yes | — | — | relationship to `PcbGroup` |
+| NonSignalLayer | reference | yes | yes | — | — | relationship to `PcbNonSignalLayer` |
+| Attachment1 | reference | yes | yes | — | — | relationship to `PcbPad`, `PcbPatternDrawing`, `Hole`, `PcbTracePoint`, `Point`, `PcbBoardDrawing`, `PcbOutlinePoint`, `PcbComponent` |
+| AttachmentContainer1 | reference | yes | yes | — | — | relationship to `PcbBoardDrawing`, `PcbPatternDrawing` |
+| Attachment2 | reference | yes | yes | — | — | relationship to `PcbPad`, `PcbPatternDrawing`, `Hole`, `PcbTracePoint`, `Point`, `PcbBoardDrawing`, `PcbOutlinePoint`, `PcbComponent` |
+| AttachmentContainer2 | reference | yes | yes | — | — | relationship to `PcbBoardDrawing`, `PcbPatternDrawing` |
 
-| Child | Record type | Count |
-| --- | --- | --- |
-| UnresolvedKeys | [UnresolvedKeys](#unresolvedkeys) | 0..1 |
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Index | read-only |
+| GroupId | read-only |
+| NonSignal | read-only |
+| Connected1 | read-only |
+| Object1 | read-only |
+| SubObject1 | read-only |
+| Point1 | read-only |
+| Connected2 | read-only |
+| Object2 | read-only |
+| SubObject2 | read-only |
+| Point2 | read-only |
 
 ## PcbDimensions
 
@@ -1471,7 +1511,7 @@ An ordered collection of PasteSegment records.
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| Units | text | yes | no | `'mm'` | — | stored; Display units; stored coordinates remain in shared length units. |
+| Units | text | yes | no | `'mm'` | — | stored. Display units; stored coordinates remain in shared length units. Allowed values are 'mm', 'mil', 'inch'. |
 | Scale | number | no | no | `100` | % | stored |
 | Xpos | number | no | no | `0` | shared length | stored |
 | Ypos | number | no | no | `0` | shared length | stored |
@@ -1484,44 +1524,47 @@ An ordered collection of PasteSegment records.
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| TraceToTrace | number | no | no | `-1` | shared length | stored; Unit-independent selections: -1. |
-| TraceToVia | number | no | no | `-1` | shared length | stored; Unit-independent selections: -1. |
-| TraceToPad | number | no | no | `-1` | shared length | stored; Unit-independent selections: -1. |
-| TraceToSmd | number | no | no | `-1` | shared length | stored; Unit-independent selections: -1. |
-| TraceToCopper | number | no | no | `-1` | shared length | stored; Unit-independent selections: -1. |
-| TraceToDrill | number | no | no | `-1` | shared length | stored; Unit-independent selections: -1. |
-| TraceToBoard | number | no | no | `-1` | shared length | stored; Unit-independent selections: -1. |
-| ViaToVia | number | no | no | `-1` | shared length | stored; Unit-independent selections: -1. |
-| ViaToPad | number | no | no | `-1` | shared length | stored; Unit-independent selections: -1. |
-| ViaToSmd | number | no | no | `-1` | shared length | stored; Unit-independent selections: -1. |
-| ViaToCopper | number | no | no | `-1` | shared length | stored; Unit-independent selections: -1. |
-| ViaToDrill | number | no | no | `-1` | shared length | stored; Unit-independent selections: -1. |
-| ViaToBoard | number | no | no | `-1` | shared length | stored; Unit-independent selections: -1. |
-| PadToPad | number | no | no | `-1` | shared length | stored; Unit-independent selections: -1. |
-| PadToSmd | number | no | no | `-1` | shared length | stored; Unit-independent selections: -1. |
-| PadToCopper | number | no | no | `-1` | shared length | stored; Unit-independent selections: -1. |
-| PadToDrill | number | no | no | `-1` | shared length | stored; Unit-independent selections: -1. |
-| PadToBoard | number | no | no | `-1` | shared length | stored; Unit-independent selections: -1. |
-| SmdToSmd | number | no | no | `-1` | shared length | stored; Unit-independent selections: -1. |
-| SmdToCopper | number | no | no | `-1` | shared length | stored; Unit-independent selections: -1. |
-| SmdToDrill | number | no | no | `-1` | shared length | stored; Unit-independent selections: -1. |
-| SmdToBoard | number | no | no | `-1` | shared length | stored; Unit-independent selections: -1. |
-| CopperToCopper | number | no | no | `-1` | shared length | stored; Unit-independent selections: -1. |
-| CopperToDrill | number | no | no | `-1` | shared length | stored; Unit-independent selections: -1. |
-| CopperToBoard | number | no | no | `-1` | shared length | stored; Unit-independent selections: -1. |
-| DrillToDrill | number | no | no | `-1` | shared length | stored; Unit-independent selections: -1. |
-| DrillToBoard | number | no | no | `-1` | shared length | stored; Unit-independent selections: -1. |
+| TraceToTrace | number | no | no | `-1` | shared length | stored. Unit-independent selections are -1. |
+| TraceToVia | number | no | no | `-1` | shared length | stored. Unit-independent selections are -1. |
+| TraceToPad | number | no | no | `-1` | shared length | stored. Unit-independent selections are -1. |
+| TraceToSmd | number | no | no | `-1` | shared length | stored. Unit-independent selections are -1. |
+| TraceToCopper | number | no | no | `-1` | shared length | stored. Unit-independent selections are -1. |
+| TraceToDrill | number | no | no | `-1` | shared length | stored. Unit-independent selections are -1. |
+| TraceToBoard | number | no | no | `-1` | shared length | stored. Unit-independent selections are -1. |
+| ViaToVia | number | no | no | `-1` | shared length | stored. Unit-independent selections are -1. |
+| ViaToPad | number | no | no | `-1` | shared length | stored. Unit-independent selections are -1. |
+| ViaToSmd | number | no | no | `-1` | shared length | stored. Unit-independent selections are -1. |
+| ViaToCopper | number | no | no | `-1` | shared length | stored. Unit-independent selections are -1. |
+| ViaToDrill | number | no | no | `-1` | shared length | stored. Unit-independent selections are -1. |
+| ViaToBoard | number | no | no | `-1` | shared length | stored. Unit-independent selections are -1. |
+| PadToPad | number | no | no | `-1` | shared length | stored. Unit-independent selections are -1. |
+| PadToSmd | number | no | no | `-1` | shared length | stored. Unit-independent selections are -1. |
+| PadToCopper | number | no | no | `-1` | shared length | stored. Unit-independent selections are -1. |
+| PadToDrill | number | no | no | `-1` | shared length | stored. Unit-independent selections are -1. |
+| PadToBoard | number | no | no | `-1` | shared length | stored. Unit-independent selections are -1. |
+| SmdToSmd | number | no | no | `-1` | shared length | stored. Unit-independent selections are -1. |
+| SmdToCopper | number | no | no | `-1` | shared length | stored. Unit-independent selections are -1. |
+| SmdToDrill | number | no | no | `-1` | shared length | stored. Unit-independent selections are -1. |
+| SmdToBoard | number | no | no | `-1` | shared length | stored. Unit-independent selections are -1. |
+| CopperToCopper | number | no | no | `-1` | shared length | stored. Unit-independent selections are -1. |
+| CopperToDrill | number | no | no | `-1` | shared length | stored. Unit-independent selections are -1. |
+| CopperToBoard | number | no | no | `-1` | shared length | stored. Unit-independent selections are -1. |
+| DrillToDrill | number | no | no | `-1` | shared length | stored. Unit-independent selections are -1. |
+| DrillToBoard | number | no | no | `-1` | shared length | stored. Unit-independent selections are -1. |
 
 ## PcbDrcLayerClearance
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| Layer | reference | no | yes | — | — | relationship |
-| Lay | integer | no | no | — | — | calculated |
-| SameTraceToTrace | number | no | no | `-1` | shared length | stored; Unit-independent selections: -1. |
-| SameSmdToVia | number | no | no | `-1` | shared length | stored; Unit-independent selections: -1. |
-| SameSmdToPad | number | no | no | `-1` | shared length | stored; Unit-independent selections: -1. |
-| SameSmdToSmd | number | no | no | `-1` | shared length | stored; Unit-independent selections: -1. |
+| SameTraceToTrace | number | no | no | `-1` | shared length | stored. Unit-independent selections are -1. |
+| SameSmdToVia | number | no | no | `-1` | shared length | stored. Unit-independent selections are -1. |
+| SameSmdToPad | number | no | no | `-1` | shared length | stored. Unit-independent selections are -1. |
+| SameSmdToSmd | number | no | no | `-1` | shared length | stored. Unit-independent selections are -1. |
+| Layer | reference | yes | yes | — | — | relationship to `PcbCopperLayer` |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Lay | read-only |
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -1537,14 +1580,17 @@ An ordered collection of PasteSegment records.
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| Layer | reference | no | yes | — | — | relationship |
-| Lay | integer | no | no | — | — | calculated |
-| MinTrace | number | no | no | `-1` | shared length | stored; Unit-independent selections: -1. |
-| MinDrill | number | no | no | `-1` | shared length | stored; Unit-independent selections: -1. |
-| MinRing | number | no | no | `-1` | shared length | stored; Unit-independent selections: -1. |
-| MaxRing | number | no | no | `-1` | shared length | stored; Unit-independent selections: -1. |
-| MaxPlatedHole | number | no | no | `-1` | shared length | stored; Unit-independent selections: -1. |
-| MaxNonPlatedHole | number | no | no | `-1` | shared length | stored; Unit-independent selections: -1. |
+| MinTrace | number | no | no | `-1` | shared length | stored. Unit-independent selections are -1. |
+| MinDrill | number | no | no | `-1` | shared length | stored. Unit-independent selections are -1. |
+| MinRing | number | no | no | `-1` | shared length | stored. Unit-independent selections are -1. |
+| MaxRing | number | no | no | `-1` | shared length | stored. Unit-independent selections are -1. |
+| MaxPlatedHole | number | no | no | `-1` | shared length | stored. Unit-independent selections are -1. |
+| MaxNonPlatedHole | number | no | no | `-1` | shared length | stored. Unit-independent selections are -1. |
+| Layer | reference | yes | yes | — | — | relationship to `PcbCopperLayer` |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Lay | read-only |
 
 ## PcbDrcLayerSizes
 
@@ -1556,9 +1602,12 @@ An ordered collection of PasteSegment records.
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| Layer | reference | no | yes | — | — | relationship |
-| Index | integer | no | no | — | — | calculated |
-| UnresolvedIndex | integer | no | no | — | — | stored |
+| Layer | reference | yes | yes | — | — | relationship to `PcbCopperLayer` |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Index | read-only |
+| UnresolvedIndex | writable view |
 
 ## PcbErrorLayers
 
@@ -1574,8 +1623,11 @@ An ordered collection of PasteSegment records.
 | Y1 | number | no | no | `0` | shared length | stored |
 | X2 | number | no | no | `0` | shared length | stored |
 | Y2 | number | no | no | `0` | shared length | stored |
-| Region | reference | no | yes | — | — | relationship |
-| RegionId | integer | no | no | — | — | calculated; Current group label, or -1 when unassigned; edit Region instead. |
+| Region | reference | yes | yes | — | — | relationship to `PcbPourRegion` |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| RegionId | read-only |
 
 ## PcbFillLines
 
@@ -1587,8 +1639,11 @@ An ordered collection of PasteSegment records.
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| Region | reference | no | yes | — | — | relationship |
-| RegionId | integer | no | no | — | — | calculated; Current group label, or -1 when unassigned; edit Region instead. |
+| Region | reference | yes | yes | — | — | relationship to `PcbPourRegion` |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| RegionId | read-only |
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -1605,11 +1660,14 @@ An ordered collection of PasteSegment records.
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
 | Name | text | yes | no | `''` | — | stored |
-| Value | text | no | no | — | — | calculated; Generated case-insensitive field-name key used by ASC and DIP. |
 | SilkShow | integer | no | no | — | — | stored |
 | SilkAlign | integer | no | no | — | — | stored |
 | AssyShow | integer | no | no | — | — | stored |
 | AssyAlign | integer | no | no | — | — | stored |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Value | read-only |
 
 ## PcbGlobalUserFields
 
@@ -1621,11 +1679,14 @@ An ordered collection of PasteSegment records.
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| Id | integer | no | no | — | — | calculated |
 | Enabled | boolean | no | no | `False` | — | stored |
 | Selected | boolean | no | no | `False` | — | stored |
 | X | number | no | no | `0` | shared length | stored |
 | Y | number | no | no | `0` | shared length | stored |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Id | read-only |
 
 ## PcbGroups
 
@@ -1643,10 +1704,13 @@ An ordered collection of PasteSegment records.
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| Pad1 | reference | no | yes | — | — | relationship |
-| Pad2 | reference | no | yes | — | — | relationship |
-| X | integer | no | no | — | — | calculated |
-| Y | integer | no | no | — | — | calculated |
+| Pad1 | reference | yes | yes | — | — | relationship to `LibraryPad`, `PcbPad` |
+| Pad2 | reference | yes | yes | — | — | relationship to `LibraryPad`, `PcbPad` |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| X | read-only |
+| Y | read-only |
 
 ## PcbInternalConnectionDefinitions
 
@@ -1664,21 +1728,19 @@ An ordered collection of PasteSegment records.
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| Pad | reference | no | yes | — | — | relationship; A member selecting the connected group. Serialization preserves the group policy; the representative member can be canonicalized when reading a file. |
 | ConnectAll | boolean | no | no | `False` | — | stored |
-| Id | integer | no | no | — | — | calculated |
-| Members | tuple | no | yes | — | — | calculated |
-| ↳ items | reference | — | — | — | — | variable items |
-| Ratlines | tuple | no | yes | — | — | calculated |
-| ↳ items | tuple | — | — | — | — | variable items |
+| Pad | reference | yes | yes | — | — | relationship to `PcbPad` |
 
 ## PcbLayerClearance
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| Layer | reference | no | yes | — | — | relationship |
-| Lay | integer | no | no | — | — | calculated |
 | Clearance | number | no | yes | `None` | shared length | stored |
+| Layer | reference | yes | yes | — | — | relationship to `PcbCopperLayer` |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Lay | read-only |
 
 ## PcbLayerClearances
 
@@ -1691,11 +1753,14 @@ An ordered collection of PasteSegment records.
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
 | Name | text | no | no | `''` | — | stored |
-| Type | integer | no | no | — | — | calculated; Conductor/plane follows the copper layer; an item without a copper layer is dielectric. |
 | VariableThickness | boolean | no | no | `False` | — | stored |
 | Constant | number | no | no | `0` | ratio | stored |
 | Thickness | number | no | no | `0` | shared length | stored |
 | TraceWidth | number | no | no | `0` | shared length | stored |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Type | read-only |
 
 ## PcbLayerPanel
 
@@ -1721,9 +1786,12 @@ An ordered collection of PasteSegment records.
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| Id | integer | no | no | — | — | calculated |
-| Layer | reference | no | yes | — | — | relationship |
-| Lay | integer | no | no | — | — | calculated |
+| Layer | reference | yes | yes | — | — | relationship to `PcbCopperLayer` |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Id | read-only |
+| Lay | read-only |
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -1739,18 +1807,21 @@ An ordered collection of PasteSegment records.
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| Net | reference | no | yes | — | — | relationship |
-| NetId | integer | no | no | — | — | calculated |
-| Pad1 | reference | no | yes | — | — | relationship |
-| Component1 | reference | no | yes | — | — | calculated |
-| ComponentIndex1 | integer | no | no | — | — | calculated |
-| PadIndex1 | integer | no | no | — | — | calculated |
-| Pad2 | reference | no | yes | — | — | relationship |
-| Component2 | reference | no | yes | — | — | calculated |
-| ComponentIndex2 | integer | no | no | — | — | calculated |
-| PadIndex2 | integer | no | no | — | — | calculated |
 | Length | number | no | no | `0` | shared length | stored |
 | Error | boolean | no | no | `False` | — | stored |
+| Net | reference | yes | yes | — | — | relationship to `PcbNet` |
+| Pad1 | reference | yes | yes | — | — | relationship to `PcbPad` |
+| Pad2 | reference | yes | yes | — | — | relationship to `PcbPad` |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| NetId | read-only |
+| PadIndex1 | read-only |
+| Component1 | read-only |
+| ComponentIndex1 | read-only |
+| PadIndex2 | read-only |
+| Component2 | read-only |
+| ComponentIndex2 | read-only |
 
 ## PcbLengthConnections
 
@@ -1764,10 +1835,13 @@ An ordered collection of PasteSegment records.
 | --- | --- | --- | --- | --- | --- | --- |
 | Name | text | no | no | `''` | — | stored |
 | FixedLength | number | no | no | `-1` | shared length | stored |
-| Delta | number | no | no | `Decimal('7.62')` | shared length | stored |
-| AnyError | boolean | no | no | — | — | calculated; Aggregate of the stored connection error results; does not calculate route length. |
-| Class | reference | no | yes | — | — | relationship; Optional class selection of MainLengthRule; its working name, limits and connections remain independent. |
-| NetClass | integer | no | no | — | — | calculated |
+| Delta | number | no | no | `7.62` | shared length | stored |
+| Class | reference | yes | yes | — | — | relationship to `PcbNetClass` |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| NetClass | read-only |
+| AnyError | read-only |
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -1784,9 +1858,12 @@ An ordered collection of PasteSegment records.
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
 | Enabled | boolean | yes | no | `True` | — | stored |
-| Id | integer | no | no | — | — | calculated; Calculated local group position. |
 | X | number | yes | no | `0` | shared length | stored |
 | Y | number | yes | no | `0` | shared length | stored |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Id | read-only |
 
 ## PcbLocalGroups
 
@@ -1810,8 +1887,6 @@ An ordered collection of PasteSegment records.
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| Class | reference | no | yes | — | — | relationship |
-| NetClass | integer | no | no | — | — | calculated |
 | Name | text | yes | no | `''` | — | stored |
 | Enabled | boolean | yes | no | `True` | — | stored |
 | Locked | boolean | no | no | `False` | — | stored |
@@ -1825,10 +1900,15 @@ An ordered collection of PasteSegment records.
 | TraceColor | integer | no | no | `0` | — | stored |
 | ActiveLine | integer | no | no | `-1` | — | stored |
 | ActivePoint | integer | no | no | `-1` | — | stored |
-| Width | number | no | no | `-1` | shared length | stored; Unit-independent selections: -1. |
-| Clearance | number | no | no | `-1` | shared length | stored; Unit-independent selections: -1. |
-| MeanderGap | number | no | no | `-1` | shared length | stored; Unit-independent selections: -1. |
-| Number | integer | no | no | — | — | calculated |
+| Width | number | no | no | `-1` | shared length | stored. Unit-independent selections are -1. |
+| Clearance | number | no | no | `-1` | shared length | stored. Unit-independent selections are -1. |
+| MeanderGap | number | no | no | `-1` | shared length | stored. Unit-independent selections are -1. |
+| Class | reference | yes | yes | — | — | relationship to `PcbNetClass` |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Number | read-only |
+| NetClass | read-only |
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -1842,7 +1922,6 @@ An ordered collection of PasteSegment records.
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
 | Name | text | yes | no | `''` | — | stored |
-| Id | integer | no | no | — | — | calculated |
 | Type | integer | no | no | `0` | — | stored |
 | HiddenID | integer | no | no | `0` | — | stored |
 | PriorityValue | integer | no | no | `0` | — | stored |
@@ -1859,9 +1938,13 @@ An ordered collection of PasteSegment records.
 | Tolerance | number | no | no | `0` | shared length | stored |
 | Phase | number | no | no | `0` | shared length | stored |
 | Phase_ErrorLength | number | no | no | `0` | shared length | stored |
-| LengthDelta | number | no | no | `Decimal('7.62')` | shared length | stored |
+| LengthDelta | number | no | no | `7.62` | shared length | stored |
 | FixedLength | number | no | no | `-1` | shared length | stored |
-| MaxIncorrectWayValue | number | no | no | `0` | unscaled | stored; Autorouting limit scalar, independent of display length units. |
+| MaxIncorrectWayValue | number | no | no | `0` | unscaled | stored. Autorouting limit scalar, independent of display length units. |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Id | read-only |
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -1880,9 +1963,12 @@ An ordered collection of PasteSegment records.
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| Pad | reference | no | no | — | — | calculated; Identity of the placed pad assigned to this net. |
-| ComponentIndex | integer | no | no | — | — | calculated |
-| PadIndex | integer | no | no | — | — | calculated |
+| Pad | reference | yes | yes | — | — | relationship to `PcbPad` |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| PadIndex | read-only |
+| ComponentIndex | read-only |
 
 ## PcbNetMembers
 
@@ -1901,10 +1987,13 @@ An ordered collection of PasteSegment records.
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
 | Name | text | no | no | `''` | — | stored |
-| Id | integer | no | no | — | — | calculated |
 | Color | integer | no | no | `0` | — | stored |
 | Side | integer | no | no | `0` | — | stored |
-| Visible | boolean | no | no | — | — | stored; Optional layer-panel visibility supplied by the document. |
+| Visible | boolean | no | no | — | — | stored. Optional layer-panel visibility supplied by the document. |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Id | read-only |
 
 ## PcbNonSignalLayers
 
@@ -1936,37 +2025,41 @@ An ordered collection of PasteSegment records.
 | DisableBottomMask | integer | yes | no | — | — | stored |
 | DisableTopPaste | integer | yes | no | — | — | stored |
 | DisableBottomPaste | integer | yes | no | — | — | stored |
-| CustomSwell_New | number | yes | no | — | shared length | stored; Unit-independent selections: -1000. |
-| CustomShrink_New | number | yes | no | — | shared length | stored; Unit-independent selections: -1000. |
-| PadHole | number | yes | no | — | shared length | stored |
-| PadHoleH | number | yes | no | — | shared length | stored |
+| CustomSwell_New | number | yes | no | — | shared length | stored. Unit-independent selections are -1000. |
+| CustomShrink_New | number | yes | no | — | shared length | stored. Unit-independent selections are -1000. |
+| PadHole | number | yes | yes | — | shared length | stored |
+| PadHoleH | number | yes | yes | — | shared length | stored |
 | PadHoleType | integer | yes | no | — | — | stored |
 | SurfacePad | boolean | yes | no | — | — | stored |
-| PadShape_New | integer | yes | no | — | — | stored; Pad-shape code: 0 ellipse, 1 obround, 2 rectangle, 3 polygon, 4 D-shape, 5 unnamed, 20 fiducial; other numeric codes remain explicit. |
+| PadShape_New | integer | yes | no | — | — | stored. Pad-shape code: 0 ellipse, 1 obround, 2 rectangle, 3 polygon, 4 D-shape, 5 unnamed, 20 fiducial; other numeric codes remain explicit. |
 | PadAngle | number | yes | no | — | radians | stored |
 | PadShape_X | number | yes | no | — | shared length | stored |
 | PadShape_Y | number | yes | no | — | shared length | stored |
 | PadCorner | number | yes | no | — | percent | stored |
-| PadWidth_New | number | yes | yes | — | shared length | stored; Main copper dimension; None means unavailable geometry. |
-| PadHeight_New | number | yes | yes | — | shared length | stored; Main copper dimension; None means unavailable geometry. |
+| PadWidth_New | number | yes | yes | — | shared length | stored. Main copper dimension; None means unavailable geometry. |
+| PadHeight_New | number | yes | yes | — | shared length | stored. Main copper dimension; None means unavailable geometry. |
 | Group | integer | yes | no | — | — | stored |
 | Standard | boolean | yes | no | — | — | stored |
-| PadTerminalCount | integer | no | no | — | — | calculated; Calculated number of current terminal records. |
 | PadMask_Percent | number | yes | no | — | percent | stored |
 | PadMask_EdgeGap | number | yes | no | — | shared length | stored |
 | PadMask_SegmentGap | number | yes | no | — | shared length | stored |
 | PadMask_SegmentSide | number | yes | no | — | shared length | stored |
-| Index | integer | yes | no | `0` | — | calculated |
 | StringNumber | text | yes | no | `''` | — | stored |
 | Name | text | yes | no | `''` | — | stored |
 | X | number | yes | no | `0` | shared length | stored |
 | Y | number | yes | no | `0` | shared length | stored |
-| Id | integer | no | no | — | — | stored; Optional persistent public pad key; positional writers generate their own indices. |
-| Net | reference | no | yes | — | — | relationship; Assigned PCB net identity; None disconnects the pad. |
-| NetNumber | integer | no | no | — | — | calculated; Calculated net position; edit Net instead. |
-| InternalConnection | integer | no | no | — | — | calculated; Calculated connection-group position; labels and authored pairs define membership. |
+| Id | integer | no | no | — | — | stored. Optional persistent public pad key; positional writers generate their own indices. |
 | ShieldGroup | integer | no | no | `-1` | — | stored |
 | SignalDelay | number | no | no | `0` | delay | stored |
+| DirectNet | reference | yes | yes | — | — | relationship to `PcbNet` |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Index | read-only |
+| PadTerminalCount | read-only |
+| Net | read-only |
+| NetNumber | read-only |
+| EffectiveBlindLayers | read-only |
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -1974,7 +2067,6 @@ An ordered collection of PasteSegment records.
 | PadMask_BotSegments | [PasteSegments](#pastesegments) | 0..1 |
 | PadPoints_New | [Points](#points) | 0..1 |
 | PadTerminal | [PadTerminal](#padterminal) | 0..many |
-| UnresolvedKeys | [UnresolvedKeys](#unresolvedkeys) | 0..1 |
 | HideLayer | [HiddenPadLayers](#hiddenpadlayers) | 0..1 |
 | BlindLayer | [BlindPadLayers](#blindpadlayers) | 0..1 |
 | CustomSpokes | [PadThermals](#padthermals) | 0..1 |
@@ -1984,18 +2076,24 @@ An ordered collection of PasteSegment records.
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| Layer | reference | no | yes | — | — | relationship |
-| Lay | integer | no | no | — | — | calculated |
+| Layer | reference | yes | yes | — | — | relationship to `PcbCopperLayer` |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Lay | read-only |
 
 ## PcbPadThermal
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| Layer | reference | no | yes | — | — | relationship |
-| Lay | integer | no | no | — | — | calculated |
 | Type | integer | no | no | `0` | — | stored |
 | Spoke | integer | no | no | `0` | — | stored |
 | Width | number | no | no | `0` | shared length | stored |
+| Layer | reference | yes | yes | — | — | relationship to `PcbCopperLayer` |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Lay | read-only |
 
 ## PcbPads
 
@@ -2007,32 +2105,35 @@ An ordered collection of PasteSegment records.
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| Id | integer | no | no | — | — | calculated |
-| Layer | reference | no | yes | — | — | relationship |
-| Lay | integer | no | no | — | — | calculated |
-| Via | reference | no | yes | — | — | relationship |
-| ViaStyle | integer | no | no | — | — | calculated |
 | X | number | yes | no | `0` | shared length | stored |
 | Y | number | yes | no | `0` | shared length | stored |
 | Type | integer | no | no | `0` | — | stored |
 | PosTraceSide | integer | no | no | `-1` | — | stored |
 | PosShieldGroup | integer | no | no | `-1` | — | stored |
 | NegShieldGroup | integer | no | no | `-1` | — | stored |
-| PosStartPoint | reference | no | yes | — | — | relationship |
-| PosTrace_StartPoint | integer | no | no | — | — | calculated |
-| UnresolvedPosStartPointIndex | integer | no | no | — | — | stored; An unavailable current range-point selection. |
-| PosEndPoint | reference | no | yes | — | — | relationship |
-| PosTrace_EndPoint | integer | no | no | — | — | calculated |
-| UnresolvedPosEndPointIndex | integer | no | no | — | — | stored; An unavailable current range-point selection. |
-| NegStartPoint | reference | no | yes | — | — | relationship |
-| NegTrace_StartPoint | integer | no | no | — | — | calculated |
-| UnresolvedNegStartPointIndex | integer | no | no | — | — | stored; An unavailable current range-point selection. |
-| NegEndPoint | reference | no | yes | — | — | relationship |
-| NegTrace_EndPoint | integer | no | no | — | — | calculated |
-| UnresolvedNegEndPointIndex | integer | no | no | — | — | stored; An unavailable current range-point selection. |
 | Necked | boolean | no | no | `False` | — | stored |
 | Selected | boolean | no | no | `False` | — | stored |
 | PhaseError | boolean | no | no | `False` | — | stored |
+| Layer | reference | yes | yes | — | — | relationship to `PcbCopperLayer` |
+| Via | reference | yes | yes | — | — | relationship to `PcbViaStyle` |
+| PosStartPoint | reference | yes | yes | — | — | relationship to `PcbTracePoint` |
+| PosEndPoint | reference | yes | yes | — | — | relationship to `PcbTracePoint` |
+| NegStartPoint | reference | yes | yes | — | — | relationship to `PcbTracePoint` |
+| NegEndPoint | reference | yes | yes | — | — | relationship to `PcbTracePoint` |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Id | read-only |
+| Lay | read-only |
+| ViaStyle | read-only |
+| PosTrace_StartPoint | read-only |
+| UnresolvedPosStartPointIndex | writable view |
+| PosTrace_EndPoint | read-only |
+| UnresolvedPosEndPointIndex | writable view |
+| NegTrace_StartPoint | read-only |
+| UnresolvedNegStartPointIndex | writable view |
+| NegTrace_EndPoint | read-only |
+| UnresolvedNegEndPointIndex | writable view |
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -2049,17 +2150,20 @@ An ordered collection of PasteSegment records.
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| Id | integer | no | no | — | — | calculated |
-| Start | reference | no | yes | — | — | relationship |
-| StartPoint | integer | no | no | — | — | calculated |
-| StartSegment | integer | no | no | — | — | calculated |
-| End | reference | no | yes | — | — | relationship |
-| EndPoint | integer | no | no | — | — | calculated |
-| EndSegment | integer | no | no | — | — | calculated |
-| PosTrace | reference | no | yes | — | — | relationship |
-| PosTraceIndex | integer | no | no | — | — | calculated |
-| NegTrace | reference | no | yes | — | — | relationship |
-| NegTraceIndex | integer | no | no | — | — | calculated |
+| PosTrace | reference | yes | yes | — | — | relationship to `PcbTrace` |
+| NegTrace | reference | yes | yes | — | — | relationship to `PcbTrace` |
+| Start | reference | yes | yes | — | — | relationship to `PcbPairedPad`, `PcbPairCenter` |
+| End | reference | yes | yes | — | — | relationship to `PcbPairedPad`, `PcbPairCenter` |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Id | read-only |
+| PosTraceIndex | read-only |
+| NegTraceIndex | read-only |
+| StartPoint | read-only |
+| StartSegment | read-only |
+| EndPoint | read-only |
+| EndSegment | read-only |
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -2075,11 +2179,6 @@ An ordered collection of PasteSegment records.
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| Layer | reference | no | yes | — | — | relationship |
-| Lay | integer | no | no | — | — | calculated |
-| Via | reference | no | yes | — | — | relationship |
-| ViaStyle | integer | no | no | — | — | calculated |
-| Id | integer | no | no | — | — | calculated |
 | X | number | yes | no | `0` | shared length | stored |
 | Y | number | yes | no | `0` | shared length | stored |
 | Meander | integer | no | no | `0` | — | stored |
@@ -2088,18 +2187,29 @@ An ordered collection of PasteSegment records.
 | Selected | boolean | no | no | `False` | — | stored |
 | MeanderAngle | number | no | no | `0` | angle | stored |
 | Necked | boolean | no | no | `False` | — | stored |
+| Layer | reference | yes | yes | — | — | relationship to `PcbCopperLayer` |
+| Via | reference | yes | yes | — | — | relationship to `PcbViaStyle` |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Id | read-only |
+| Lay | read-only |
+| ViaStyle | read-only |
 
 ## PcbPairedPad
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| Id | integer | no | no | — | — | calculated |
-| PosPad | reference | no | yes | — | — | relationship |
-| PosComponentIndex | integer | no | no | — | — | calculated |
-| PosPadIndex | integer | no | no | — | — | calculated |
-| NegPad | reference | no | yes | — | — | relationship |
-| NegComponentIndex | integer | no | no | — | — | calculated |
-| NegPadIndex | integer | no | no | — | — | calculated |
+| PosPad | reference | yes | yes | — | — | relationship to `PcbPad` |
+| NegPad | reference | yes | yes | — | — | relationship to `PcbPad` |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Id | read-only |
+| PosPadIndex | read-only |
+| PosComponentIndex | read-only |
+| NegPadIndex | read-only |
+| NegComponentIndex | read-only |
 
 ## PcbPairedPads
 
@@ -2163,8 +2273,8 @@ An ordered collection of PasteSegment records.
 | Spacing3 | number | yes | no | — | shared length | stored |
 | LockProperties | boolean | yes | no | — | — | stored |
 | PatternOrientation | number | yes | no | — | orientation | stored |
-| Width | number | yes | no | — | shared length | stored |
-| Height | number | yes | no | — | shared length | stored |
+| Width | number | yes | yes | — | shared length | stored |
+| Height | number | yes | yes | — | shared length | stored |
 | OriginCross | boolean | yes | no | — | — | stored |
 | OriginCircle | boolean | yes | no | — | — | stored |
 | OriginCommon | integer | yes | no | — | — | stored |
@@ -2178,20 +2288,19 @@ An ordered collection of PasteSegment records.
 | PadCorner | number | yes | no | — | percent | stored |
 | PadShape_X | number | yes | no | — | shared length | stored |
 | PadShape_Y | number | yes | no | — | shared length | stored |
-| PadWidth | number | yes | no | — | shared length | stored |
-| PadHeight | number | yes | no | — | shared length | stored |
-| PadShape | integer | yes | no | — | — | stored; Pad-shape code: 0 ellipse, 1 obround, 2 rectangle, 3 polygon, 4 D-shape, 5 unnamed, 20 fiducial; other numeric codes remain explicit. |
+| PadWidth | number | yes | yes | — | shared length | stored |
+| PadHeight | number | yes | yes | — | shared length | stored |
+| PadShape | integer | yes | no | — | — | stored. Pad-shape code: 0 ellipse, 1 obround, 2 rectangle, 3 polygon, 4 D-shape, 5 unnamed, 20 fiducial; other numeric codes remain explicit. |
 | SurfacePad | boolean | yes | no | — | — | stored |
 | PadHole | number | yes | no | — | shared length | stored |
 | PadHoleH | number | yes | no | — | shared length | stored |
 | PadHoleType | integer | yes | no | — | — | stored |
-| PadTerminalCount | integer | no | no | — | — | calculated; Calculated number of current terminal records. |
 | TopMask_State | integer | yes | no | — | — | stored |
 | BotMask_State | integer | yes | no | — | — | stored |
 | TopPaste_State | integer | yes | no | — | — | stored |
 | BotPaste_State | integer | yes | no | — | — | stored |
-| CustomSwell_New | number | yes | no | — | shared length | stored; Unit-independent selections: -1000. |
-| CustomShrink_New | number | yes | no | — | shared length | stored; Unit-independent selections: -1000. |
+| CustomSwell_New | number | yes | no | — | shared length | stored. Unit-independent selections are -1000. |
+| CustomShrink_New | number | yes | no | — | shared length | stored. Unit-independent selections are -1000. |
 | PadMask_Percent | number | yes | no | — | percent | stored |
 | PadMask_EdgeGap | number | yes | no | — | shared length | stored |
 | PadMask_SegmentGap | number | yes | no | — | shared length | stored |
@@ -2199,12 +2308,16 @@ An ordered collection of PasteSegment records.
 | OriginX | number | yes | no | — | shared length | stored |
 | OriginY | number | yes | no | — | shared length | stored |
 | Mounting | integer | yes | no | — | — | stored |
-| Pattern_CategoryName | text | yes | no | — | — | stored |
-| Pattern_CategoryIndex | integer | yes | no | — | — | stored |
+| Pattern_CategoryName | text | no | no | — | — | stored |
+| Pattern_CategoryIndex | integer | no | no | — | — | stored |
 | Datasheet | text | no | no | — | — | stored |
 | Sided | boolean | no | no | — | — | stored |
 | RefDes | text | no | no | — | — | stored |
 | Name | text | yes | no | `''` | — | stored |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| PadTerminalCount | read-only |
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -2227,14 +2340,6 @@ An ordered collection of PasteSegment records.
 | Enabled | boolean | yes | no | — | — | stored |
 | Locked | boolean | yes | no | — | — | stored |
 | Type | integer | yes | no | — | — | stored |
-| Connected1 | integer | yes | no | — | — | stored |
-| Object1 | integer | yes | no | — | — | stored |
-| SubObject1 | integer | yes | no | — | — | stored |
-| Point1 | integer | yes | no | — | — | stored |
-| Connected2 | integer | yes | no | — | — | stored |
-| Object2 | integer | yes | no | — | — | stored |
-| SubObject2 | integer | yes | no | — | — | stored |
-| Point2 | integer | yes | no | — | — | stored |
 | Layer | integer | yes | no | — | — | stored |
 | X1 | number | yes | no | — | shared length | stored |
 | Y1 | number | yes | no | — | shared length | stored |
@@ -2248,7 +2353,7 @@ An ordered collection of PasteSegment records.
 | FontName | text | yes | no | — | — | stored |
 | FontSize | number | yes | no | — | font size | stored |
 | FontScale | number | yes | no | — | ratio | stored |
-| FontWidth | number | yes | no | — | shared length | stored; Negative pen/width values are style selections, not physical lengths. |
+| FontWidth | number | yes | no | — | shared length | stored. Units apply only to nonnegative values. |
 | ShowUnits | boolean | yes | no | — | — | stored |
 | Angle | number | yes | no | — | angle | stored |
 | ExternalRadius | number | yes | no | — | selection | stored |
@@ -2256,11 +2361,24 @@ An ordered collection of PasteSegment records.
 | PointerText | text | yes | no | — | — | stored |
 | Group | integer | yes | no | — | — | stored |
 | FontMono | boolean | no | no | `False` | — | stored |
-| Index | integer | yes | no | `0` | — | calculated |
+| Anchor1 | integer | yes | yes | `None` | — | stored. Fixed anchor on a physical attachment. Vertices have their own identity. |
+| Anchor2 | integer | yes | yes | `None` | — | stored. Fixed anchor on a physical attachment. Vertices have their own identity. |
+| Attachment1 | reference | yes | yes | — | — | relationship to `PcbPad`, `Hole`, `PcbPatternDrawing`, `PadTerminal`, `Point` |
+| AttachmentContainer1 | reference | yes | yes | — | — | relationship to `PcbPad`, `PcbPatternDrawing`, `PadTerminal` |
+| Attachment2 | reference | yes | yes | — | — | relationship to `PcbPad`, `Hole`, `PcbPatternDrawing`, `PadTerminal`, `Point` |
+| AttachmentContainer2 | reference | yes | yes | — | — | relationship to `PcbPad`, `PcbPatternDrawing`, `PadTerminal` |
 
-| Child | Record type | Count |
-| --- | --- | --- |
-| UnresolvedKeys | [UnresolvedKeys](#unresolvedkeys) | 0..1 |
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Index | read-only |
+| Connected1 | read-only |
+| Object1 | read-only |
+| SubObject1 | read-only |
+| Point1 | read-only |
+| Connected2 | read-only |
+| Object2 | read-only |
+| SubObject2 | read-only |
+| Point2 | read-only |
 
 ## PcbPatternDimensions
 
@@ -2279,10 +2397,10 @@ An ordered collection of PasteSegment records.
 | VectorFont | boolean | yes | no | — | — | stored |
 | FontSize | number | yes | no | — | font size | stored |
 | FontScale | number | yes | no | — | ratio | stored |
-| FontWidth | number | yes | no | — | shared length | stored; Negative pen/width values are style selections, not physical lengths. |
+| FontWidth | number | yes | no | — | shared length | stored. Units apply only to nonnegative values. |
 | FontMono | boolean | no | no | `False` | — | stored |
 | TextShow | integer | yes | no | — | — | stored |
-| Width | number | yes | no | — | shared length | stored; Negative pen/width values are style selections, not physical lengths. |
+| Width | number | yes | no | — | shared length | stored. Units apply only to nonnegative values. |
 | TextAngle | number | yes | no | — | radians | stored |
 | TextHorz | integer | yes | no | — | — | stored |
 | TextVert | integer | yes | no | — | — | stored |
@@ -2290,17 +2408,19 @@ An ordered collection of PasteSegment records.
 | LineSpacing | number | yes | no | — | ratio | stored |
 | AllLayers | boolean | yes | no | — | — | stored |
 | Group | integer | yes | no | — | — | stored |
-| PadId | integer | no | no | — | — | calculated |
-| Index | integer | yes | no | `0` | — | calculated |
-| Pad | reference | no | yes | — | — | relationship |
 | MarkingGenerated | boolean | no | no | `False` | — | stored |
 | ShieldGroup | integer | no | no | `-1` | — | stored |
+| Pad | reference | yes | yes | — | — | relationship to `PcbPad` |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Index | read-only |
+| PadId | read-only |
 
 | Child | Record type | Count |
 | --- | --- | --- |
 | Points_New | [Points](#points) | 0..1 |
 | TextLine | [TextLines](#textlines) | 0..1 |
-| UnresolvedKeys | [UnresolvedKeys](#unresolvedkeys) | 0..1 |
 
 ## PcbPatternDrawings
 
@@ -2333,11 +2453,11 @@ An ordered collection of PasteSegment records.
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| Number | integer | yes | no | `0` | — | stored; Nonnegative classification label, unique within this fill. |
+| Number | integer | yes | no | `0` | — | stored. Nonnegative classification label, unique within this fill. |
 
 ## PcbPourRegions
 
-Available calculated classification; absence means unavailable, including when fill geometry exists.
+Available calculated classification. Absence means unavailable, including when fill geometry exists.
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -2347,21 +2467,24 @@ Available calculated classification; absence means unavailable, including when f
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| Id | integer | no | no | — | — | calculated |
 | Enabled | boolean | no | no | `True` | — | stored |
 | Hidden | boolean | no | no | `False` | — | stored |
 | X1 | number | no | no | `0` | shared length | stored |
 | Y1 | number | no | no | `0` | shared length | stored |
 | X2 | number | no | no | `0` | shared length | stored |
 | Y2 | number | no | no | `0` | shared length | stored |
-| Pad1 | reference | no | yes | — | — | relationship |
-| Component1 | reference | no | yes | — | — | calculated |
-| ComponentIndex1 | integer | no | no | — | — | calculated |
-| PadIndex1 | integer | no | no | — | — | calculated |
-| Pad2 | reference | no | yes | — | — | relationship |
-| Component2 | reference | no | yes | — | — | calculated |
-| ComponentIndex2 | integer | no | no | — | — | calculated |
-| PadIndex2 | integer | no | no | — | — | calculated |
+| Pad1 | reference | yes | yes | — | — | relationship to `PcbPad` |
+| Pad2 | reference | yes | yes | — | — | relationship to `PcbPad` |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Id | read-only |
+| PadIndex1 | read-only |
+| Component1 | read-only |
+| ComponentIndex1 | read-only |
+| PadIndex2 | read-only |
+| Component2 | read-only |
+| ComponentIndex2 | read-only |
 
 ## PcbRatlines
 
@@ -2373,17 +2496,20 @@ Available calculated classification; absence means unavailable, including when f
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| Class | reference | no | yes | — | — | relationship |
-| NetClass | integer | no | no | — | — | calculated |
-| Id | integer | no | no | — | — | calculated |
 | Name | text | no | no | `''` | — | stored |
 | Enabled | boolean | no | no | `True` | — | stored |
 | CustomColor | boolean | no | no | `False` | — | stored |
 | TraceColor | integer | no | no | `0` | — | stored |
-| PosNet | reference | no | yes | — | — | relationship |
-| NegNet | reference | no | yes | — | — | relationship |
-| PosNetIndex | integer | no | no | — | — | calculated |
-| NegNetIndex | integer | no | no | — | — | calculated |
+| Class | reference | yes | yes | — | — | relationship to `PcbNetClass` |
+| PosNet | reference | yes | yes | — | — | relationship to `PcbNet` |
+| NegNet | reference | yes | yes | — | — | relationship to `PcbNet` |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Id | read-only |
+| NetClass | read-only |
+| PosNetIndex | read-only |
+| NegNetIndex | read-only |
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -2400,9 +2526,12 @@ Available calculated classification; absence means unavailable, including when f
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| Layer | reference | no | yes | — | — | relationship |
-| Lay | integer | no | no | — | — | calculated |
 | Enabled | boolean | no | no | `True` | — | stored |
+| Layer | reference | yes | yes | — | — | relationship to `PcbCopperLayer` |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Lay | read-only |
 
 ## PcbRouteLayers
 
@@ -2414,8 +2543,6 @@ Available calculated classification; absence means unavailable, including when f
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| TraceWidth | number | no | yes | — | shared length | relationship |
-| TraceClearance | number | no | yes | — | shared length | relationship |
 | PadClearance | number | no | no | `0` | shared length | stored |
 | BoardClearance | number | no | no | `0` | shared length | stored |
 | ViaSize | number | no | no | `0` | shared length | stored |
@@ -2424,26 +2551,34 @@ Available calculated classification; absence means unavailable, including when f
 | Router | integer | no | no | `0` | — | stored |
 | ViaApply | integer | no | no | `0` | — | stored |
 
+| Calculated or forwarded field | Access |
+| --- | --- |
+| TraceWidth | writable view |
+| TraceClearance | writable view |
+
 ## PcbSeparateTrace
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| Id | integer | no | no | — | — | calculated |
-| Target1 | reference | no | yes | — | — | relationship |
-| Connected1 | text | no | no | — | — | calculated |
-| Object1 | integer | no | no | — | — | calculated |
-| SubObject1 | integer | no | no | — | — | calculated |
-| Point1 | integer | no | no | — | — | calculated |
-| Target2 | reference | no | yes | — | — | relationship |
-| Connected2 | text | no | no | — | — | calculated |
-| Object2 | integer | no | no | — | — | calculated |
-| SubObject2 | integer | no | no | — | — | calculated |
-| Point2 | integer | no | no | — | — | calculated |
 | Selected | boolean | no | no | `False` | — | stored |
-| Group | reference | no | yes | — | — | relationship |
-| GroupId | integer | no | no | — | — | calculated |
-| NetTrace | reference | no | yes | — | — | relationship |
-| TraceId | integer | no | no | — | — | calculated |
+| Group | reference | yes | yes | — | — | relationship to `PcbGroup` |
+| NetTrace | reference | yes | yes | — | — | relationship to `PcbTrace` |
+| Target1 | reference | yes | yes | — | — | relationship to `PcbPad`, `PcbTracePoint`, `PcbPairCenter`, `PcbPairSidePoint` |
+| Target2 | reference | yes | yes | — | — | relationship to `PcbPad`, `PcbTracePoint`, `PcbPairCenter`, `PcbPairSidePoint` |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Id | read-only |
+| GroupId | read-only |
+| TraceId | read-only |
+| Connected1 | read-only |
+| Object1 | read-only |
+| SubObject1 | read-only |
+| Point1 | read-only |
+| Connected2 | read-only |
+| Object2 | read-only |
+| SubObject2 | read-only |
+| Point2 | read-only |
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -2512,9 +2647,12 @@ Available calculated classification; absence means unavailable, including when f
 | Y1 | number | no | no | `0` | shared length | stored |
 | X2 | number | no | no | `0` | shared length | stored |
 | Y2 | number | no | no | `0` | shared length | stored |
-| Region | reference | no | yes | — | — | relationship |
-| RegionId | integer | no | no | — | — | calculated; Current group label, or -1 when unassigned; edit Region instead. |
 | Width | number | no | no | `0` | shared length | stored |
+| Region | reference | yes | yes | — | — | relationship to `PcbPourRegion` |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| RegionId | read-only |
 
 ## PcbSpokeLines
 
@@ -2526,9 +2664,6 @@ Available calculated classification; absence means unavailable, including when f
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| Id | integer | no | no | — | — | calculated |
-| Group | reference | no | yes | — | — | relationship |
-| GroupId | integer | no | no | — | — | calculated |
 | Enabled | boolean | no | no | `False` | — | stored |
 | Selected | boolean | no | no | `False` | — | stored |
 | Locked | boolean | no | no | `False` | — | stored |
@@ -2542,9 +2677,6 @@ Available calculated classification; absence means unavailable, including when f
 | DefFontColor | integer | no | no | `0` | — | stored |
 | DocType | integer | no | no | `0` | — | stored |
 | DocUnits | integer | no | no | `0` | — | stored |
-| NonSignalLayer | reference | no | yes | — | — | relationship |
-| NonSignal | integer | no | no | — | — | calculated |
-| UnresolvedNonSignal | integer | no | no | — | — | stored |
 | DefFontSize | number | no | no | `0` | font size | stored |
 | DefCellWidth | number | no | no | `0` | shared length | stored |
 | DefCellHeight | number | no | no | `0` | shared length | stored |
@@ -2552,12 +2684,20 @@ Available calculated classification; absence means unavailable, including when f
 | Y1 | number | no | no | `0` | shared length | stored |
 | X2 | number | no | no | `0` | shared length | stored |
 | Y2 | number | no | no | `0` | shared length | stored |
-| DefFontWidth | number | no | no | `0` | shared length | stored; Negative pen/width values are style selections, not physical lengths. |
+| DefFontWidth | number | no | no | `0` | shared length | stored. Units apply only to nonnegative values. |
 | DefFontScale | number | no | no | `0` | ratio | stored |
 | DefLineSpacing | number | no | no | `0` | ratio | stored |
 | DefFontName | text | no | no | `''` | — | stored |
 | Name | text | no | no | `''` | — | stored |
 | Supplier | text | no | no | `''` | — | stored |
+| Group | reference | yes | yes | — | — | relationship to `PcbGroup` |
+| NonSignalLayer | reference | yes | yes | — | — | relationship to `PcbNonSignalLayer` |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Id | read-only |
+| GroupId | read-only |
+| NonSignal | read-only |
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -2569,9 +2709,9 @@ Available calculated classification; absence means unavailable, including when f
 
 ## PcbTableComponentRow
 
-| Field | Type | Required | Nullable | Default | Unit | Access / meaning |
-| --- | --- | --- | --- | --- | --- | --- |
-| Index | integer | no | no | — | — | calculated |
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Index | read-only |
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -2587,18 +2727,18 @@ Available calculated classification; absence means unavailable, including when f
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| Component | reference | no | yes | — | — | relationship |
-| ComponentIndex | integer | no | no | — | — | calculated |
-| UnresolvedComponentIndex | integer | no | no | — | — | stored; A supplied component position without a current target; absent for resolved members. |
+| Component | reference | yes | yes | — | — | relationship to `PcbComponent` |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| ComponentIndex | read-only |
+| UnresolvedComponentIndex | writable view |
 
 ## PcbTableUpdate
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
 | RowType | integer | no | no | — | — | stored |
-| Variant | reference | no | yes | — | — | relationship |
-| AssemblyVariant | integer | no | no | — | — | calculated |
-| UnresolvedAssemblyVariant | integer | no | no | — | — | stored |
 | PickOffX | number | no | no | — | shared length | stored |
 | PickOffY | number | no | no | — | shared length | stored |
 | Header | boolean | no | no | — | — | stored |
@@ -2608,6 +2748,12 @@ Available calculated classification; absence means unavailable, including when f
 | PickOrigin | boolean | no | no | — | — | stored |
 | AssemblyName | text | no | no | — | — | stored |
 | Separator | text | no | no | — | — | stored |
+| Variant | reference | yes | yes | — | — | relationship to `PcbAssemblyVariant` |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| AssemblyVariant | read-only |
+| UnresolvedAssemblyVariant | writable view |
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -2622,7 +2768,10 @@ Available calculated classification; absence means unavailable, including when f
 | Width | number | no | no | — | shared length | stored |
 | Name | text | no | no | `''` | — | stored |
 | Title | text | no | no | `''` | — | stored |
-| Index | integer | no | no | — | — | calculated |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Index | read-only |
 
 ## PcbTableUpdateColumns
 
@@ -2640,11 +2789,14 @@ Available calculated classification; absence means unavailable, including when f
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| Id | integer | no | no | — | — | calculated |
-| Layer | reference | no | yes | — | — | relationship |
-| Lay | integer | no | no | — | — | calculated |
 | DrawX | number | no | no | `0` | shared length | stored |
 | DrawY | number | no | no | `0` | shared length | stored |
+| Layer | reference | yes | yes | — | — | relationship to `PcbCopperLayer` |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Id | read-only |
+| Lay | read-only |
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -2660,10 +2812,13 @@ Available calculated classification; absence means unavailable, including when f
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| Position | integer | no | no | — | — | calculated; 0 BottomRight, 1 BottomLeft, 2 TopRight, 3 TopLeft, 4 ExtTopLeft, 5 ExtBottomLeft. |
 | Name | text | yes | no | `''` | — | stored |
 | Width | number | yes | no | `0` | shared length | stored |
 | Height | number | yes | no | `0` | shared length | stored |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Position | read-only |
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -2682,16 +2837,18 @@ Available calculated classification; absence means unavailable, including when f
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| Column | integer | no | no | — | — | calculated; Zero-based column in its containing grid. |
-| Row | integer | no | no | — | — | calculated; Zero-based row in its containing grid. |
-| FieldId | integer | no | no | — | — | calculated |
 | Edges | tuple | yes | no | — | — | stored |
 | ↳ TopLine | boolean | yes | no | False | — |  |
 | ↳ BottomLine | boolean | yes | no | False | — |  |
 | ↳ LeftLine | boolean | yes | no | False | — |  |
 | ↳ RightLine | boolean | yes | no | False | — |  |
-| Field | reference | no | yes | — | — | relationship |
-| UnresolvedFieldId | integer | no | no | — | — | stored; An unavailable supplied title-field selection. |
+| Field | reference | yes | yes | — | — | relationship to `TitleField` |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Column | read-only |
+| Row | read-only |
+| FieldId | read-only |
 
 ## PcbTitleCells
 
@@ -2709,22 +2866,25 @@ Available calculated classification; absence means unavailable, including when f
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| Id | integer | no | no | — | — | calculated |
-| Target1 | reference | no | yes | — | — | relationship |
-| Connected1 | text | no | no | — | — | calculated |
-| Object1 | integer | no | no | — | — | calculated |
-| SubObject1 | integer | no | no | — | — | calculated |
-| Point1 | integer | no | no | — | — | calculated |
-| Target2 | reference | no | yes | — | — | relationship |
-| Connected2 | text | no | no | — | — | calculated |
-| Object2 | integer | no | no | — | — | calculated |
-| SubObject2 | integer | no | no | — | — | calculated |
-| Point2 | integer | no | no | — | — | calculated |
 | Selected | boolean | no | no | `False` | — | stored |
-| Group | reference | no | yes | — | — | relationship |
-| GroupId | integer | no | no | — | — | calculated |
-| SeparateTrace | reference | no | yes | — | — | calculated |
-| PairSeparateTrace | integer | no | no | — | — | calculated |
+| Group | reference | yes | yes | — | — | relationship to `PcbGroup` |
+| Target1 | reference | yes | yes | — | — | relationship to `PcbPad`, `PcbTracePoint`, `PcbPairCenter`, `PcbPairSidePoint` |
+| Target2 | reference | yes | yes | — | — | relationship to `PcbPad`, `PcbTracePoint`, `PcbPairCenter`, `PcbPairSidePoint` |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Id | read-only |
+| GroupId | read-only |
+| SeparateTrace | read-only |
+| PairSeparateTrace | read-only |
+| Connected1 | read-only |
+| Object1 | read-only |
+| SubObject1 | read-only |
+| Point1 | read-only |
+| Connected2 | read-only |
+| Object2 | read-only |
+| SubObject2 | read-only |
+| Point2 | read-only |
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -2735,26 +2895,29 @@ Available calculated classification; absence means unavailable, including when f
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| Layer | reference | no | yes | — | — | relationship |
-| Lay | integer | no | no | — | — | calculated |
-| Via | reference | no | yes | — | — | relationship |
-| ViaStyle | integer | no | no | — | — | calculated |
-| Id | integer | no | no | — | — | calculated |
 | X | number | yes | no | `0` | shared length | stored |
 | Y | number | yes | no | `0` | shared length | stored |
-| Width | number | no | no | `-1` | shared length | stored; Unit-independent selections: -1. |
+| Width | number | no | no | `-1` | shared length | stored. Unit-independent selections are -1. |
 | Jumper | integer | no | no | `0` | — | stored |
 | Meander | integer | no | no | `0` | — | stored |
 | ShieldGroup | integer | no | no | `-1` | — | stored |
-| PairTarget | reference | no | yes | — | — | relationship |
-| PairPoint | integer | no | no | — | — | calculated |
-| PairSubPoint | integer | no | no | — | — | calculated |
 | Arc | boolean | no | no | `False` | — | stored |
 | Selected | boolean | no | no | `False` | — | stored |
 | PairNecked | boolean | no | no | `False` | — | stored |
-| PhaseFwd | number | no | yes | `None` | shared length | stored; Calculated phase length, absent when unavailable. |
-| PhaseBack | number | no | yes | `None` | shared length | stored; Calculated phase length, absent when unavailable. |
+| PhaseFwd | number | no | yes | `None` | shared length | stored. Calculated phase length, absent when unavailable. |
+| PhaseBack | number | no | yes | `None` | shared length | stored. Calculated phase length, absent when unavailable. |
 | MeanderAngle | number | no | no | `0` | angle | stored |
+| Layer | reference | yes | yes | — | — | relationship to `PcbCopperLayer` |
+| Via | reference | yes | yes | — | — | relationship to `PcbViaStyle` |
+| PairTarget | reference | yes | yes | — | — | relationship to `PcbPairCenter`, `PcbPairSidePoint` |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Id | read-only |
+| Lay | read-only |
+| ViaStyle | read-only |
+| PairPoint | read-only |
+| PairSubPoint | read-only |
 
 ## PcbTracePoints
 
@@ -2766,8 +2929,11 @@ Available calculated classification; absence means unavailable, including when f
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| Teardrop | reference | no | yes | — | — | relationship |
-| Index | integer | no | no | — | — | calculated |
+| Teardrop | reference | yes | yes | — | — | relationship to `PcbTeardrop` |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Index | read-only |
 
 ## PcbTraceTeardrops
 
@@ -2781,22 +2947,13 @@ Available calculated classification; absence means unavailable, including when f
 | --- | --- | --- |
 | Trace | [PcbTrace](#pcbtrace) | 0..many |
 
-## PcbUnresolvedCheckTarget
-
-| Field | Type | Required | Nullable | Default | Unit | Access / meaning |
-| --- | --- | --- | --- | --- | --- | --- |
-| Object | integer | no | no | — | — | stored |
-| SubObject | integer | no | no | — | — | stored |
-| Point | integer | no | no | — | — | stored |
-| ExtObject | integer | no | no | — | — | stored |
-
 ## PcbUserField
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| Name | text | yes | no | `''` | — | stored; User-visible field name. |
-| Value | text | yes | no | `''` | — | stored; Field text or link. |
-| Type | integer | yes | no | `0` | — | stored; 0 Text, 1 Link. |
+| Name | text | yes | no | `''` | — | stored. User-visible field name. |
+| Value | text | yes | no | `''` | — | stored. Field text or link. |
+| Type | integer | yes | no | `0` | — | stored. 0 Text, 1 Link. |
 | SilkShow | integer | no | no | `0` | — | stored |
 | SilkAlign | integer | no | no | `0` | — | stored |
 | SilkHorz | integer | no | no | `0` | — | stored |
@@ -2833,9 +2990,12 @@ Available calculated classification; absence means unavailable, including when f
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| Id | integer | no | no | — | — | calculated |
 | X | number | yes | no | `0` | shared length | stored |
 | Y | number | yes | no | `0` | shared length | stored |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Id | read-only |
 
 ## PcbVectorPoints
 
@@ -2845,9 +3005,9 @@ Available calculated classification; absence means unavailable, including when f
 
 ## PcbVectorPolygon
 
-| Field | Type | Required | Nullable | Default | Unit | Access / meaning |
-| --- | --- | --- | --- | --- | --- | --- |
-| Id | integer | no | no | — | — | calculated |
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Id | read-only |
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -2864,18 +3024,20 @@ Available calculated classification; absence means unavailable, including when f
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
 | Name | text | yes | no | `''` | — | stored |
-| Id | integer | no | no | — | — | calculated |
 | Size | number | yes | no | `0` | shared length | stored |
 | HoleSize | number | yes | no | `0` | shared length | stored |
-| Span | tuple | no | yes | — | — | relationship; None spans the complete copper stack; a pair of layer identities defines a bounded span. |
-| ↳ From | reference | yes | no | — | — |  |
-| ↳ To | reference | yes | no | — | — |  |
-| ↳ items | value | — | — | — | — | 2 items |
-| Through | boolean | no | no | — | — | calculated |
-| FromLayer | reference | no | yes | — | — | calculated |
-| Lay1 | integer | no | no | — | — | calculated |
-| ToLayer | reference | no | yes | — | — | calculated |
-| Lay2 | integer | no | no | — | — | calculated |
+| SpanFrom | reference | yes | yes | — | — | relationship to `PcbCopperLayer` |
+| SpanTo | reference | yes | yes | — | — | relationship to `PcbCopperLayer` |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Id | read-only |
+| Span | read-only |
+| Through | read-only |
+| FromLayer | read-only |
+| ToLayer | read-only |
+| Lay1 | read-only |
+| Lay2 | read-only |
 
 ## PcbViaStyles
 
@@ -2892,8 +3054,6 @@ Available calculated classification; absence means unavailable, including when f
 
 ## Points
 
-An ordered collection of Point records.
-
 | Child | Record type | Count |
 | --- | --- | --- |
 | pt | [Point](#point) | 0..many |
@@ -2906,15 +3066,11 @@ An ordered collection of Point records.
 
 ## PossibleNames
 
-An ordered collection of PossibleName records.
-
 | Child | Record type | Count |
 | --- | --- | --- |
 | PossibleName | [PossibleName](#possiblename) | 0..many |
 
 ## Prices
-
-An ordered collection of Quote records.
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -2922,15 +3078,11 @@ An ordered collection of Quote records.
 
 ## ProjectFolders
 
-An ordered collection of LibraryPath records.
-
 | Child | Record type | Count |
 | --- | --- | --- |
 | Folder | [LibraryPath](#librarypath) | 0..many |
 
 ## ProjectLibraries
-
-An ordered collection of LibraryPath records.
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -2941,7 +3093,7 @@ An ordered collection of LibraryPath records.
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
 | Quantity | integer | yes | no | `0` | — | stored |
-| Price | number | yes | no | `0` | currency | stored; Unit price in the supplier currency. |
+| Price | number | yes | no | `0` | currency | stored. Unit price in the supplier currency. |
 
 ## RowHeight
 
@@ -2950,8 +3102,6 @@ An ordered collection of LibraryPath records.
 | Height | number | yes | no | `0` | shared length | stored |
 
 ## RowHeights
-
-An ordered collection of RowHeight records.
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -2980,14 +3130,18 @@ An ordered collection of RowHeight records.
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| Id | integer | yes | no | — | — | stored; Referenced schematic hierarchy-block identifier; linked when its block is available. |
+| Block | reference | yes | yes | — | — | relationship to `SchematicHierarchyBlock` |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Id | read-only |
 
 ## SchematicHierarchySheet
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
 | Name | text | yes | no | `''` | — | stored |
-| Number | integer | yes | no | — | — | stored; Linked schematic sheet identifier, independent of PCB order. |
+| Number | integer | yes | no | — | — | stored. Linked schematic sheet identifier, independent of PCB order. |
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -3006,8 +3160,6 @@ An ordered collection of RowHeight records.
 | Slot | [LibrarySlot](#libraryslot) | 0..many |
 
 ## Subfolders
-
-An ordered collection of LibrarySubfolder records.
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -3030,8 +3182,6 @@ An ordered collection of LibrarySubfolder records.
 | Prices | [Prices](#prices) | 0..1 |
 
 ## TableCells
-
-An ordered collection of Cell records.
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -3056,11 +3206,9 @@ An ordered collection of Cell records.
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| Text | text | yes | no | `''` | — | stored; Literal text, or calculated content while bound to a component field. |
+| Text | text | yes | no | `''` | — | stored. Literal text, or calculated content while bound to a component field. |
 
 ## TextLines
-
-An ordered collection of TextLine records.
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -3078,7 +3226,7 @@ An ordered collection of TextLine records.
 | Text | text | yes | no | — | — | stored |
 | FontName | text | yes | no | — | — | stored |
 | VectorFont | boolean | yes | no | — | — | stored |
-| FontWidth | number | yes | no | — | shared length | stored; Negative pen/width values are style selections, not physical lengths. |
+| FontWidth | number | yes | no | — | shared length | stored. Units apply only to nonnegative values. |
 | FontScale | number | yes | no | — | ratio | stored |
 | LineSpacing | number | yes | no | — | ratio | stored |
 | Placement | tuple | yes | no | — | — | stored |
@@ -3087,34 +3235,20 @@ An ordered collection of TextLine records.
 | ↳ X2 | number | yes | no | 0 | shared length |  |
 | ↳ Y2 | number | yes | no | 0 | shared length |  |
 | FontMono | boolean | no | no | `False` | — | stored |
-| Index | integer | yes | no | `0` | — | calculated |
 
-## UnresolvedKey
-
-| Field | Type | Required | Nullable | Default | Unit | Access / meaning |
-| --- | --- | --- | --- | --- | --- | --- |
-| Field | text | yes | no | `''` | — | stored; Name of the unresolved relationship field. |
-| Id | integer | yes | no | `0` | — | stored; Unresolved public target key. |
-
-## UnresolvedKeys
-
-An ordered collection of UnresolvedKey records.
-
-| Child | Record type | Count |
-| --- | --- | --- |
-| Key | [UnresolvedKey](#unresolvedkey) | 0..many |
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Index | read-only |
 
 ## UserField
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| Name | text | yes | no | `''` | — | stored; User-visible field name. |
-| Value | text | yes | no | `''` | — | stored; Field text or link. |
-| Type | integer | yes | no | `0` | — | stored; 0 Text, 1 Link. |
+| Name | text | yes | no | `''` | — | stored. User-visible field name. |
+| Value | text | yes | no | `''` | — | stored. Field text or link. |
+| Type | integer | yes | no | `0` | — | stored. 0 Text, 1 Link. |
 
 ## UserFields
-
-An ordered collection of UserField records.
 
 | Child | Record type | Count |
 | --- | --- | --- |

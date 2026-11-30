@@ -6,7 +6,7 @@ Generated from `schematic_schema()`. Use this as a lookup reference; start with 
 Normal DCH, ASC and DCHXML imports share these definitions. Record type names
 identify schemas; owned-child names are the names used in paths. Fields hold
 values, while children hold records or ordered collections. Tuple members are
-named below their field. Reflection returns immutable definitions.
+named below their field. Calculated and forwarded fields are listed separately.
 
 The main hierarchy is `/Schematic/{Pages,Components,Nets,Buses,Shapes,Tables,
 PageConnectors,Settings,CacheLib}`. A component owns pins, drawings, user fields
@@ -18,23 +18,23 @@ meanings are left unspecified rather than inferred from field names. Description
 list established enum meanings; other typed compatibility values remain valid.
 Angles retain full turns in the model and are normalized by the destination.
 
-`Required` concerns field presence; absence differs from a present `None`.
-A listed default is an adapter/construction fallback, not an implicit read of an
-absent field. Constructors also supply initial authoring choices. A dash means
-no schema fallback. Calculated fields have no independently stored value.
-Assignments to stored fields remain subject to relationship constraints.
+`Required` concerns field presence. An absent field and a present `None` are distinct.
+A listed default is an adapter or construction fallback. Constructors can also
+supply initial authoring choices. A dash indicates that the schema supplies no fallback.
+Calculated fields derive their value when read.
+Assignments to stored fields and writable views remain subject to their constraints.
 
-Child cardinalities permit incremental construction; writers enforce complete
+Child cardinalities permit incremental construction. Writers enforce complete
 destination requirements. Collection order determines calculated positions.
-In-memory `uid` is not a persistent file key. Resolved links use target identity;
-unresolved keys and compatibility values are explicit data until resolved.
+In-memory `uid` identifies a record during editing. Resolved links use target identity.
+Unresolved keys and compatibility values remain explicit data until resolved.
 
 For relationship ownership, scope, lifecycle and validation see the
 [model guide](MODEL.md#ownership-and-relationships).
 
 ## Record index
 
-[Borders](#borders) · [Bounds](#bounds) · [Bus](#bus) · [BusNet](#busnet) · [BusNets](#busnets) · [BusNumber](#busnumber) · [BusNumbers](#busnumbers) · [BusWire](#buswire) · [BusWires](#buswires) · [Buses](#buses) · [CacheLibrary](#cachelibrary) · [CachedPart](#cachedpart) · [CachedPin](#cachedpin) · [CachedPins](#cachedpins) · [CatalogCategory](#catalogcategory) · [CatalogSubtype](#catalogsubtype) · [CatalogType](#catalogtype) · [Categories](#categories) · [CategoryType](#categorytype) · [Cell](#cell) · [Classifications](#classifications) · [ColumnWidth](#columnwidth) · [ColumnWidths](#columnwidths) · [ComponentUserField](#componentuserfield) · [ComponentUserFields](#componentuserfields) · [Components](#components) · [DCTransferFunc](#dctransferfunc) · [DesignCacheLink](#designcachelink) · [DesignCacheLinks](#designcachelinks) · [DifferentialPair](#differentialpair) · [DifferentialPairs](#differentialpairs) · [Digital](#digital) · [Dimension](#dimension) · [Dimensions](#dimensions) · [GlobalMarking](#globalmarking) · [GlobalNamedMarking](#globalnamedmarking) · [GlobalUserField](#globaluserfield) · [GlobalUserFields](#globaluserfields) · [Hole](#hole) · [Holes](#holes) · [InternalConnection](#internalconnection) · [InternalConnections](#internalconnections) · [LibraryDefinition](#librarydefinition) · [LibraryPath](#librarypath) · [LibrarySlot](#libraryslot) · [LibrarySubfolder](#librarysubfolder) · [LocalGroup](#localgroup) · [LocalGroups](#localgroups) · [Marking](#marking) · [Model3D](#model3d) · [ModelBody](#modelbody) · [ModelLine](#modelline) · [ModelOffset](#modeloffset) · [ModelRotate](#modelrotate) · [ModelZoom](#modelzoom) · [NamedMarking](#namedmarking) · [Net](#net) · [NetClass](#netclass) · [NetClasses](#netclasses) · [NetMember](#netmember) · [NetMembers](#netmembers) · [NetNumber](#netnumber) · [Nets](#nets) · [Noise](#noise) · [OptionsAC](#optionsac) · [OptionsDC](#optionsdc) · [OptionsGeneral](#optionsgeneral) · [OptionsTransient](#optionstransient) · [Pad](#pad) · [PadStyle](#padstyle) · [PadStyles](#padstyles) · [PadTerminal](#padterminal) · [Pads](#pads) · [Page](#page) · [PageConnector](#pageconnector) · [PageConnectors](#pageconnectors) · [Pages](#pages) · [Part](#part) · [PasteSegment](#pastesegment) · [PasteSegments](#pastesegments) · [Pattern](#pattern) · [PatternDrawing](#patterndrawing) · [PatternDrawings](#patterndrawings) · [Patterns](#patterns) · [Pin](#pin) · [Pins](#pins) · [Point](#point) · [Points](#points) · [PossibleName](#possiblename) · [PossibleNames](#possiblenames) · [Prices](#prices) · [ProjectFolders](#projectfolders) · [ProjectLibraries](#projectlibraries) · [Quote](#quote) · [RowHeight](#rowheight) · [RowHeights](#rowheights) · [Schematic](#schematic) · [SchematicDocument](#schematicdocument) · [SchematicGroup](#schematicgroup) · [SchematicGroups](#schematicgroups) · [Settings](#settings) · [SheetDrawing](#sheetdrawing) · [SheetDrawings](#sheetdrawings) · [Signals](#signals) · [SimulationItem](#simulationitem) · [SimulationSignal](#simulationsignal) · [Simulator](#simulator) · [Slots](#slots) · [SmallSignalAC](#smallsignalac) · [SourceHeader](#sourceheader) · [Subfolders](#subfolders) · [Suppliers](#suppliers) · [SymbolDrawing](#symboldrawing) · [SymbolDrawings](#symboldrawings) · [Table](#table) · [TableCells](#tablecells) · [Tables](#tables) · [TextLine](#textline) · [TextLines](#textlines) · [TitleBlock](#titleblock) · [TitleBlocks](#titleblocks) · [TitleCell](#titlecell) · [TitleCells](#titlecells) · [TitleField](#titlefield) · [TitleFields](#titlefields) · [Transient](#transient) · [UnresolvedKey](#unresolvedkey) · [UnresolvedKeys](#unresolvedkeys) · [UnresolvedNetMember](#unresolvednetmember) · [UserField](#userfield) · [UserFields](#userfields) · [Wire](#wire) · [WirePoint](#wirepoint) · [WirePoints](#wirepoints) · [Wires](#wires)
+[Borders](#borders) · [Bounds](#bounds) · [Bus](#bus) · [BusNet](#busnet) · [BusNets](#busnets) · [BusNumber](#busnumber) · [BusNumbers](#busnumbers) · [BusWire](#buswire) · [BusWires](#buswires) · [Buses](#buses) · [CacheLibrary](#cachelibrary) · [CachedPart](#cachedpart) · [CachedPin](#cachedpin) · [CachedPins](#cachedpins) · [CatalogCategory](#catalogcategory) · [CatalogSubtype](#catalogsubtype) · [CatalogType](#catalogtype) · [Categories](#categories) · [CategoryType](#categorytype) · [Cell](#cell) · [Classifications](#classifications) · [ColumnWidth](#columnwidth) · [ColumnWidths](#columnwidths) · [ComponentUserField](#componentuserfield) · [ComponentUserFields](#componentuserfields) · [Components](#components) · [DCTransferFunc](#dctransferfunc) · [DesignCacheLink](#designcachelink) · [DesignCacheLinks](#designcachelinks) · [DifferentialPair](#differentialpair) · [DifferentialPairs](#differentialpairs) · [Digital](#digital) · [Dimension](#dimension) · [Dimensions](#dimensions) · [GlobalMarking](#globalmarking) · [GlobalNamedMarking](#globalnamedmarking) · [GlobalUserField](#globaluserfield) · [GlobalUserFields](#globaluserfields) · [Hole](#hole) · [Holes](#holes) · [InternalConnection](#internalconnection) · [InternalConnections](#internalconnections) · [LibraryDefinition](#librarydefinition) · [LibraryPath](#librarypath) · [LibrarySlot](#libraryslot) · [LibrarySubfolder](#librarysubfolder) · [LocalGroup](#localgroup) · [LocalGroups](#localgroups) · [Marking](#marking) · [Model3D](#model3d) · [ModelBody](#modelbody) · [ModelLine](#modelline) · [ModelOffset](#modeloffset) · [ModelRotate](#modelrotate) · [ModelZoom](#modelzoom) · [NamedMarking](#namedmarking) · [Net](#net) · [NetClass](#netclass) · [NetClasses](#netclasses) · [NetMember](#netmember) · [NetMembers](#netmembers) · [Nets](#nets) · [Noise](#noise) · [OptionsAC](#optionsac) · [OptionsDC](#optionsdc) · [OptionsGeneral](#optionsgeneral) · [OptionsTransient](#optionstransient) · [Pad](#pad) · [PadStyle](#padstyle) · [PadStyles](#padstyles) · [PadTerminal](#padterminal) · [Pads](#pads) · [Page](#page) · [PageConnector](#pageconnector) · [PageConnectors](#pageconnectors) · [Pages](#pages) · [Part](#part) · [PasteSegment](#pastesegment) · [PasteSegments](#pastesegments) · [Pattern](#pattern) · [PatternDrawing](#patterndrawing) · [PatternDrawings](#patterndrawings) · [Patterns](#patterns) · [Pin](#pin) · [Pins](#pins) · [Point](#point) · [Points](#points) · [PossibleName](#possiblename) · [PossibleNames](#possiblenames) · [Prices](#prices) · [ProjectFolders](#projectfolders) · [ProjectLibraries](#projectlibraries) · [Quote](#quote) · [RowHeight](#rowheight) · [RowHeights](#rowheights) · [Schematic](#schematic) · [SchematicDocument](#schematicdocument) · [SchematicGroup](#schematicgroup) · [SchematicGroups](#schematicgroups) · [Settings](#settings) · [SheetDrawing](#sheetdrawing) · [SheetDrawings](#sheetdrawings) · [Signals](#signals) · [SimulationItem](#simulationitem) · [SimulationSignal](#simulationsignal) · [Simulator](#simulator) · [Slots](#slots) · [SmallSignalAC](#smallsignalac) · [Subfolders](#subfolders) · [Suppliers](#suppliers) · [SymbolDrawing](#symboldrawing) · [SymbolDrawings](#symboldrawings) · [Table](#table) · [TableCells](#tablecells) · [Tables](#tables) · [TextLine](#textline) · [TextLines](#textlines) · [TitleBlock](#titleblock) · [TitleBlocks](#titleblocks) · [TitleCell](#titlecell) · [TitleCells](#titlecells) · [TitleField](#titlefield) · [TitleFields](#titlefields) · [Transient](#transient) · [UserField](#userfield) · [UserFields](#userfields) · [Wire](#wire) · [WirePoint](#wirepoint) · [WirePoints](#wirepoints) · [Wires](#wires)
 
 ## Borders
 
@@ -62,11 +62,16 @@ Two opposite corners, retaining their authored order.
 | --- | --- | --- | --- | --- | --- | --- |
 | Enabled | boolean | yes | no | — | — | stored |
 | Locked | boolean | yes | no | — | — | stored |
-| ActiveLine | integer | yes | no | — | — | stored |
-| ActivePoint | integer | yes | no | — | — | stored |
-| Number | integer | yes | no | — | — | stored |
 | Region | integer | yes | no | — | — | stored |
 | Name | text | yes | no | `''` | — | stored |
+| UnavailableActivePoint | integer | no | no | — | — | stored |
+| ActiveRoute | reference | yes | yes | — | — | relationship to `BusWire`, `WirePoint` |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Number | read-only |
+| ActiveLine | read-only |
+| ActivePoint | read-only |
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -78,11 +83,13 @@ Two opposite corners, retaining their authored order.
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| NetIndex | integer | yes | no | `-1` | — | stored; Managed index of a bus member net. |
+| Net | reference | yes | no | — | — | relationship to `Net` |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| NetIndex | read-only |
 
 ## BusNets
-
-An ordered collection of BusNet records.
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -96,8 +103,6 @@ An ordered collection of BusNet records.
 
 ## BusNumbers
 
-An ordered collection of BusNumber records.
-
 | Child | Record type | Count |
 | --- | --- | --- |
 | pt | [BusNumber](#busnumber) | 0..many |
@@ -106,20 +111,31 @@ An ordered collection of BusNumber records.
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| Connect1 | integer | yes | no | — | — | stored |
-| Connect2 | integer | yes | no | — | — | stored |
-| ConnectL1 | integer | yes | no | — | — | stored |
-| ConnectL2 | integer | yes | no | — | — | stored |
-| ConnectB1 | integer | yes | no | — | — | stored |
-| ConnectB2 | integer | yes | no | — | — | stored |
-| Page | integer | yes | no | — | — | stored |
-| ConnectMode1 | integer | yes | no | — | — | stored |
-| ConnectMode2 | integer | yes | no | — | — | stored |
-| BusNumber | integer | yes | no | — | — | stored |
 | Region | integer | yes | no | — | — | stored |
-| Number | integer | yes | no | — | — | stored |
 | Selected | boolean | yes | no | — | — | stored |
-| Group | integer | yes | no | — | — | stored |
+| FreeMode1 | integer | no | no | — | — | stored |
+| FreeMode2 | integer | no | no | — | — | stored |
+| Sheet | reference | yes | yes | — | — | relationship to `Page` |
+| GroupRef | reference | yes | yes | — | — | relationship to `SchematicGroup` |
+| Endpoint1 | reference | yes | yes | — | — | relationship to `Pin`, `WirePoint`, `PageConnector` |
+| SegmentStart1 | reference | yes | yes | — | — | relationship to `WirePoint` |
+| Endpoint2 | reference | yes | yes | — | — | relationship to `Pin`, `WirePoint`, `PageConnector` |
+| SegmentStart2 | reference | yes | yes | — | — | relationship to `WirePoint` |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Number | read-only |
+| Page | read-only |
+| Group | read-only |
+| BusNumber | writable view |
+| ConnectMode1 | read-only |
+| Connect1 | read-only |
+| ConnectL1 | read-only |
+| ConnectB1 | read-only |
+| ConnectMode2 | read-only |
+| Connect2 | read-only |
+| ConnectL2 | read-only |
+| ConnectB2 | read-only |
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -127,15 +143,11 @@ An ordered collection of BusNumber records.
 
 ## BusWires
 
-An ordered collection of BusWire records.
-
 | Child | Record type | Count |
 | --- | --- | --- |
 | Line | [BusWire](#buswire) | 0..many |
 
 ## Buses
-
-An ordered collection of Bus records.
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -161,7 +173,6 @@ An ordered collection of Bus records.
 | PartName | text | yes | no | — | — | stored |
 | ShowNumbers | integer | yes | no | — | — | stored |
 | Type | integer | yes | no | — | — | stored |
-| Number1 | integer | yes | no | — | — | stored |
 | Number2 | integer | yes | no | — | — | stored |
 | Width | number | yes | no | — | shared length | stored |
 | Height | number | yes | no | — | shared length | stored |
@@ -179,8 +190,13 @@ An ordered collection of Bus records.
 | Datasheet | text | no | no | — | — | stored |
 | Name | text | yes | no | `''` | — | stored |
 | RefDes | text | yes | no | `''` | — | stored |
-| Verification | tuple | yes | no | `(False, False, False, False, False, False, False)` | — | stored; Seven compatibility verification states in their established order. |
+| Verification | tuple | yes | no | `(False, False, False, False, False, False, False)` | — | stored. Seven compatibility verification states in their established order. |
 | ↳ items | boolean | — | — | — | — | 7 items |
+| HierarchyPage | integer or reference | yes | no | — | — | relationship to `Page` |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Number1 | writable view |
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -201,10 +217,9 @@ An ordered collection of Bus records.
 | ModelSig | text | yes | no | — | — | stored |
 | Type | integer | yes | no | — | — | stored |
 | Orientation | integer | yes | no | — | — | stored |
-| Number | integer | yes | no | — | — | stored |
 | Length | number | yes | no | — | shared length | stored |
 | Name | text | yes | no | — | — | stored |
-| StringNumber | text | yes | no | — | — | stored |
+| StringNumber | text | no | yes | — | — | stored |
 | ShowName | boolean | yes | no | — | — | stored |
 | PinNumXShift | number | yes | no | — | shared length | stored |
 | PinNumYShift | number | yes | no | — | shared length | stored |
@@ -212,24 +227,25 @@ An ordered collection of Bus records.
 | PinNameYShift | number | yes | no | — | shared length | stored |
 | ElectricType | integer | yes | no | — | — | stored |
 | NameFontSize | number | yes | no | — | font size | stored |
-| NameFontWidth | number | yes | no | — | shared length | stored; Negative pen/width values are style selections, not physical lengths. |
+| NameFontWidth | number | yes | no | — | shared length | stored. Units apply only to nonnegative values. |
 | NameFontScale | number | yes | no | — | ratio | stored |
-| Group | integer | yes | no | — | — | stored |
 | PinNameRotate | number | yes | no | — | angle | stored |
 | PinNumRotate | number | yes | no | — | angle | stored |
 | NameFontMono | boolean | no | no | `False` | — | stored |
 | SignalDelay | number | no | no | — | delay | stored |
-| Index | integer | yes | no | `0` | — | calculated |
 | X | number | yes | no | `0` | shared length | stored |
 | Y | number | yes | no | `0` | shared length | stored |
+| GroupRef | integer or reference | yes | no | — | — | relationship to `LocalGroup` |
+| Pad | integer or reference | yes | no | — | — | relationship to `Pad` |
+| Connector | reference | yes | yes | — | — | relationship to `Part` |
 
-| Child | Record type | Count |
-| --- | --- | --- |
-| UnresolvedKeys | [UnresolvedKeys](#unresolvedkeys) | 0..1 |
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Index | read-only |
+| Group | writable view |
+| Number | writable view |
 
 ## CachedPins
-
-An ordered collection of CachedPin records.
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -240,7 +256,7 @@ An ordered collection of CachedPin records.
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
 | Name | text | yes | no | `''` | — | stored |
-| Index | integer | yes | no | `-1` | — | stored; Declared catalog key; independent of collection position. |
+| Index | integer | yes | no | `-1` | — | stored. Declared catalog key; independent of collection position. |
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -251,22 +267,20 @@ An ordered collection of CachedPin records.
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
 | Name | text | yes | no | `''` | — | stored |
-| Index | integer | yes | no | `-1` | — | stored; Declared catalog key; independent of collection position. |
+| Index | integer | yes | no | `-1` | — | stored. Declared catalog key; independent of collection position. |
 
 ## CatalogType
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
 | Name | text | yes | no | `''` | — | stored |
-| Index | integer | yes | no | `-1` | — | stored; Declared catalog key; independent of collection position. |
+| Index | integer | yes | no | `-1` | — | stored. Declared catalog key; independent of collection position. |
 
 | Child | Record type | Count |
 | --- | --- | --- |
 | Subtype | [CatalogSubtype](#catalogsubtype) | 0..many |
 
 ## Categories
-
-An ordered collection of CatalogCategory records.
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -276,10 +290,10 @@ An ordered collection of CatalogCategory records.
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| Type | text | yes | no | `''` | — | stored; Classification type name. |
-| SubType | text | yes | no | `''` | — | stored; Classification subtype name. |
-| TypeIndex | integer | yes | no | `-1` | — | stored; Declared type key. |
-| SubTypeIndex | integer | yes | no | `-1` | — | stored; Declared subtype key. |
+| Type | text | yes | no | `''` | — | stored. Classification type name. |
+| SubType | text | yes | no | `''` | — | stored. Classification subtype name. |
+| TypeIndex | integer | yes | no | `-1` | — | stored. Declared type key. |
+| SubTypeIndex | integer | yes | no | `-1` | — | stored. Declared subtype key. |
 
 ## Cell
 
@@ -295,7 +309,7 @@ A table cell with authored bounds and derived grid position.
 | Text | text | yes | no | — | — | stored |
 | FontName | text | yes | no | — | — | stored |
 | VectorFont | boolean | yes | no | — | — | stored |
-| FontWidth | number | yes | no | — | shared length | stored; Negative pen/width values are style selections, not physical lengths. |
+| FontWidth | number | yes | no | — | shared length | stored. Units apply only to nonnegative values. |
 | FontScale | number | yes | no | — | ratio | stored |
 | LineSpacing | number | yes | no | — | ratio | stored |
 | FontMono | boolean | no | no | `False` | — | stored |
@@ -303,12 +317,13 @@ A table cell with authored bounds and derived grid position.
 | Y1 | number | yes | no | `0` | shared length | stored |
 | X2 | number | yes | no | `0` | shared length | stored |
 | Y2 | number | yes | no | `0` | shared length | stored |
-| Column | integer | no | no | — | — | calculated; Zero-based column in its containing grid. |
-| Row | integer | no | no | — | — | calculated; Zero-based row in its containing grid. |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Column | read-only |
+| Row | read-only |
 
 ## Classifications
-
-An ordered collection of CategoryType records.
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -322,8 +337,6 @@ An ordered collection of CategoryType records.
 
 ## ColumnWidths
 
-An ordered collection of ColumnWidth records.
-
 | Child | Record type | Count |
 | --- | --- | --- |
 | pt | [ColumnWidth](#columnwidth) | 0..many |
@@ -334,20 +347,18 @@ Component user text/link and its label display and placement.
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| Name | text | yes | no | `''` | — | stored; User-visible field name. |
-| Value | text | yes | no | `''` | — | stored; Field text or link. |
-| Type | integer | yes | no | `0` | — | stored; 0 Text, 1 Link. |
-| Show | integer | yes | no | `0` | — | stored; Display choice: 0 Common, 1 Show, 2 Hide. |
-| Align | integer | yes | no | `0` | — | stored; 0 Common, 1 Center, 2 Top, 3 Bottom, 4 Left, 5 Right, 6 Corner, 7 Auto, 8 Position. |
-| Horz | integer | yes | no | `0` | — | stored; Horizontal text alignment: 0 Center, 1 Right, -1 or 2 Left. |
-| Vert | integer | yes | no | `0` | — | stored; Vertical text alignment: 0 Center, 1 Bottom, -1 or 2 Top. |
-| X | number | yes | no | `0` | shared length | stored; Local horizontal offset. |
-| Y | number | yes | no | `0` | shared length | stored; Local vertical offset. |
-| Angle | number | yes | no | `0` | radians | stored; Local text angle. |
+| Name | text | yes | no | `''` | — | stored. User-visible field name. |
+| Value | text | yes | no | `''` | — | stored. Field text or link. |
+| Type | integer | yes | no | `0` | — | stored. 0 Text, 1 Link. |
+| Show | integer | yes | no | `0` | — | stored. Display choice: 0 Common, 1 Show, 2 Hide. |
+| Align | integer | yes | no | `0` | — | stored. 0 Common, 1 Center, 2 Top, 3 Bottom, 4 Left, 5 Right, 6 Corner, 7 Auto, 8 Position. |
+| Horz | integer | yes | no | `0` | — | stored. Horizontal text alignment: 0 Center, 1 Right, -1 or 2 Left. |
+| Vert | integer | yes | no | `0` | — | stored. Vertical text alignment: 0 Center, 1 Bottom, -1 or 2 Top. |
+| X | number | yes | no | `0` | shared length | stored. Local horizontal offset. |
+| Y | number | yes | no | `0` | shared length | stored. Local vertical offset. |
+| Angle | number | yes | no | `0` | radians | stored. Local text angle. |
 
 ## ComponentUserFields
-
-An ordered collection of ComponentUserField records.
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -355,29 +366,27 @@ An ordered collection of ComponentUserField records.
 
 ## Components
 
-An ordered collection of Part records.
-
 | Child | Record type | Count |
 | --- | --- | --- |
 | Part | [Part](#part) | 0..many |
 
 ## DCTransferFunc
 
-Ordered simulator settings; engineering suffixes and expressions remain text.
+Ordered simulator settings. Engineering suffixes and expressions remain text.
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| SourceType | text | no | no | — | — | stored; Simulator expression or selection. |
-| SourceRefDes | text | no | no | — | — | stored; Simulator expression or selection. |
-| StartValue | text | no | no | — | — | stored; Simulator expression or selection. |
-| Step | text | no | no | — | — | stored; Simulator expression or selection. |
-| StopValue | text | no | no | — | — | stored; Simulator expression or selection. |
-| SecondSource | text | no | no | — | — | stored; Simulator expression or selection. |
-| SecondSourceType | text | no | no | — | — | stored; Simulator expression or selection. |
-| SecondSourceRefDes | text | no | no | — | — | stored; Simulator expression or selection. |
-| SecondStartValue | text | no | no | — | — | stored; Simulator expression or selection. |
-| SecondStep | text | no | no | — | — | stored; Simulator expression or selection. |
-| SecondStopValue | text | no | no | — | — | stored; Simulator expression or selection. |
+| SourceType | text | no | no | — | — | stored. Simulator expression or selection. |
+| SourceRefDes | text | no | no | — | — | stored. Simulator expression or selection. |
+| StartValue | text | no | no | — | — | stored. Simulator expression or selection. |
+| Step | text | no | no | — | — | stored. Simulator expression or selection. |
+| StopValue | text | no | no | — | — | stored. Simulator expression or selection. |
+| SecondSource | text | no | no | — | — | stored. Simulator expression or selection. |
+| SecondSourceType | text | no | no | — | — | stored. Simulator expression or selection. |
+| SecondSourceRefDes | text | no | no | — | — | stored. Simulator expression or selection. |
+| SecondStartValue | text | no | no | — | — | stored. Simulator expression or selection. |
+| SecondStep | text | no | no | — | — | stored. Simulator expression or selection. |
+| SecondStopValue | text | no | no | — | — | stored. Simulator expression or selection. |
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -387,11 +396,13 @@ Ordered simulator settings; engineering suffixes and expressions remain text.
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| SlotIndex | integer | yes | no | `-1` | — | stored; Managed library-slot index in the active prefix; a literal capacity value beyond it. |
+| Slot | integer or reference | yes | no | — | — | relationship to `LibrarySlot` |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| SlotIndex | writable view |
 
 ## DesignCacheLinks
-
-An ordered collection of DesignCacheLink records.
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -403,15 +414,19 @@ An ordered collection of DesignCacheLink records.
 | --- | --- | --- | --- | --- | --- | --- |
 | Name | text | yes | no | `''` | — | stored |
 | Enabled | boolean | yes | no | `True` | — | stored |
-| PosNet | integer | yes | no | `-1` | — | stored; Managed positive net index. |
-| NegNet | integer | yes | no | `-1` | — | stored; Managed negative net index. |
-| NetClass | integer | yes | no | `-1` | — | stored; Managed net-class index. |
 | CustomColor | boolean | yes | no | `False` | — | stored |
 | WireColor | integer | yes | no | `0` | — | stored |
+| PositiveNet | reference | yes | yes | — | — | relationship to `Net` |
+| NegativeNet | reference | yes | yes | — | — | relationship to `Net` |
+| Class | reference | yes | yes | — | — | relationship to `NetClass` |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| PosNet | read-only |
+| NegNet | read-only |
+| NetClass | read-only |
 
 ## DifferentialPairs
-
-An ordered collection of DifferentialPair records.
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -419,14 +434,14 @@ An ordered collection of DifferentialPair records.
 
 ## Digital
 
-Ordered simulator settings; engineering suffixes and expressions remain text.
+Ordered simulator settings. Engineering suffixes and expressions remain text.
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| StartTime | text | no | no | — | — | stored; Simulator expression or selection. |
-| Step | text | no | no | — | — | stored; Simulator expression or selection. |
-| StopTime | text | no | no | — | — | stored; Simulator expression or selection. |
-| GroupBuses | text | no | no | — | — | stored; Simulator expression or selection. |
+| StartTime | text | no | no | — | — | stored. Simulator expression or selection. |
+| Step | text | no | no | — | — | stored. Simulator expression or selection. |
+| StopTime | text | no | no | — | — | stored. Simulator expression or selection. |
+| GroupBuses | text | no | no | — | — | stored. Simulator expression or selection. |
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -439,14 +454,6 @@ Ordered simulator settings; engineering suffixes and expressions remain text.
 | Enabled | boolean | yes | no | — | — | stored |
 | Locked | boolean | yes | no | — | — | stored |
 | Type | integer | yes | no | — | — | stored |
-| Connected1 | integer | yes | no | — | — | stored |
-| Object1 | integer | yes | no | — | — | stored |
-| SubObject1 | integer | yes | no | — | — | stored |
-| Point1 | integer | yes | no | — | — | stored |
-| Connected2 | integer | yes | no | — | — | stored |
-| Object2 | integer | yes | no | — | — | stored |
-| SubObject2 | integer | yes | no | — | — | stored |
-| Point2 | integer | yes | no | — | — | stored |
 | Layer | integer | yes | no | — | — | stored |
 | X1 | number | yes | no | — | shared length | stored |
 | Y1 | number | yes | no | — | shared length | stored |
@@ -460,23 +467,35 @@ Ordered simulator settings; engineering suffixes and expressions remain text.
 | FontName | text | yes | no | — | — | stored |
 | FontSize | number | yes | no | — | font size | stored |
 | FontScale | number | yes | no | — | ratio | stored |
-| FontWidth | number | yes | no | — | shared length | stored; Negative pen/width values are style selections, not physical lengths. |
+| FontWidth | number | yes | no | — | shared length | stored. Units apply only to nonnegative values. |
 | ShowUnits | boolean | yes | no | — | — | stored |
 | Angle | number | yes | no | — | angle | stored |
 | ExternalRadius | number | yes | no | — | selection | stored |
 | PointerMode | integer | yes | no | — | — | stored |
 | PointerText | text | yes | no | — | — | stored |
-| Group | integer | yes | no | — | — | stored |
 | FontMono | boolean | no | no | `False` | — | stored |
-| Index | integer | yes | no | `0` | — | calculated |
+| Anchor1 | integer | yes | yes | `None` | — | stored. Fixed anchor on a physical attachment. Vertices have their own identity. |
+| Anchor2 | integer | yes | yes | `None` | — | stored. Fixed anchor on a physical attachment. Vertices have their own identity. |
+| GroupRef | integer or reference | yes | no | — | — | relationship to `LocalGroup` |
+| Attachment1 | reference | yes | yes | — | — | relationship to `Pad`, `Hole`, `PatternDrawing`, `PadTerminal`, `Point` |
+| AttachmentContainer1 | reference | yes | yes | — | — | relationship to `Pad`, `PatternDrawing`, `PadTerminal` |
+| Attachment2 | reference | yes | yes | — | — | relationship to `Pad`, `Hole`, `PatternDrawing`, `PadTerminal`, `Point` |
+| AttachmentContainer2 | reference | yes | yes | — | — | relationship to `Pad`, `PatternDrawing`, `PadTerminal` |
 
-| Child | Record type | Count |
-| --- | --- | --- |
-| UnresolvedKeys | [UnresolvedKeys](#unresolvedkeys) | 0..1 |
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Index | read-only |
+| Connected1 | read-only |
+| Object1 | read-only |
+| SubObject1 | read-only |
+| Point1 | read-only |
+| Connected2 | read-only |
+| Object2 | read-only |
+| SubObject2 | read-only |
+| Point2 | read-only |
+| Group | writable view |
 
 ## Dimensions
-
-An ordered collection of Dimension records.
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -488,8 +507,8 @@ Default label display and alignment.
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| Show | integer | yes | no | `0` | — | stored; Display choice: 0 Common, 1 Show, 2 Hide. |
-| Align | integer | yes | no | `0` | — | stored; 0 Common, 1 Center, 2 Top, 3 Bottom, 4 Left, 5 Right, 6 Corner, 7 Auto, 8 Position. |
+| Show | integer | yes | no | `0` | — | stored. Display choice: 0 Common, 1 Show, 2 Hide. |
+| Align | integer | yes | no | `0` | — | stored. 0 Common, 1 Center, 2 Top, 3 Bottom, 4 Left, 5 Right, 6 Corner, 7 Auto, 8 Position. |
 
 ## GlobalNamedMarking
 
@@ -497,22 +516,20 @@ Default name/reference label display and alignment.
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| Show | integer | yes | no | `0` | — | stored; Display choice: 0 Common, 1 Show, 2 Hide. |
-| ShowPart | integer | yes | no | `0` | — | stored; Part-name suffix choice: 0 Common, 1 Show, 2 Hide. |
-| Align | integer | yes | no | `0` | — | stored; 0 Common, 1 Center, 2 Top, 3 Bottom, 4 Left, 5 Right, 6 Corner, 7 Auto, 8 Position. |
+| Show | integer | yes | no | `0` | — | stored. Display choice: 0 Common, 1 Show, 2 Hide. |
+| ShowPart | integer | yes | no | `0` | — | stored. Part-name suffix choice: 0 Common, 1 Show, 2 Hide. |
+| Align | integer | yes | no | `0` | — | stored. 0 Common, 1 Center, 2 Top, 3 Bottom, 4 Left, 5 Right, 6 Corner, 7 Auto, 8 Position. |
 
 ## GlobalUserField
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| Name | text | yes | no | `''` | — | stored; Display name. |
-| Value | text | yes | no | `''` | — | stored; User-field lookup key. |
-| Show | integer | yes | no | `0` | — | stored; Display choice: 0 Common, 1 Show, 2 Hide. |
-| Align | integer | yes | no | `0` | — | stored; 0 Common, 1 Center, 2 Top, 3 Bottom, 4 Left, 5 Right, 6 Corner, 7 Auto, 8 Position. |
+| Name | text | yes | no | `''` | — | stored. Display name. |
+| Value | text | yes | no | `''` | — | stored. User-field lookup key. |
+| Show | integer | yes | no | `0` | — | stored. Display choice: 0 Common, 1 Show, 2 Hide. |
+| Align | integer | yes | no | `0` | — | stored. 0 Common, 1 Center, 2 Top, 3 Bottom, 4 Left, 5 Right, 6 Corner, 7 Auto, 8 Position. |
 
 ## GlobalUserFields
-
-An ordered collection of GlobalUserField records.
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -526,17 +543,15 @@ An ordered collection of GlobalUserField records.
 | Locked | boolean | yes | no | `False` | — | stored |
 | X | number | yes | no | `0` | shared length | stored |
 | Y | number | yes | no | `0` | shared length | stored |
-| Diam | number | yes | no | `0` | shared length | stored; Outer diameter. |
-| HoleDiam | number | yes | no | `0` | shared length | stored; Drill diameter. |
-| Group | integer | yes | no | `-1` | — | stored; Managed pattern-group index; -1 means no group. |
+| Diam | number | yes | no | `0` | shared length | stored. Outer diameter. |
+| HoleDiam | number | yes | no | `0` | shared length | stored. Drill diameter. |
+| GroupRef | integer or reference | yes | no | — | — | relationship to `LocalGroup` |
 
-| Child | Record type | Count |
-| --- | --- | --- |
-| UnresolvedKeys | [UnresolvedKeys](#unresolvedkeys) | 0..1 |
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Group | writable view |
 
 ## Holes
-
-An ordered collection of Hole records.
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -546,16 +561,15 @@ An ordered collection of Hole records.
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| X | integer | yes | no | `0` | — | stored; First pad index; not a coordinate. |
-| Y | integer | yes | no | `0` | — | stored; Second pad index; not a coordinate. |
+| Pad1 | integer or reference | yes | no | — | — | relationship to `Pad` |
+| Pad2 | integer or reference | yes | no | — | — | relationship to `Pad` |
 
-| Child | Record type | Count |
-| --- | --- | --- |
-| UnresolvedKeys | [UnresolvedKeys](#unresolvedkeys) | 0..1 |
+| Calculated or forwarded field | Access |
+| --- | --- |
+| X | writable view |
+| Y | writable view |
 
 ## InternalConnections
-
-An ordered collection of InternalConnection records.
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -563,9 +577,9 @@ An ordered collection of InternalConnection records.
 
 ## LibraryDefinition
 
-| Field | Type | Required | Nullable | Default | Unit | Access / meaning |
-| --- | --- | --- | --- | --- | --- | --- |
-| Index | integer | no | no | — | — | calculated; Current zero-based variant position within its library slot. |
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Index | read-only |
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -583,10 +597,13 @@ An ordered collection of InternalConnection records.
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| Index | integer | no | no | — | — | calculated; Current zero-based library slot position. |
-| LibPath | text | yes | no | `''` | — | stored; Library path associated with this slot. |
+| LibPath | text | yes | no | `''` | — | stored. Library path associated with this slot. |
 | VariablePath | text | no | no | `''` | — | stored |
-| Model3DFile_Variable | text | no | no | `''` | — | stored; Model path retained on a slot without a definition. |
+| Model3DFile_Variable | text | no | no | `''` | — | stored. Model path retained on a slot without a definition. |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Index | read-only |
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -603,13 +620,11 @@ An ordered collection of InternalConnection records.
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
 | Enabled | boolean | yes | no | `True` | — | stored |
-| Id | integer | yes | no | `0` | — | stored; Stored local group code, independent of collection position. |
+| Id | integer | yes | no | `0` | — | stored. Stored local group code, independent of collection position. |
 | X | number | yes | no | `0` | shared length | stored |
 | Y | number | yes | no | `0` | shared length | stored |
 
 ## LocalGroups
-
-An ordered collection of LocalGroup records.
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -621,13 +636,13 @@ A component label display and local placement.
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| Show | integer | yes | no | `0` | — | stored; Display choice: 0 Common, 1 Show, 2 Hide. |
-| Align | integer | yes | no | `0` | — | stored; 0 Common, 1 Center, 2 Top, 3 Bottom, 4 Left, 5 Right, 6 Corner, 7 Auto, 8 Position. |
-| Horz | integer | yes | no | `0` | — | stored; Horizontal text alignment: 0 Center, 1 Right, -1 or 2 Left. |
-| Vert | integer | yes | no | `0` | — | stored; Vertical text alignment: 0 Center, 1 Bottom, -1 or 2 Top. |
-| X | number | yes | no | `0` | shared length | stored; Local horizontal offset. |
-| Y | number | yes | no | `0` | shared length | stored; Local vertical offset. |
-| Angle | number | yes | no | `0` | radians | stored; Local text angle. |
+| Show | integer | yes | no | `0` | — | stored. Display choice: 0 Common, 1 Show, 2 Hide. |
+| Align | integer | yes | no | `0` | — | stored. 0 Common, 1 Center, 2 Top, 3 Bottom, 4 Left, 5 Right, 6 Corner, 7 Auto, 8 Position. |
+| Horz | integer | yes | no | `0` | — | stored. Horizontal text alignment: 0 Center, 1 Right, -1 or 2 Left. |
+| Vert | integer | yes | no | `0` | — | stored. Vertical text alignment: 0 Center, 1 Bottom, -1 or 2 Top. |
+| X | number | yes | no | `0` | shared length | stored. Local horizontal offset. |
+| Y | number | yes | no | `0` | shared length | stored. Local vertical offset. |
+| Angle | number | yes | no | `0` | radians | stored. Local text angle. |
 
 ## Model3D
 
@@ -653,8 +668,6 @@ A component label display and local placement.
 
 ## ModelBody
 
-An ordered collection of ModelLine records.
-
 | Child | Record type | Count |
 | --- | --- | --- |
 | Line | [ModelLine](#modelline) | 0..many |
@@ -669,25 +682,25 @@ An ordered collection of ModelLine records.
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| X | number | yes | no | `0` | shared length | stored; Model offset on this axis. |
-| Y | number | yes | no | `0` | shared length | stored; Model offset on this axis. |
-| Z | number | yes | no | `0` | shared length | stored; Model offset on this axis. |
+| X | number | yes | no | `0` | shared length | stored. Model offset on this axis. |
+| Y | number | yes | no | `0` | shared length | stored. Model offset on this axis. |
+| Z | number | yes | no | `0` | shared length | stored. Model offset on this axis. |
 
 ## ModelRotate
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| X | number | yes | no | `0` | angle | stored; Model rotate on this axis. |
-| Y | number | yes | no | `0` | angle | stored; Model rotate on this axis. |
-| Z | number | yes | no | `0` | angle | stored; Model rotate on this axis. |
+| X | number | yes | no | `0` | angle | stored. Model rotate on this axis. |
+| Y | number | yes | no | `0` | angle | stored. Model rotate on this axis. |
+| Z | number | yes | no | `0` | angle | stored. Model rotate on this axis. |
 
 ## ModelZoom
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| X | number | yes | no | `1` | ratio | stored; Model zoom on this axis. |
-| Y | number | yes | no | `1` | ratio | stored; Model zoom on this axis. |
-| Z | number | yes | no | `1` | ratio | stored; Model zoom on this axis. |
+| X | number | yes | no | `1` | ratio | stored. Model zoom on this axis. |
+| Y | number | yes | no | `1` | ratio | stored. Model zoom on this axis. |
+| Z | number | yes | no | `1` | ratio | stored. Model zoom on this axis. |
 
 ## NamedMarking
 
@@ -695,14 +708,14 @@ A component name/reference label, including its part suffix choice.
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| Show | integer | yes | no | `0` | — | stored; Display choice: 0 Common, 1 Show, 2 Hide. |
-| ShowPart | integer | yes | no | `0` | — | stored; Part-name suffix choice: 0 Common, 1 Show, 2 Hide. |
-| Align | integer | yes | no | `0` | — | stored; 0 Common, 1 Center, 2 Top, 3 Bottom, 4 Left, 5 Right, 6 Corner, 7 Auto, 8 Position. |
-| Horz | integer | yes | no | `0` | — | stored; Horizontal text alignment: 0 Center, 1 Right, -1 or 2 Left. |
-| Vert | integer | yes | no | `0` | — | stored; Vertical text alignment: 0 Center, 1 Bottom, -1 or 2 Top. |
-| X | number | yes | no | `0` | shared length | stored; Local horizontal offset. |
-| Y | number | yes | no | `0` | shared length | stored; Local vertical offset. |
-| Angle | number | yes | no | `0` | radians | stored; Local text angle. |
+| Show | integer | yes | no | `0` | — | stored. Display choice: 0 Common, 1 Show, 2 Hide. |
+| ShowPart | integer | yes | no | `0` | — | stored. Part-name suffix choice: 0 Common, 1 Show, 2 Hide. |
+| Align | integer | yes | no | `0` | — | stored. 0 Common, 1 Center, 2 Top, 3 Bottom, 4 Left, 5 Right, 6 Corner, 7 Auto, 8 Position. |
+| Horz | integer | yes | no | `0` | — | stored. Horizontal text alignment: 0 Center, 1 Right, -1 or 2 Left. |
+| Vert | integer | yes | no | `0` | — | stored. Vertical text alignment: 0 Center, 1 Bottom, -1 or 2 Top. |
+| X | number | yes | no | `0` | shared length | stored. Local horizontal offset. |
+| Y | number | yes | no | `0` | shared length | stored. Local vertical offset. |
+| Angle | number | yes | no | `0` | radians | stored. Local text angle. |
 
 ## Net
 
@@ -712,17 +725,23 @@ A component name/reference label, including its part suffix choice.
 | UniteByName | boolean | yes | no | — | — | stored |
 | ConnectPinByName | boolean | yes | no | — | — | stored |
 | Locked | boolean | yes | no | — | — | stored |
-| ActiveLine | integer | yes | no | — | — | stored |
-| ActivePoint | integer | yes | no | — | — | stored |
-| Number | integer | yes | no | — | — | stored |
-| Width | number | yes | no | — | shared length | stored; Unit-independent selections: -1. |
-| Clearance | number | yes | no | — | shared length | stored; Unit-independent selections: -1. |
-| NetClass | integer | yes | no | — | — | stored |
+| Width | number | yes | no | — | shared length | stored. Unit-independent selections are -1. |
+| Clearance | number | yes | no | — | shared length | stored. Unit-independent selections are -1. |
 | CustomColor | boolean | yes | no | — | — | stored |
 | WireColor | integer | yes | no | — | — | stored |
 | Global | boolean | yes | no | — | — | stored |
 | HiddenId | integer | yes | no | — | — | stored |
 | Name | text | yes | no | `''` | — | stored |
+| UnavailableActivePoint | integer | no | no | — | — | stored |
+| Class | reference | yes | yes | — | — | relationship to `NetClass` |
+| ActiveRoute | reference | yes | yes | — | — | relationship to `Wire`, `WirePoint` |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Number | read-only |
+| NetClass | read-only |
+| ActiveLine | read-only |
+| ActivePoint | read-only |
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -734,19 +753,17 @@ A component name/reference label, including its part suffix choice.
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
 | Name | text | yes | no | `''` | — | stored |
-| Type | integer | yes | no | `0` | — | stored; 0 Normal, 1 Differential Pair. |
-| Width | number | yes | no | `-1` | shared length | stored; -1 inherits the common width.; Unit-independent selections: -1. |
-| Clearance | number | yes | no | `-1` | shared length | stored; -1 inherits common clearance.; Unit-independent selections: -1. |
-| UpdateId | integer | yes | no | `0` | — | stored; Persistent class update identity. |
-| DifClearance | number | yes | no | `-1` | shared length | stored; Unit-independent selections: -1. |
+| Type | integer | yes | no | `0` | — | stored. 0 Normal, 1 Differential Pair. |
+| Width | number | yes | no | `-1` | shared length | stored. -1 inherits the common width. Unit-independent selections are -1. |
+| Clearance | number | yes | no | `-1` | shared length | stored. -1 inherits common clearance. Unit-independent selections are -1. |
+| UpdateId | integer | yes | no | `0` | — | stored. Persistent class update identity. |
+| DifClearance | number | yes | no | `-1` | shared length | stored. Unit-independent selections are -1. |
 | MaxUncoupledLength | number | yes | no | `0` | shared length | stored |
 | Tolerance | number | yes | no | `0` | shared length | stored |
 | Phase | number | yes | no | `0` | shared length | stored |
 | Phase_ErrorLength | number | yes | no | `0` | shared length | stored |
 
 ## NetClasses
-
-An ordered collection of NetClass records.
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -758,29 +775,20 @@ An ordered pin membership in its containing net.
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| Pin | reference | no | no | — | — | calculated; The member pin identity. |
-| PartIndex | integer | no | no | — | — | calculated |
-| PinIndex | integer | no | no | — | — | calculated |
+| Pin | reference | yes | no | — | — | relationship to `Pin` |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| PartIndex | read-only |
+| PinIndex | read-only |
 
 ## NetMembers
 
-An ordered collection of NetMember|UnresolvedNetMember records.
-
 | Child | Record type | Count |
 | --- | --- | --- |
-| pt | [NetMember](#netmember) or [UnresolvedNetMember](#unresolvednetmember) | 0..many |
-
-## NetNumber
-
-Calculated compatibility view of a pin net.
-
-| Field | Type | Required | Nullable | Default | Unit | Access / meaning |
-| --- | --- | --- | --- | --- | --- | --- |
-| Value | integer | no | no | — | — | calculated |
+| pt | [NetMember](#netmember) | 0..many |
 
 ## Nets
-
-An ordered collection of Net records.
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -788,18 +796,18 @@ An ordered collection of Net records.
 
 ## Noise
 
-Ordered simulator settings; engineering suffixes and expressions remain text.
+Ordered simulator settings. Engineering suffixes and expressions remain text.
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| OutputNet | text | no | no | — | — | stored; Simulator expression or selection. |
-| ReferenceNet | text | no | no | — | — | stored; Simulator expression or selection. |
-| Source | text | no | no | — | — | stored; Simulator expression or selection. |
-| Variation | text | no | no | — | — | stored; Simulator expression or selection. |
-| NumberOfPoints | text | no | no | — | — | stored; Simulator expression or selection. |
-| StartFrequency | text | no | no | — | — | stored; Simulator expression or selection. |
-| StopFrequency | text | no | no | — | — | stored; Simulator expression or selection. |
-| PointsPerSummary | text | no | no | — | — | stored; Simulator expression or selection. |
+| OutputNet | text | no | no | — | — | stored. Simulator expression or selection. |
+| ReferenceNet | text | no | no | — | — | stored. Simulator expression or selection. |
+| Source | text | no | no | — | — | stored. Simulator expression or selection. |
+| Variation | text | no | no | — | — | stored. Simulator expression or selection. |
+| NumberOfPoints | text | no | no | — | — | stored. Simulator expression or selection. |
+| StartFrequency | text | no | no | — | — | stored. Simulator expression or selection. |
+| StopFrequency | text | no | no | — | — | stored. Simulator expression or selection. |
+| PointsPerSummary | text | no | no | — | — | stored. Simulator expression or selection. |
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -856,39 +864,43 @@ Ordered simulator settings; engineering suffixes and expressions remain text.
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| Number_New | integer | yes | no | — | — | stored |
+| Number_New | integer | yes | yes | — | — | stored. Null follows the current ordinal. |
 | Locked | boolean | yes | no | — | — | stored |
 | Sided | boolean | yes | no | — | — | stored |
 | DisableTopMask | integer | yes | no | — | — | stored |
 | DisableBottomMask | integer | yes | no | — | — | stored |
 | DisableTopPaste | integer | yes | no | — | — | stored |
 | DisableBottomPaste | integer | yes | no | — | — | stored |
-| CustomSwell_New | number | yes | no | — | shared length | stored; Unit-independent selections: -1000. |
-| CustomShrink_New | number | yes | no | — | shared length | stored; Unit-independent selections: -1000. |
+| CustomSwell_New | number | yes | no | — | shared length | stored. Unit-independent selections are -1000. |
+| CustomShrink_New | number | yes | no | — | shared length | stored. Unit-independent selections are -1000. |
 | PadHole | number | yes | no | — | shared length | stored |
 | PadHoleH | number | yes | no | — | shared length | stored |
 | PadHoleType | integer | yes | no | — | — | stored |
 | SurfacePad | boolean | yes | no | — | — | stored |
-| PadShape_New | integer | yes | no | — | — | stored; Pad-shape code: 0 ellipse, 1 obround, 2 rectangle, 3 polygon, 4 D-shape, 5 unnamed, 20 fiducial; other numeric codes remain explicit. |
+| PadShape_New | integer | yes | no | — | — | stored. Pad-shape code: 0 ellipse, 1 obround, 2 rectangle, 3 polygon, 4 D-shape, 5 unnamed, 20 fiducial; other numeric codes remain explicit. |
 | PadAngle | number | yes | no | — | radians | stored |
 | PadShape_X | number | yes | no | — | shared length | stored |
 | PadShape_Y | number | yes | no | — | shared length | stored |
 | PadCorner | number | yes | no | — | percent | stored |
 | PadWidth_New | number | yes | no | — | shared length | stored |
 | PadHeight_New | number | yes | no | — | shared length | stored |
-| Group | integer | yes | no | — | — | stored |
 | Standard | boolean | yes | no | — | — | stored |
-| PadTerminalCount | integer | no | no | — | — | calculated; Calculated number of current terminal records. |
 | PadMask_Percent | number | yes | no | — | percent | stored |
 | PadMask_EdgeGap | number | yes | no | — | shared length | stored |
 | PadMask_SegmentGap | number | yes | no | — | shared length | stored |
 | PadMask_SegmentSide | number | yes | no | — | shared length | stored |
-| Index | integer | yes | no | `0` | — | calculated |
 | StringNumber | text | yes | no | `''` | — | stored |
 | Name | text | yes | no | `''` | — | stored |
 | X | number | yes | no | `0` | shared length | stored |
 | Y | number | yes | no | `0` | shared length | stored |
-| Id | integer | no | no | — | — | stored; Optional persistent public pad key; positional writers generate their own indices. |
+| Id | integer | no | no | — | — | stored. Optional persistent public pad key; positional writers generate their own indices. |
+| GroupRef | integer or reference | yes | no | — | — | relationship to `LocalGroup` |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Index | read-only |
+| PadTerminalCount | read-only |
+| Group | writable view |
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -896,7 +908,6 @@ Ordered simulator settings; engineering suffixes and expressions remain text.
 | PadMask_BotSegments | [PasteSegments](#pastesegments) | 0..1 |
 | PadPoints_New | [Points](#points) | 0..1 |
 | PadTerminal | [PadTerminal](#padterminal) | 0..many |
-| UnresolvedKeys | [UnresolvedKeys](#unresolvedkeys) | 0..1 |
 
 ## PadStyle
 
@@ -907,24 +918,27 @@ Ordered simulator settings; engineering suffixes and expressions remain text.
 | PadHoleType | integer | yes | no | — | — | stored |
 | PadHole | number | yes | no | — | shared length | stored |
 | PadHoleH | number | yes | no | — | shared length | stored |
-| PadShape | integer | yes | no | — | — | stored; Pad-shape code: 0 ellipse, 1 obround, 2 rectangle, 3 polygon, 4 D-shape, 5 unnamed, 20 fiducial; other numeric codes remain explicit. |
+| PadShape | integer | yes | no | — | — | stored. Pad-shape code: 0 ellipse, 1 obround, 2 rectangle, 3 polygon, 4 D-shape, 5 unnamed, 20 fiducial; other numeric codes remain explicit. |
 | PadWidth | number | yes | no | — | shared length | stored |
 | PadHeight | number | yes | no | — | shared length | stored |
 | PadCorner | number | yes | no | — | percent | stored |
 | PadShape_X | number | yes | no | — | shared length | stored |
 | PadShape_Y | number | yes | no | — | shared length | stored |
-| PadTerminalCount | integer | no | no | — | — | calculated; Calculated number of current terminal records. |
 | TopMask_State | integer | yes | no | — | — | stored |
 | BotMask_State | integer | yes | no | — | — | stored |
 | TopPaste_State | integer | yes | no | — | — | stored |
 | BotPaste_State | integer | yes | no | — | — | stored |
-| CustomSwell_New | number | yes | no | — | shared length | stored; Unit-independent selections: -1000. |
-| CustomShrink_New | number | yes | no | — | shared length | stored; Unit-independent selections: -1000. |
+| CustomSwell_New | number | yes | no | — | shared length | stored. Unit-independent selections are -1000. |
+| CustomShrink_New | number | yes | no | — | shared length | stored. Unit-independent selections are -1000. |
 | PadMask_Percent | number | yes | no | — | percent | stored |
 | PadMask_EdgeGap | number | yes | no | — | shared length | stored |
 | PadMask_SegmentGap | number | yes | no | — | shared length | stored |
 | PadMask_SegmentSide | number | yes | no | — | shared length | stored |
 | Name | text | yes | no | `''` | — | stored |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| PadTerminalCount | read-only |
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -935,8 +949,6 @@ Ordered simulator settings; engineering suffixes and expressions remain text.
 
 ## PadStyles
 
-An ordered collection of PadStyle records.
-
 | Child | Record type | Count |
 | --- | --- | --- |
 | PadStyle | [PadStyle](#padstyle) | 0..many |
@@ -945,22 +957,23 @@ An ordered collection of PadStyle records.
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| Index | integer | no | no | — | — | calculated; Current terminal position. |
-| Type | integer\|text | yes | no | `0` | — | stored; Terminal shape code or a public text selection, including empty text. |
-| Angle | number | yes | no | `0` | angle | stored; Unquantized terminal angle in its public field representation. |
+| Type | integer or text | yes | no | `0` | — | stored. Terminal shape code or a public text selection, including empty text. |
+| Angle | number | yes | no | `0` | angle | stored. Unquantized terminal angle in its public field representation. |
 | X | number | yes | no | `0` | shared length | stored |
 | Y | number | yes | no | `0` | shared length | stored |
 | ShapeWidth | number | yes | no | `0` | shared length | stored |
 | ShapeHeight | number | yes | no | `0` | shared length | stored |
 | ShapeCorner | number | yes | no | `0` | percent | stored |
 
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Index | read-only |
+
 | Child | Record type | Count |
 | --- | --- | --- |
 | ShapePoints | [Points](#points) | 0..1 |
 
 ## Pads
-
-An ordered collection of Pad records.
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -990,7 +1003,7 @@ An ordered collection of Pad records.
 | FTop | number | yes | no | — | shared length | stored |
 | FRight | number | yes | no | — | shared length | stored |
 | FBottom | number | yes | no | — | shared length | stored |
-| FontLineWidth | number | yes | no | — | shared length | stored; Negative pen/width values are style selections, not physical lengths. |
+| FontLineWidth | number | yes | no | — | shared length | stored. Units apply only to nonnegative values. |
 | Name | text | yes | no | `''` | — | stored |
 
 | Child | Record type | Count |
@@ -1004,27 +1017,31 @@ An ordered collection of Pad records.
 | Enabled | boolean | yes | no | — | — | stored |
 | Selected | boolean | yes | no | — | — | stored |
 | Connected | boolean | yes | no | — | — | stored |
-| Page | integer | yes | no | — | — | stored |
-| BusNumber | integer | yes | no | — | — | stored |
-| Number | integer | yes | no | — | — | stored |
 | Region | integer | yes | no | — | — | stored |
-| Group | integer | yes | no | — | — | stored |
 | Locked | boolean | yes | no | — | — | stored |
 | Name | text | yes | no | `''` | — | stored |
 | X | number | yes | no | `0` | shared length | stored |
 | Y | number | yes | no | `0` | shared length | stored |
+| Sheet | reference | yes | yes | — | — | relationship to `Page` |
+| GroupRef | reference | yes | yes | — | — | relationship to `SchematicGroup` |
+| UnattachedBus | integer or reference | yes | no | — | — | relationship to `Bus` |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Number | read-only |
+| Page | read-only |
+| Group | read-only |
+| Bus | read-only |
+| BusNumber | read-only |
+| UnattachedBusNumber | writable view |
 
 ## PageConnectors
-
-An ordered collection of PageConnector records.
 
 | Child | Record type | Count |
 | --- | --- | --- |
 | PageConnector | [PageConnector](#pageconnector) | 0..many |
 
 ## Pages
-
-An ordered collection of Page records.
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -1042,11 +1059,7 @@ An ordered collection of Page records.
 | X | number | yes | no | — | shared length | stored |
 | Y | number | yes | no | — | shared length | stored |
 | Type | integer | yes | no | — | — | stored |
-| Number1 | integer | yes | no | — | — | stored |
 | Number2 | integer | yes | no | — | — | stored |
-| Page | integer | yes | no | — | — | stored |
-| Group | integer | yes | no | — | — | stored |
-| Number | integer | yes | no | — | — | stored |
 | Width | number | yes | no | — | shared length | stored |
 | Height | number | yes | no | — | shared length | stored |
 | PartNumber | integer | yes | no | — | — | stored |
@@ -1070,7 +1083,7 @@ An ordered collection of Page records.
 | HorzFlip | boolean | yes | no | — | — | stored |
 | VertFlip | boolean | yes | no | — | — | stored |
 | ShowOrigin | boolean | yes | no | — | — | stored |
-| PageHiddenId | integer | yes | no | — | — | stored |
+| PageHiddenId | integer | no | yes | — | — | stored |
 | Manufacturer | text | no | no | `''` | — | stored |
 | Component_CategoryName | text | yes | no | — | — | stored |
 | Component_CategoryIndex | integer | yes | no | — | — | stored |
@@ -1121,6 +1134,16 @@ An ordered collection of Page records.
 | ↳ Angle | number | yes | no | 0 | radians | Local text angle. |
 | Name | text | yes | no | `''` | — | stored |
 | RefDes | text | yes | no | `''` | — | stored |
+| Sheet | reference | yes | no | — | — | relationship to `Page` |
+| GroupRef | reference | yes | yes | — | — | relationship to `SchematicGroup` |
+| HierarchyPage | integer or reference | yes | no | — | — | relationship to `Page` |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Number | read-only |
+| Page | read-only |
+| Group | read-only |
+| Number1 | writable view |
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -1142,8 +1165,6 @@ An ordered collection of Page records.
 | Y2 | number | yes | no | `0` | shared length | stored |
 
 ## PasteSegments
-
-An ordered collection of PasteSegment records.
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -1183,18 +1204,17 @@ An ordered collection of PasteSegment records.
 | PadShape_Y | number | yes | no | — | shared length | stored |
 | PadWidth | number | yes | no | — | shared length | stored |
 | PadHeight | number | yes | no | — | shared length | stored |
-| PadShape | integer | yes | no | — | — | stored; Pad-shape code: 0 ellipse, 1 obround, 2 rectangle, 3 polygon, 4 D-shape, 5 unnamed, 20 fiducial; other numeric codes remain explicit. |
+| PadShape | integer | yes | no | — | — | stored. Pad-shape code: 0 ellipse, 1 obround, 2 rectangle, 3 polygon, 4 D-shape, 5 unnamed, 20 fiducial; other numeric codes remain explicit. |
 | SurfacePad | boolean | yes | no | — | — | stored |
 | PadHole | number | yes | no | — | shared length | stored |
 | PadHoleH | number | yes | no | — | shared length | stored |
 | PadHoleType | integer | yes | no | — | — | stored |
-| PadTerminalCount | integer | no | no | — | — | calculated; Calculated number of current terminal records. |
 | TopMask_State | integer | yes | no | — | — | stored |
 | BotMask_State | integer | yes | no | — | — | stored |
 | TopPaste_State | integer | yes | no | — | — | stored |
 | BotPaste_State | integer | yes | no | — | — | stored |
-| CustomSwell_New | number | yes | no | — | shared length | stored; Unit-independent selections: -1000. |
-| CustomShrink_New | number | yes | no | — | shared length | stored; Unit-independent selections: -1000. |
+| CustomSwell_New | number | yes | no | — | shared length | stored. Unit-independent selections are -1000. |
+| CustomShrink_New | number | yes | no | — | shared length | stored. Unit-independent selections are -1000. |
 | PadMask_Percent | number | yes | no | — | percent | stored |
 | PadMask_EdgeGap | number | yes | no | — | shared length | stored |
 | PadMask_SegmentGap | number | yes | no | — | shared length | stored |
@@ -1208,6 +1228,10 @@ An ordered collection of PasteSegment records.
 | Sided | boolean | no | no | — | — | stored |
 | RefDes | text | no | no | — | — | stored |
 | Name | text | yes | no | `''` | — | stored |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| PadTerminalCount | read-only |
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -1237,37 +1261,37 @@ An ordered collection of PasteSegment records.
 | VectorFont | boolean | yes | no | — | — | stored |
 | FontSize | number | yes | no | — | font size | stored |
 | FontScale | number | yes | no | — | ratio | stored |
-| FontWidth | number | yes | no | — | shared length | stored; Negative pen/width values are style selections, not physical lengths. |
+| FontWidth | number | yes | no | — | shared length | stored. Units apply only to nonnegative values. |
 | FontMono | boolean | no | no | `False` | — | stored |
 | TextShow | integer | yes | no | — | — | stored |
-| Width | number | yes | no | — | shared length | stored; Negative pen/width values are style selections, not physical lengths. |
+| Width | number | yes | no | — | shared length | stored. Units apply only to nonnegative values. |
 | TextAngle | number | yes | no | — | radians | stored |
 | TextHorz | integer | yes | no | — | — | stored |
 | TextVert | integer | yes | no | — | — | stored |
 | TextAlign | integer | yes | no | — | — | stored |
 | LineSpacing | number | yes | no | — | ratio | stored |
 | AllLayers | boolean | yes | no | — | — | stored |
-| Group | integer | yes | no | — | — | stored |
-| PadId | integer | yes | no | — | — | stored |
-| Index | integer | yes | no | `0` | — | calculated |
+| Pad | reference | yes | yes | — | — | relationship to `Pad` |
+| GroupRef | integer or reference | yes | no | — | — | relationship to `LocalGroup` |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Index | read-only |
+| PadId | read-only |
+| Group | writable view |
 
 | Child | Record type | Count |
 | --- | --- | --- |
 | Points_New | [Points](#points) | 0..1 |
 | TextLine | [TextLines](#textlines) | 0..1 |
-| UnresolvedKeys | [UnresolvedKeys](#unresolvedkeys) | 0..1 |
 
 ## PatternDrawings
-
-An ordered collection of PatternDrawing records.
 
 | Child | Record type | Count |
 | --- | --- | --- |
 | Shape | [PatternDrawing](#patterndrawing) | 0..many |
 
 ## Patterns
-
-An ordered collection of Pattern records.
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -1280,11 +1304,9 @@ An ordered collection of Pattern records.
 | Enabled | boolean | yes | no | — | — | stored |
 | Type | integer | yes | no | — | — | stored |
 | Orientation | integer | yes | no | — | — | stored |
-| Number | integer | yes | no | — | — | stored |
-| NetNumber | integer | no | no | — | — | calculated; Calculated adapter index; edit Net instead. |
 | Length | number | yes | no | — | shared length | stored |
 | Name | text | yes | no | — | — | stored |
-| StringNumber | text | yes | no | — | — | stored |
+| StringNumber | text | no | yes | — | — | stored |
 | FConnect | boolean | yes | no | — | — | stored |
 | ShowName | boolean | yes | no | — | — | stored |
 | PinNumXShift | number | yes | no | — | shared length | stored |
@@ -1297,7 +1319,7 @@ An ordered collection of Pattern records.
 | ModelSig | text | yes | no | — | — | stored |
 | NoConnect | boolean | yes | no | — | — | stored |
 | NameFontSize | number | yes | no | — | font size | stored |
-| NameFontWidth | number | yes | no | — | shared length | stored; Negative pen/width values are style selections, not physical lengths. |
+| NameFontWidth | number | yes | no | — | shared length | stored. Units apply only to nonnegative values. |
 | NameFontScale | number | yes | no | — | ratio | stored |
 | NetName | text | yes | no | — | — | stored |
 | SignalDelay | number | yes | no | — | delay | stored |
@@ -1305,18 +1327,20 @@ An ordered collection of Pattern records.
 | PinNameRotate | number | yes | no | — | angle | stored |
 | PinNumRotate | number | yes | no | — | angle | stored |
 | NameFontMono | boolean | no | no | `False` | — | stored |
-| Index | integer | yes | no | `0` | — | calculated |
 | X | number | yes | no | `0` | shared length | stored |
 | Y | number | yes | no | `0` | shared length | stored |
-| Net | reference | yes | yes | — | — | relationship; Assigned net identity; None means disconnected. |
+| Pad | integer or reference | yes | no | — | — | relationship to `Pad` |
+| Connector | reference | yes | yes | — | — | relationship to `Part` |
+| UnconfirmedNet | reference | yes | yes | — | — | relationship to `Net` |
 
-| Child | Record type | Count |
-| --- | --- | --- |
-| UnresolvedKeys | [UnresolvedKeys](#unresolvedkeys) | 0..1 |
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Index | read-only |
+| Net | read-only |
+| NetNumber | read-only |
+| Number | writable view |
 
 ## Pins
-
-An ordered collection of Pin records.
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -1331,8 +1355,6 @@ An ordered collection of Pin records.
 
 ## Points
 
-An ordered collection of Point records.
-
 | Child | Record type | Count |
 | --- | --- | --- |
 | pt | [Point](#point) | 0..many |
@@ -1345,15 +1367,11 @@ An ordered collection of Point records.
 
 ## PossibleNames
 
-An ordered collection of PossibleName records.
-
 | Child | Record type | Count |
 | --- | --- | --- |
 | PossibleName | [PossibleName](#possiblename) | 0..many |
 
 ## Prices
-
-An ordered collection of Quote records.
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -1361,15 +1379,11 @@ An ordered collection of Quote records.
 
 ## ProjectFolders
 
-An ordered collection of LibraryPath records.
-
 | Child | Record type | Count |
 | --- | --- | --- |
 | Folder | [LibraryPath](#librarypath) | 0..many |
 
 ## ProjectLibraries
-
-An ordered collection of LibraryPath records.
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -1380,7 +1394,7 @@ An ordered collection of LibraryPath records.
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
 | Quantity | integer | yes | no | `0` | — | stored |
-| Price | number | yes | no | `0` | currency | stored; Unit price in the supplier currency. |
+| Price | number | yes | no | `0` | currency | stored. Unit price in the supplier currency. |
 
 ## RowHeight
 
@@ -1389,8 +1403,6 @@ An ordered collection of LibraryPath records.
 | Height | number | yes | no | `0` | shared length | stored |
 
 ## RowHeights
-
-An ordered collection of RowHeight records.
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -1405,7 +1417,7 @@ An ordered collection of RowHeight records.
 | OriginY | number | yes | no | — | shared length | stored |
 | PartFontVector | boolean | no | no | — | — | stored |
 | ProjectDir | text | yes | no | — | — | stored |
-| PartFontWidth | number | no | no | — | shared length | stored; Negative pen/width values are style selections, not physical lengths. |
+| PartFontWidth | number | no | no | — | shared length | stored. Units apply only to nonnegative values. |
 | PartFontScale | number | no | no | — | ratio | stored |
 | ShowRefDes_Global | tuple | yes | no | — | — | stored |
 | ↳ Show | integer | yes | no | 0 | — | Display choice: 0 Common, 1 Show, 2 Hide. |
@@ -1429,7 +1441,11 @@ An ordered collection of RowHeight records.
 | ProjectLibs_Content | integer | yes | no | — | — | stored |
 | ProjectLibs_Sorted | boolean | yes | no | — | — | stored |
 | DesignCache_Count | integer | yes | no | — | — | stored |
-| ActiveSheet | integer | no | no | — | — | stored; Selected page position in DCH and XML; a resolved link follows page identity. Absent selection uses the first page on output. ASC omits selection. |
+| ActivePage | reference | yes | yes | — | — | relationship to `Page` |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| ActiveSheet | read-only |
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -1455,28 +1471,28 @@ An ordered collection of RowHeight records.
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| Scale | number | yes | no | `100` | percent | stored; Current document display scale, with 100 as full scale. |
-| Xpos | number | yes | no | `0` | shared length | stored; Document horizontal viewport position. |
-| Ypos | number | yes | no | `0` | shared length | stored; Document vertical viewport position. |
+| Scale | number | yes | no | `100` | percent | stored. Current document display scale, with 100 as full scale. |
+| Xpos | number | yes | no | `0` | shared length | stored. Document horizontal viewport position. |
+| Ypos | number | yes | no | `0` | shared length | stored. Document vertical viewport position. |
 
 | Child | Record type | Count |
 | --- | --- | --- |
-| Source | [SourceHeader](#sourceheader) | 1..1 |
 | Schematic | [Schematic](#schematic) | 1..1 |
 
 ## SchematicGroup
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| Index | integer | yes | no | `0` | — | stored; Managed group index. |
 | Enabled | boolean | yes | no | `True` | — | stored |
 | Selected | boolean | yes | no | `False` | — | stored |
 | X | number | yes | no | `0` | shared length | stored |
 | Y | number | yes | no | `0` | shared length | stored |
 
-## SchematicGroups
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Index | read-only |
 
-An ordered collection of SchematicGroup records.
+## SchematicGroups
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -1535,16 +1551,12 @@ An ordered collection of SchematicGroup records.
 | Color | integer | yes | no | — | — | stored |
 | BrushColor | integer | yes | no | — | — | stored |
 | FontType | integer | yes | no | — | — | stored |
-| Page | integer | yes | no | — | — | stored |
-| Group | integer | yes | no | — | — | stored |
-| PenWidth | number | yes | no | — | shared length | stored; Negative pen/width values are style selections, not physical lengths. |
+| PenWidth | number | yes | no | — | shared length | stored. Units apply only to nonnegative values. |
 | FontName | text | yes | no | — | — | stored |
 | BitmapIndex | integer | yes | no | — | — | stored |
-| RelatedNet | integer | yes | no | — | — | stored |
-| RelatedBus | integer | yes | no | — | — | stored |
 | Locked | boolean | yes | no | — | — | stored |
 | VectorFont | boolean | yes | no | — | — | stored |
-| FontWidth | number | yes | no | — | shared length | stored; Negative pen/width values are style selections, not physical lengths. |
+| FontWidth | number | yes | no | — | shared length | stored. Units apply only to nonnegative values. |
 | FontScale | number | yes | no | — | ratio | stored |
 | Picture_Width | number | yes | no | — | shared length | stored |
 | Picture_Height | number | yes | no | — | shared length | stored |
@@ -1559,25 +1571,31 @@ An ordered collection of SchematicGroup records.
 | LineSpacing | number | yes | no | — | ratio | stored |
 | FontMono | boolean | no | no | `False` | — | stored |
 | PictureFlipped | boolean | yes | no | — | — | stored |
-| Index | integer | yes | no | `0` | — | calculated |
+| Sheet | reference | yes | yes | — | — | relationship to `Page` |
+| GroupRef | reference | yes | yes | — | — | relationship to `SchematicGroup` |
+| NetLabelTarget | integer or reference | yes | no | — | — | relationship to `Net` |
+| BusLabelTarget | integer or reference | yes | no | — | — | relationship to `Bus` |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Index | read-only |
+| Page | read-only |
+| Group | read-only |
+| RelatedNet | writable view |
+| RelatedBus | writable view |
 
 | Child | Record type | Count |
 | --- | --- | --- |
 | Points_New | [Points](#points) | 0..1 |
 | TextLine | [TextLines](#textlines) | 0..1 |
-| UnresolvedKeys | [UnresolvedKeys](#unresolvedkeys) | 0..1 |
 
 ## SheetDrawings
-
-An ordered collection of SheetDrawing records.
 
 | Child | Record type | Count |
 | --- | --- | --- |
 | Shape | [SheetDrawing](#sheetdrawing) | 0..many |
 
 ## Signals
-
-An ordered collection of SimulationSignal records.
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -1595,20 +1613,28 @@ An additional simulator argument with no established public field name.
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| signal_tp | integer | yes | no | — | — | stored |
-| signal_num | integer | yes | no | — | — | stored |
 | signal_display_name | text | yes | no | — | — | stored |
 | signal_plotted | boolean | yes | no | — | — | stored |
 | signal_visible | boolean | yes | no | — | — | stored |
 | signal_color | integer | yes | no | — | — | stored |
+| SignalTarget | reference | yes | yes | — | — | relationship to `Part`, `Net` |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| signal_tp | read-only |
+| signal_num | read-only |
 
 ## Simulator
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| tp | integer | yes | no | `0` | — | stored; Simulation type code. |
-| gndnum | integer | yes | no | `-1` | — | stored; Managed ground-net index; -1 means no ground net. |
-| gndname | text | yes | no | `''` | — | stored; Ground net display name. |
+| tp | integer | yes | no | `0` | — | stored. Simulation type code. |
+| gndname | text | yes | no | `''` | — | stored. Ground net display name. |
+| GroundNet | reference | yes | yes | — | — | relationship to `Net` |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| gndnum | read-only |
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -1625,39 +1651,26 @@ An additional simulator argument with no established public field name.
 
 ## Slots
 
-An ordered collection of LibrarySlot records.
-
 | Child | Record type | Count |
 | --- | --- | --- |
 | Slot | [LibrarySlot](#libraryslot) | 0..many |
 
 ## SmallSignalAC
 
-Ordered simulator settings; engineering suffixes and expressions remain text.
+Ordered simulator settings. Engineering suffixes and expressions remain text.
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| Variation | text | no | no | — | — | stored; Simulator expression or selection. |
-| NumberOfPoints | text | no | no | — | — | stored; Simulator expression or selection. |
-| StartFrequency | text | no | no | — | — | stored; Simulator expression or selection. |
-| StopFrequency | text | no | no | — | — | stored; Simulator expression or selection. |
+| Variation | text | no | no | — | — | stored. Simulator expression or selection. |
+| NumberOfPoints | text | no | no | — | — | stored. Simulator expression or selection. |
+| StartFrequency | text | no | no | — | — | stored. Simulator expression or selection. |
+| StopFrequency | text | no | no | — | — | stored. Simulator expression or selection. |
 
 | Child | Record type | Count |
 | --- | --- | --- |
 | Item | [SimulationItem](#simulationitem) | 0..many |
 
-## SourceHeader
-
-Adapter identification retained for inspection; output target is selected separately.
-
-| Field | Type | Required | Nullable | Default | Unit | Access / meaning |
-| --- | --- | --- | --- | --- | --- | --- |
-| Type | text | yes | no | `'DipTrace-Schematic'` | — | stored |
-| Version | integer | yes | no | `46` | — | stored |
-
 ## Subfolders
-
-An ordered collection of LibrarySubfolder records.
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -1687,33 +1700,35 @@ An ordered collection of LibrarySubfolder records.
 | Type | integer | yes | no | — | — | stored |
 | FontSize | number | yes | no | — | font size | stored |
 | FontColor | integer | yes | no | — | — | stored |
-| FontType | integer | yes | no | — | — | stored |
 | FontName | text | yes | no | — | — | stored |
-| PenWidth | number | yes | no | — | shared length | stored; Negative pen/width values are style selections, not physical lengths. |
+| PenWidth | number | yes | no | — | shared length | stored. Units apply only to nonnegative values. |
 | TextAngle | number | yes | no | — | radians | stored |
 | TextHorz | integer | yes | no | — | — | stored |
 | TextVert | integer | yes | no | — | — | stored |
 | TextAlign | integer | yes | no | — | — | stored |
 | LineSpacing | number | yes | no | — | ratio | stored |
-| Group | integer | yes | no | — | — | stored |
-| ShowPart | boolean | yes | no | — | — | stored |
+| ShowPart | boolean | no | yes | — | — | stored |
 | MarkingGenerated | boolean | yes | no | — | — | stored |
 | Locked | boolean | yes | no | — | — | stored |
 | VectorFont | boolean | yes | no | — | — | stored |
-| FontWidth | number | yes | no | — | shared length | stored; Negative pen/width values are style selections, not physical lengths. |
+| FontWidth | number | yes | no | — | shared length | stored. Units apply only to nonnegative values. |
 | FontScale | number | yes | no | — | ratio | stored |
 | FontMono | boolean | no | no | `False` | — | stored |
-| Index | integer | yes | no | `0` | — | calculated |
+| GroupRef | integer or reference | yes | no | — | — | relationship to `LocalGroup` |
+| UserField | integer or reference | yes | no | — | — | relationship to `ComponentUserField` |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Index | read-only |
+| Group | writable view |
+| FontType | writable view |
 
 | Child | Record type | Count |
 | --- | --- | --- |
 | Points_New | [Points](#points) | 0..1 |
 | TextLine | [TextLines](#textlines) | 0..1 |
-| UnresolvedKeys | [UnresolvedKeys](#unresolvedkeys) | 0..1 |
 
 ## SymbolDrawings
-
-An ordered collection of SymbolDrawing records.
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -1727,14 +1742,13 @@ An ordered collection of SymbolDrawing records.
 | Selected | boolean | yes | no | — | — | stored |
 | Locked | boolean | yes | no | — | — | stored |
 | DefVectorFont | boolean | yes | no | — | — | stored |
-| DefFontWidth | number | yes | no | — | shared length | stored; Negative pen/width values are style selections, not physical lengths. |
+| DefFontWidth | number | yes | no | — | shared length | stored. Units apply only to nonnegative values. |
 | DefFontScale | number | yes | no | — | ratio | stored |
 | HideBorder | boolean | yes | no | — | — | stored |
 | Layer | integer | yes | no | — | — | stored |
 | DefAlign | integer | yes | no | — | — | stored |
 | DefFontSize | number | yes | no | — | font size | stored |
 | Orientation | integer | yes | no | — | — | stored |
-| Group | integer | yes | no | — | — | stored |
 | DefFontColor | integer | yes | no | — | — | stored |
 | DefCellWidth | number | yes | no | — | shared length | stored |
 | DefCellHeight | number | yes | no | — | shared length | stored |
@@ -1744,9 +1758,15 @@ An ordered collection of SymbolDrawing records.
 | Y2 | number | yes | no | — | shared length | stored |
 | DefFontName | text | yes | no | — | — | stored |
 | Name | text | yes | no | — | — | stored |
-| Page | integer | yes | no | — | — | stored |
 | DefLineSpacing | number | yes | no | — | ratio | stored |
 | DefFontMono | boolean | no | no | `False` | — | stored |
+| Sheet | reference | yes | yes | — | — | relationship to `Page` |
+| GroupRef | reference | yes | yes | — | — | relationship to `SchematicGroup` |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Page | read-only |
+| Group | read-only |
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -1756,15 +1776,11 @@ An ordered collection of SymbolDrawing records.
 
 ## TableCells
 
-An ordered collection of Cell records.
-
 | Child | Record type | Count |
 | --- | --- | --- |
 | Cell | [Cell](#cell) | 0..many |
 
 ## Tables
-
-An ordered collection of Table records.
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -1774,11 +1790,9 @@ An ordered collection of Table records.
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| Text | text | yes | no | `''` | — | stored; Literal text, or calculated content while bound to a component field. |
+| Text | text | no | yes | `''` | — | stored. Literal text, or calculated content while bound to a component field. |
 
 ## TextLines
-
-An ordered collection of TextLine records.
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -1788,10 +1802,13 @@ An ordered collection of TextLine records.
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| Position | integer | no | no | — | — | calculated; 0 BottomRight, 1 BottomLeft, 2 TopRight, 3 TopLeft, 4 ExtTopLeft, 5 ExtBottomLeft. |
 | Name | text | yes | no | `''` | — | stored |
 | Width | number | yes | no | `0` | shared length | stored |
 | Height | number | yes | no | `0` | shared length | stored |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Position | read-only |
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -1810,18 +1827,20 @@ An ordered collection of TextLine records.
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| Column | integer | no | no | — | — | calculated; Zero-based column in its containing grid. |
-| Row | integer | no | no | — | — | calculated; Zero-based row in its containing grid. |
-| FieldId | integer | yes | no | `-1` | — | stored; Field identity projection; -1 means no content. |
 | Edges | tuple | yes | no | — | — | stored |
 | ↳ TopLine | boolean | yes | no | False | — |  |
 | ↳ BottomLine | boolean | yes | no | False | — |  |
 | ↳ LeftLine | boolean | yes | no | False | — |  |
 | ↳ RightLine | boolean | yes | no | False | — |  |
+| TitleFieldRef | reference | yes | yes | — | — | relationship to `TitleField` |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Column | read-only |
+| Row | read-only |
+| FieldId | read-only |
 
 ## TitleCells
-
-An ordered collection of TitleCell records.
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -1839,7 +1858,7 @@ An ordered collection of TitleCell records.
 | Text | text | yes | no | — | — | stored |
 | FontName | text | yes | no | — | — | stored |
 | VectorFont | boolean | yes | no | — | — | stored |
-| FontWidth | number | yes | no | — | shared length | stored; Negative pen/width values are style selections, not physical lengths. |
+| FontWidth | number | yes | no | — | shared length | stored. Units apply only to nonnegative values. |
 | FontScale | number | yes | no | — | ratio | stored |
 | LineSpacing | number | yes | no | — | ratio | stored |
 | Placement | tuple | yes | no | — | — | stored |
@@ -1848,11 +1867,12 @@ An ordered collection of TitleCell records.
 | ↳ X2 | number | yes | no | 0 | shared length |  |
 | ↳ Y2 | number | yes | no | 0 | shared length |  |
 | FontMono | boolean | no | no | `False` | — | stored |
-| Index | integer | yes | no | `0` | — | calculated |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Index | read-only |
 
 ## TitleFields
-
-An ordered collection of TitleField records.
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -1860,51 +1880,27 @@ An ordered collection of TitleField records.
 
 ## Transient
 
-Ordered simulator settings; engineering suffixes and expressions remain text.
+Ordered simulator settings. Engineering suffixes and expressions remain text.
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| StartTime | text | no | no | — | — | stored; Simulator expression or selection. |
-| Step | text | no | no | — | — | stored; Simulator expression or selection. |
-| StopTime | text | no | no | — | — | stored; Simulator expression or selection. |
+| StartTime | text | no | no | — | — | stored. Simulator expression or selection. |
+| Step | text | no | no | — | — | stored. Simulator expression or selection. |
+| StopTime | text | no | no | — | — | stored. Simulator expression or selection. |
 
 | Child | Record type | Count |
 | --- | --- | --- |
 | Item | [SimulationItem](#simulationitem) | 0..many |
 
-## UnresolvedKey
-
-| Field | Type | Required | Nullable | Default | Unit | Access / meaning |
-| --- | --- | --- | --- | --- | --- | --- |
-| Field | text | yes | no | `''` | — | stored; Name of the unresolved relationship field. |
-| Id | integer | yes | no | `0` | — | stored; Unresolved public target key. |
-
-## UnresolvedKeys
-
-An ordered collection of UnresolvedKey records.
-
-| Child | Record type | Count |
-| --- | --- | --- |
-| Key | [UnresolvedKey](#unresolvedkey) | 0..many |
-
-## UnresolvedNetMember
-
-| Field | Type | Required | Nullable | Default | Unit | Access / meaning |
-| --- | --- | --- | --- | --- | --- | --- |
-| PartIndex | integer | yes | no | `-1` | — | stored |
-| PinIndex | integer | yes | no | `-1` | — | stored |
-
 ## UserField
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| Name | text | yes | no | `''` | — | stored; User-visible field name. |
-| Value | text | yes | no | `''` | — | stored; Field text or link. |
-| Type | integer | yes | no | `0` | — | stored; 0 Text, 1 Link. |
+| Name | text | yes | no | `''` | — | stored. User-visible field name. |
+| Value | text | yes | no | `''` | — | stored. Field text or link. |
+| Type | integer | yes | no | `0` | — | stored. 0 Text, 1 Link. |
 
 ## UserFields
-
-An ordered collection of UserField records.
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -1914,23 +1910,34 @@ An ordered collection of UserField records.
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| Connect1 | integer | yes | no | — | — | stored |
-| Connect2 | integer | yes | no | — | — | stored |
-| ConnectL1 | integer | yes | no | — | — | stored |
-| ConnectL2 | integer | yes | no | — | — | stored |
-| ConnectB1 | integer | yes | no | — | — | stored |
-| ConnectB2 | integer | yes | no | — | — | stored |
-| Page | integer | yes | no | — | — | stored |
-| ConnectMode1 | integer | yes | no | — | — | stored |
-| ConnectMode2 | integer | yes | no | — | — | stored |
-| NetNumber | integer | yes | no | — | — | stored |
 | Region | integer | yes | no | — | — | stored |
-| Number | integer | yes | no | — | — | stored |
 | Hidden | boolean | yes | no | — | — | stored |
 | Selected | boolean | yes | no | — | — | stored |
-| Group | integer | yes | no | — | — | stored |
 | CanUnhide | boolean | yes | no | — | — | stored |
 | Arrows | integer | yes | no | — | — | stored |
+| FreeMode1 | integer | no | no | — | — | stored |
+| FreeMode2 | integer | no | no | — | — | stored |
+| Sheet | reference | yes | yes | — | — | relationship to `Page` |
+| GroupRef | reference | yes | yes | — | — | relationship to `SchematicGroup` |
+| Endpoint1 | reference | yes | yes | — | — | relationship to `Pin`, `WirePoint`, `PageConnector` |
+| SegmentStart1 | reference | yes | yes | — | — | relationship to `WirePoint` |
+| Endpoint2 | reference | yes | yes | — | — | relationship to `Pin`, `WirePoint`, `PageConnector` |
+| SegmentStart2 | reference | yes | yes | — | — | relationship to `WirePoint` |
+
+| Calculated or forwarded field | Access |
+| --- | --- |
+| Number | read-only |
+| Page | read-only |
+| Group | read-only |
+| NetNumber | writable view |
+| ConnectMode1 | read-only |
+| Connect1 | read-only |
+| ConnectL1 | read-only |
+| ConnectB1 | read-only |
+| ConnectMode2 | read-only |
+| Connect2 | read-only |
+| ConnectL2 | read-only |
+| ConnectB2 | read-only |
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -1942,19 +1949,15 @@ An ordered collection of UserField records.
 | --- | --- | --- | --- | --- | --- | --- |
 | X | number | yes | no | `0` | shared length | stored |
 | Y | number | yes | no | `0` | shared length | stored |
-| Dir | integer | yes | no | `0` | — | stored; Stored wire/bus routing direction code. |
+| Dir | integer | yes | no | `0` | — | stored. Stored wire/bus routing direction code. |
 
 ## WirePoints
-
-An ordered collection of WirePoint records.
 
 | Child | Record type | Count |
 | --- | --- | --- |
 | pt | [WirePoint](#wirepoint) | 0..many |
 
 ## Wires
-
-An ordered collection of Wire records.
 
 | Child | Record type | Count |
 | --- | --- | --- |

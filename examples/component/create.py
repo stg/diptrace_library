@@ -1,25 +1,23 @@
 """Build a logical component with explicit symbol-pin and physical-pad links."""
 import argparse
 
-from lib import write
-from lib.component import new_library, new_component, new_pattern, new_pad, new_pin
+from lib import component, write
 
 
 def build():
-    library = new_library('Example components')
-    component = library.one('/Library/Components').append(new_component('Two terminals', 'J'))
-    component['Manufacturer'] = 'Example Devices'
-    pattern = component.append(new_pattern('Two pads'))
-    part = component.one('Parts/Part')
+    library = component.new_library('Example components')
+    entry = library.one('/Library/Components').add('Component', component.new_component('Two terminals', 'J'))
+    entry['Manufacturer'] = 'Example Devices'
+    footprint = entry.add('Pattern', component.new_pattern('Two pads'))
+    part = entry.one('Parts/Part')
     # Physical geometry and symbol geometry are independent definitions.
     for number, x, label in (('1', -3, 'SIGNAL'), ('2', 3, 'RETURN')):
-        pad = pattern.one('Pads').append(new_pad(number, x=x))
-        pad['SurfacePad'] = True
-        pad['PadShape_New'] = 2
-        pad['PadWidth_New'], pad['PadHeight_New'] = 1.8, 2.4
-        pin = part.one('Pins').append(new_pin())
-        pin['X'], pin['Name'], pin['StringNumber'] = x * 3, label, number
-        pin['Orientation'] = 0 if x < 0 else 2
+        pad = footprint.child('Pads').add('Pad', component.new_pad(number, x=x))
+        pad.update({'SurfacePad': True, 'PadShape_New': 2,
+                    'PadWidth_New': 1.8, 'PadHeight_New': 2.4})
+        pin = part.child('Pins').add('Pin', component.new_pin())
+        pin.update({'X': x * 3, 'Name': label, 'StringNumber': number,
+                    'Orientation': 0 if x < 0 else 2})
         pin['Pad'] = pad  # Select by identity; reordering pads keeps this link.
     library.validate()
     return library

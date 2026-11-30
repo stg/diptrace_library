@@ -4,7 +4,7 @@ from decimal import Decimal, InvalidOperation
 import json
 from pathlib import Path
 
-from lib import ConversionReport, document_family, format_capabilities, input_identity, parse, read, serialize
+import lib
 from apps.common.cli import Console, PROCESSING_ERRORS, add_report_argument, version_argument
 from apps.common.paths import require_distinct_paths
 from .comparison import compare, snapshot
@@ -27,7 +27,7 @@ def nonnegative(value):
 
 def check_file(source, *, formats=None, version=None, cycles=3, references=None,
                tolerance=Decimal('.0005'), drift_tolerance=Decimal('1e-9'),
-               reference_tolerance=Decimal(0), report=None):
+               reference_tolerance=Decimal(0), report=None, api=lib):
     """Return measurements and notices; never rewrite the supplied design.
 
     A lane is model -> selected serialization -> model. Further saves test that
@@ -39,20 +39,20 @@ def check_file(source, *, formats=None, version=None, cycles=3, references=None,
     if tolerance < 0 or drift_tolerance < 0 or reference_tolerance < 0:
         raise ValueError('comparison tolerances must be nonnegative')
     source = Path(source)
-    report = report if report is not None else ConversionReport()
-    original = read(source, report=report)
-    original.references.validate()
-    family = document_family(original)
-    supplied = [Reference.load(path, family=family, version=version)
+    report = report if report is not None else api.ConversionReport()
+    original = api.read(source, report=report)
+    original.validate()
+    family = api.document_family(original)
+    supplied = [Reference.load(path, family=family, version=version, api=api)
                 for path in dict.fromkeys(references or ())]
-    requested = [*(formats or (input_identity(source.read_bytes()).format,)),
+    requested = [*(formats or (api.input_identity(source.read_bytes()).format,)),
                  *(item.format for item in supplied)]
     if None in requested:
         raise ValueError('could not identify an output format; supply --format')
     formats = {}
     for format in requested:
         try:
-            capabilities = format_capabilities(format, family=family)
+            capabilities = api.format_capabilities(format, family=family)
         except (ValueError, NotImplementedError) as error:
             raise CheckOptionsError(str(error)) from error
         formats[capabilities.format] = capabilities
@@ -71,23 +71,23 @@ def check_file(source, *, formats=None, version=None, cycles=3, references=None,
                 groups.setdefault((item.version, item.units), []).append(item)
         if not groups:
             groups[selected_version, None] = []
-        for (target_version, units), paired in groups.items():
-            context = paired[0].context(family) if paired else None
+        for (target_version, _), paired in groups.items():
+            context = paired[0].context(family, api=api) if paired else None
             current, previous, first = original, baseline, None
             steps, comparisons = [], []
             for cycle in range(1, cycles+1):
-                data = serialize(current, format=format, version=target_version, context=context,
-                                 report=report, label=f'{format} cycle {cycle}')
+                data = api.serialize(current, format=format, version=target_version, context=context,
+                                     report=report, label=f'{format} cycle {cycle}')
                 if snapshot(current) != previous:
                     raise ValueError(f'{format}: saving modified the source model')
-                rebuilt = parse(data, format=format, report=report, label=f'{format} cycle {cycle}')
-                rebuilt.references.validate()
+                rebuilt = api.parse(data, format=format, report=report, label=f'{format} cycle {cycle}')
+                rebuilt.validate()
                 actual = snapshot(rebuilt)
                 initial = compare(baseline, actual, tolerance=tolerance) if cycle == 1 else None
                 if first is None:
                     first = actual
                     comparisons = [item.check(data, actual=actual, family=family, tolerance=tolerance,
-                        source_tolerance=reference_tolerance, report=report) for item in paired]
+                        source_tolerance=reference_tolerance, report=report, api=api) for item in paired]
                 # Compare later cycles to the FIRST output, so individually
                 # small movements cannot hide an accumulating change.
                 stability = compare(first, actual, tolerance=drift_tolerance)
@@ -133,7 +133,7 @@ def main(argv=None):
         except PROCESSING_ERRORS as error:
             parser.error(str(error))
     console = Console(args.report_level)
-    report = ConversionReport()
+    report = lib.ConversionReport()
     try:
         result, report = check_file(args.input, formats=args.formats, version=args.version,
             cycles=args.cycles, references=args.reference, tolerance=args.tolerance,
