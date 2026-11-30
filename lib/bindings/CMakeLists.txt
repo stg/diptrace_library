@@ -14,7 +14,8 @@ include(PythonPackage.cmake)
 
 if(BUILD_TESTING)
     add_test(NAME diptrace_python_editing COMMAND "${Python_EXECUTABLE}" -B
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/editing.py" "$<TARGET_FILE_DIR:_diptrace_native>")
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/editing.py" "$<TARGET_FILE_DIR:_diptrace_native>"
+        "${CMAKE_CXX_COMPILER}")
     add_test(NAME diptrace_python_facade COMMAND "${Python_EXECUTABLE}" -I -B
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/facade.py" "${CMAKE_COMMAND}" "${PROJECT_BINARY_DIR}" "$<CONFIG>"
         "$<TARGET_FILE_DIR:_diptrace_native>" "${CMAKE_CXX_COMPILER}"

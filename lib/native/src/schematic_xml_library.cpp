@@ -69,6 +69,11 @@ void SchematicXmlLibrary::open_component() {
 
 void SchematicXmlLibrary::finish_component(XMLFields& fields, xml::Position at) {
     (void)fields.integer("Id", 0);
+    // A cached slot has one library path, supplied by its first part.
+    if (first_variant_ < variants_.size()) {
+        const auto& path = variants_[first_variant_].library_path;
+        if (path) rows_.update("LibrarySlot", *slot_, {{"LibPath", path->first}, {"VariablePath", path->second}});
+    }
     auto key = fields.required("ComponentStyle").text();
     if (!component_keys_.try_emplace(std::move(key), Component{first_variant_, variants_.size() - first_variant_}).second)
         throw xml::Error(at, "duplicate XML component style");

@@ -68,7 +68,8 @@ bool PcbXmlInput::route_record(Frame& row) {
             if (separate && !item) continue;
             const auto saved = item ? item->number() : 0.;
             const auto length = current_xml_fields_ ? units_.to_shared(saved) : saved;
-            if (length > pcb_xml_phase_limit) rows_.update("PcbTracePoint", row.node, {{field, length}});
+            if (pcb_xml_phase_available(length, current_xml_fields_))
+                rows_.update("PcbTracePoint", row.node, {{field, length}});
         }
         break;
     }

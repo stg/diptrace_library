@@ -30,7 +30,7 @@ enum class PcbXmlTag {
     drc, drc_clearances, drc_clearance, drc_details, drc_sizes, drc_size,
     drawings, drawing, graphic_points, graphic_point, drawing_lines, drawing_line, picture_file,
     picture_vector, picture_polygons, picture_polygon, picture_points, picture_point,
-    pours, pour, dimensions, dimension, tables, table, table_update, table_columns, table_column,
+    pours, pour, pour_fills, dimensions, dimension, tables, table, table_update, table_columns, table_column,
     table_component_rows, table_component_row, table_row_member,
     components, component, component_path, component_pads, component_pad,
     component_category, component_classifications, component_classification, classification_name,
@@ -102,7 +102,7 @@ class PcbXmlInput final : private xml::Events {
         xml::Position position;
         std::int64_t key, group, net;
         std::optional<std::int64_t> layer;
-        bool enabled;
+        bool enabled, regions_done;
     };
     struct DimensionInput {
         Node node;
@@ -129,6 +129,7 @@ class PcbXmlInput final : private xml::Events {
         std::int64_t key = -1, net = -1, shield = -1;
         double delay = 0.;
         std::optional<bool> standard{};
+        std::optional<std::u16string> note{};
         xml::Position position{};
         std::unique_ptr<PlacedPadOptions> options{};
     };
@@ -144,7 +145,9 @@ class PcbXmlInput final : private xml::Events {
         xml::Position position;
         std::u16string style{};
         std::optional<std::int64_t> type{};
-        std::int64_t group = -1, via = -1;
+        std::optional<std::int64_t> origin_common{}, origin_courtyard{};
+        std::int64_t group = -1;
+        std::optional<std::int64_t> via{};
         std::vector<PlacementPad> overrides{};
         KeyPositions pads{};
         std::size_t pad_begin = 0, pad_end = 0;
@@ -216,6 +219,7 @@ class PcbXmlInput final : private xml::Events {
     std::vector<DrcInput> drc_profiles_;
     std::vector<DrawingInput> drawings_;
     std::vector<PourInput> pours_;
+    std::optional<std::pair<std::string, xml::Position>> encoded_pour_fills_;
     std::vector<DimensionInput> dimensions_;
     std::vector<TableInput> tables_;
     std::size_t normalized_document_layers_ = 0, unavailable_document_layers_ = 0;
@@ -272,6 +276,7 @@ private:
     void finish_class_clearances(std::span<const Node> layers, const KeyPositions&);
     void finish_drc(const DrcInput&, std::span<const Node> layers, const KeyPositions&);
     void finish_graphics(std::span<const Node> layers, std::span<const Node> non_signals);
+    void finish_pour_fills();
     void finish_dimensions(std::span<const Node> non_signals);
     void finish_tables(std::span<const Node> non_signals);
     void bind_document_layer(Node, std::string_view type, std::int64_t layer, std::int64_t saved,

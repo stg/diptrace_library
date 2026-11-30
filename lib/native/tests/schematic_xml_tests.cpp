@@ -90,7 +90,7 @@ constexpr std::string_view input = R"xml(<?xml version="1.0" encoding="utf-8"?>
   <ERC CheckSinglePin="N"><VCCTemplate>VDD</VCCTemplate><GNDTemplate>VSS</GNDTemplate></ERC>
   <NetClasses>
    <NetClass Id="1"><Name>Default</Name></NetClass>
-   <NetClass Id="9007199254740993" UpdateId="42" Type="Differential Pair" Width="0.25" DifClearance="0.5"><Name>Pair</Name></NetClass>
+   <NetClass Id="9007199254740993" UpdateId="42" Type="Differential Pair" Width="0.25" DifClearance="0.5" Phase="0"><Name>Pair</Name></NetClass>
   </NetClasses>
   <Nets>
    <Net Id="19" NetClass="9007199254740993" HiddenId="751" WireColor="45" CustomColor="Y" Global="Y">
@@ -150,9 +150,14 @@ void check_layout_and_settings() {
     check(labels.text("Name") == u"Test ID" && labels.integer("Align") == 5 && std::get<Tuple>(design.get("ShowRefDes_Global"))
         == Tuple{std::int64_t{1}, std::int64_t{0}, std::int64_t{4}}, "global markings and user-field choices");
     const auto classes = design.child("NetClasses");
+    const auto normal = classes.child("NetClass");
     const auto pair = classes.child("NetClass", 1);
     check(pair.text("Name") == u"Pair" && pair.integer("UpdateId") == 42 && pair.number("Clearance") == -1.
         && pair.number("Width") == .75, "net-class order, persistent update ID and inherited dimensions");
+    check(normal.number("Phase") == 6. && normal.number("Tolerance") == 6.
+        && pair.number("Phase") == 0. && pair.number("Tolerance") == 6.
+        && pair.number("MaxUncoupledLength") == 30. && pair.number("Phase_ErrorLength") == 30.,
+        "omitted net-class limits use shared-unit defaults and explicit zero wins");
     check(design.child("ProjectLibs_Folders").child("Folder").text("VariablePath") == u"%projectdir%/Components/Local"
         && design.child("ProjectLibs_Libs").child("Lib").text("VariablePath") == u"Libraries/Connectors.eli", "project paths follow explicit and literal aliases");
     check(design.text("ProjectLibs_Name") == u"Project Libraries" && design.integer("ProjectLibs_Type") == 2
@@ -587,13 +592,15 @@ void check_cached_slot_path_omissions() {
         return design.root().child("Schematic").child("CacheLib").child("Slots");
     };
     auto slots = slots_of(document);
+    auto populated = slots.child("Slot");
+    populated.update({{"LibPath", u"library/cache.eli"}, {"VariablePath", u"%projectdir%/library/cache.eli"}});
     const auto empty = slots.add("Slot", {"LibrarySlot", {
         {"LibPath", u"libraries/parts.eli"}, {"Model3DFile_Variable", u"models/enclosure.step"}}, {}});
     (void)slots.add("Slot", {"LibrarySlot", {{"LibPath", u""}, {"Model3DFile_Variable", u""}}, {}});
 
     ConversionReport report;
-    const auto encoded = schematic::write_dchxml(document, {.diagnostics = {&report}});
-    check(encoded == schematic::write_dchxml(document), "slot path notices do not change DCHXML bytes");
+    const auto encoded = schematic::write_dchxml(document, {.version = 52, .diagnostics = {&report}});
+    check(encoded == schematic::write_dchxml(document, {.version = 52}), "slot path notices do not change DCHXML bytes");
     for (const std::string_view rule : {"cache-slot-path", "unattached-model-path"}) {
         check(std::ranges::count_if(report.notices, [&](const auto& notice) {
             return notice.rule == rule;
@@ -604,6 +611,12 @@ void check_cached_slot_path_omissions() {
     }
     const auto reopened = slots_of(read(encoded));
     const auto restored = reopened.child("Slot", empty.ordinal());
+    const auto restored_populated = reopened.child("Slot");
+    check(restored_populated.text("LibPath") == u"library/cache.eli"
+        && restored_populated.text("VariablePath") == u"%projectdir%/library/cache.eli",
+        "DCHXML 5.3 preserves both paths on a populated slot");
+    const auto older = slots_of(read(schematic::write_dchxml(document, {.version = 46})));
+    check(older.child("Slot").text("LibPath").empty(), "older DCHXML omits the cached path");
     check(reopened.child_count("Slot") == slots.child_count("Slot") && !restored.child_count("Definition")
         && restored.text("LibPath").empty() && restored.get("Model3DFile_Variable", u"") == Value{u""}
         && empty.text("LibPath") == u"libraries/parts.eli"
@@ -675,6 +688,37 @@ void check_inactive_pad_geometry() {
     const auto saved_inactive = definition(binary).child("Pattern").child("Pads").child("Pad", 2);
     check(saved_inactive.integer("Number_New") == -1 && saved_inactive.child("PadTerminal").number("ShapeHeight") == 2.,
         "DCH retains the terminal attached to a saved inactive pad");
+}
+
+void check_grouped_placement_reuses_cached_symbol() {
+    auto source = std::string(input);
+    constexpr std::string_view empty = "<Components/>";
+    source.replace(source.find(empty), empty.size(), R"xml(
+    <Components><Part Id="71" ComponentStyle="Grouped" Sheet="3" Angle="1.5707963267948966">
+      <RefDes>U1</RefDes><Pins><Pin/></Pins>
+    </Part></Components>)xml");
+    source.replace(source.rfind(empty), empty.size(), R"xml(
+    <Components><Component ComponentStyle="Grouped"><Part RefDes="U">
+      <Name>Grouped symbol</Name>
+      <Pins><Pin X="0" Y="0" Group="7"/></Pins>
+      <Shapes><Shape Type="Line" Group="7"><Points><Point X="1" Y="1"/><Point X="3" Y="1"/></Points></Shape></Shapes>
+      <Groups><Item Id="7" X="2" Y="-1"/></Groups>
+    </Part></Component></Components>)xml");
+
+    const auto output = schematic::write_dchxml(read(source), {.version = 52});
+    const auto reopened = read(output);
+    const auto design = reopened.root().child("Schematic");
+    const auto slots = design.child("CacheLib").child("Slots");
+    check(slots.child_count("Slot") == 1, "the rotated placement reuses its grouped cached symbol");
+    const auto cached = slots.child("Slot").child("Definition").child("Part");
+    const auto group = cached.child("Groups").child("pt");
+    const auto placed = design.child("Components").child("Part");
+    check(placed.child("Pins").child("Pin").integer("Group") == 0
+        && cached.child("Pins").child("Pin").target("GroupRef") == group
+        && cached.child("Shapes").child("Shape").target("GroupRef") == group
+        && group.number("X") == 6. && group.number("Y") == 3.,
+        "group geometry and member assignments survive the match");
+    check(schematic::write_dchxml(reopened, {.version = 52}) == output, "the next save keeps the same cached definition");
 }
 
 void check_placed_symbols() {
@@ -1028,6 +1072,7 @@ int main() {
         check_embedded_library_output();
         check_cached_slot_path_omissions();
         check_inactive_pad_geometry();
+        check_grouped_placement_reuses_cached_symbol();
         check_placed_symbols();
         check_schematic_xml_output();
         check_sheet_fill_color();

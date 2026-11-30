@@ -72,10 +72,10 @@ bool matches_implicit_pattern(const Record& pattern) {
     return matches_implicit_recipe(pattern, pattern_defaults, projections, children);
 }
 
-bool matches_implicit_pad(const Record& pad) {
+bool matches_implicit_pad(const Record& pad, bool supports_note) {
     const auto number = pad.text("StringNumber"), name = pad.text("Name");
     // Both saved label forms identify the single generated via terminal.
-    if (!((number == u"1" && name.empty()) || (number.empty() && name == u"1"))) return false;
+    if (!((number == u"1" && (supports_note || name.empty())) || (number.empty() && name == u"1"))) return false;
     static const auto pad_defaults = [] {
         auto fields = pcb_import_prototype("PcbPad").values;
         std::ranges::sort(fields, {}, &NamedValue::name);
@@ -113,7 +113,7 @@ bool PcbXmlEncoder::implicit_placement(const Record& component, std::int64_t kin
         throw ReferenceError("DIPXML via requires a selected style and one current pad at " + component.path());
     if (pattern.child_count("Model3D") && !default_model(pattern.child("Model3D")))
         throw ReferenceError("DIPXML via initialization cannot preserve the independent 3D settings at " + component.path());
-    return matches_implicit_pad(pads.front()) && matches_implicit_pattern(pattern);
+    return matches_implicit_pad(pads.front(), current()) && matches_implicit_pattern(pattern);
 }
 
 std::pair<std::int64_t, std::int64_t> PcbXmlEncoder::placed_member_key(const std::optional<Record>& selected,
@@ -202,8 +202,11 @@ void PcbXmlEncoder::placed_pad(const Record& component, const Record& pad) {
         if (!initial_profile()) copy(pad, "ShieldGroup", {}, Form::attribute);
         else notices_.add("shield-groups", "Destination omits the pad shield-group assignment.", pad, "The physical pad remains available.");
     }
+    const auto name = pad.text("Name");
+    if (current() && !name.empty() && !(via && name == u"1" && pad.text("StringNumber").empty()))
+        scalar("Note", name);
     if (via) {
-        if (!placement.style.empty() && !matches_implicit_pad(pad))
+        if (!placement.style.empty() && !matches_implicit_pad(pad, current()))
             notices_.add("xml-via-pad-data", "DIPXML reload initializes the pad from the via style.", pad,
                 "Connectivity and placed options remain. The physical template carries the independent pad data.");
         write_xml_pad_mask(out_, pad, units_, true, optional_boolean(component, "BottomSide", false));
@@ -277,6 +280,7 @@ void PcbXmlEncoder::placement_connections(const Record& component) {
 
 void PcbXmlEncoder::placed_components() {
     out_.begin("Components");
+    const auto has_via_styles = board_.child_count("ViaStyles") && board_.child("ViaStyles").child_count("ViaStyle");
     for (const auto& row : board_.child("Components").children("Component")) {
         const auto pattern = row.child("Pattern");
         const auto via = row.target("Via");
@@ -306,8 +310,14 @@ void PcbXmlEncoder::placed_components() {
         const auto standalone = kind == 15 || kind == static_via_type;
         if (kind == static_via_type) out_.attribute("Type", "Via");
         else out_.attribute("Type", kind);
-        if (via) out_.attribute("ViaStyle", via->ordinal());
+        if (via && (kind == static_via_type || via->ordinal() != 0)) out_.attribute("ViaStyle", via->ordinal());
+        else if (!via && has_via_styles && kind != static_via_type) out_.attribute("ViaStyle", -1);
         if (!plan.style.empty()) out_.attribute("PatternStyle", plan.style);
+        if (current()) {
+            constexpr std::string_view common[]{"Show", "Hide"}, courtyard[]{"Show", "Hide", "Show if not center"};
+            out_.attribute("OriginCommon", xml_label(pattern.integer("OriginCommon"), common));
+            out_.attribute("OriginCourtyard", xml_label(pattern.integer("OriginCourtyard"), courtyard));
+        }
         copy(row, "UpdateId", "HiddenId", Form::attribute);
         const auto xy = units_.xml_point(geometry::transform(plan.shift, {row.number("X"), row.number("Y")}, row.number("Angle")));
         out_.attribute("X", xy.x);

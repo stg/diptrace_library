@@ -41,7 +41,7 @@ The import prints `lib._diptrace_native`. Continue with
 ## Build a Python wheel
 
 From the repository root, use CPython 3.12 or later, a C++20 toolchain,
-CMake 3.20 or later and Ninja. The default build needs the FreeType and
+CMake 3.20 or later, Ninja and zlib development files. The default build needs the FreeType and
 HarfBuzz development libraries. HarfBuzz needs FreeType support and the
 `harfbuzz::harfbuzz` CMake target. Pip installs the Python build dependencies
 in an isolated build environment.
@@ -74,12 +74,12 @@ is pending. [libc++ availability declarations](https://github.com/llvm/llvm-proj
 ### Windows
 
 Use the MSYS2 UCRT64 GNU toolchain and regular Windows CPython. In the MSYS2
-UCRT64 shell, install the compiler and build dependencies. The first three
+UCRT64 shell, install the compiler and build dependencies. The first four
 packages also suffice for the standalone C++ build with vector fonts.
 [MSYS2 UCRT64 documentation](https://www.msys2.org/docs/environments/)
 
 ```bash
-pacman -S --needed mingw-w64-ucrt-x86_64-{gcc,cmake,ninja,freetype,harfbuzz}
+pacman -S --needed mingw-w64-ucrt-x86_64-{gcc,cmake,ninja,zlib,freetype,harfbuzz}
 ```
 
 From the repository root in PowerShell, set the UCRT64 path for your
@@ -111,7 +111,7 @@ exact runtime you ship. [GNU runtime license FAQ](https://www.gnu.org/licenses/g
 
 ## Build the C++ library
 
-Use CMake 3.20 or later, Ninja and a C++20 compiler. On Windows, run these
+Use CMake 3.20 or later, Ninja, a C++20 compiler and zlib development files. On Windows, run these
 commands in the MSYS2 UCRT64 shell. On macOS, use the deployment target above.
 CMake uses an installed Expat 2.10 or later or fetches the pinned release
 during configuration. For an offline build, set `FETCHCONTENT_SOURCE_DIR_EXPAT`

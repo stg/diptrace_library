@@ -1,6 +1,7 @@
 @PACKAGE_INIT@
 
 include(CMakeFindDependencyMacro)
+find_dependency(ZLIB)
 if(@diptrace_bundled_expat@)
     find_dependency(expat 2.10 CONFIG)
 else()

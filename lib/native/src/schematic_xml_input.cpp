@@ -463,7 +463,8 @@ private:
         row.require("SheetSettings");
         row.require("Settings");
         for (const auto& location : table_locations_) bind_table_location(location);
-        if (class_keys_.empty()) class_keys_.emplace(0, rows_.append("NetClass", design_->net_classes, "NetClass"));
+        if (class_keys_.empty())
+            class_keys_.emplace(0, rows_.append("NetClass", design_->net_classes, "NetClass", schematic_class_rule_defaults));
         if (!simulator_)
             simulator_ = rows_.append_tree(default_schematic_simulator(), design_->schematic, "ssimulator");
     }
@@ -611,9 +612,11 @@ private:
         const auto optional_length = [&](std::string_view name) { return fields.has(name) ? length(fields, name) : -1.; };
         const auto node = rows_.append("NetClass", design_->net_classes, "NetClass", {
             {"Name", fields.text("Name", u"")}, {"Type", choice(fields, "Type", types)}, {"UpdateId", fields.integer("UpdateId", 0)},
-            {"Width", optional_length("Width")}, {"Clearance", optional_length("Clearance")}, {"DifClearance", optional_length("DifClearance")},
-            {"MaxUncoupledLength", length(fields, "MaxUncoupledLength")}, {"Tolerance", length(fields, "Tolerance")},
-            {"Phase", length(fields, "Phase")}, {"Phase_ErrorLength", length(fields, "Phase_ErrorLength")}});
+            {"Width", optional_length("Width")}, {"Clearance", optional_length("Clearance")}});
+        auto rules = schematic_class_rule_defaults;
+        for (auto& rule : rules)
+            if (const auto saved = fields.take(rule.name)) rule.value = units_.to_shared(saved->number());
+        rows_.update("NetClass", node, rules);
         class_keys_.emplace(key, node);
     }
 

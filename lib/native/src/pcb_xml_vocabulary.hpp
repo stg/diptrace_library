@@ -1,5 +1,7 @@
 #pragma once
 
+#include <diptrace/detail/numeric.hpp>
+
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -25,5 +27,13 @@ namespace diptrace::detail {
 
 inline constexpr double pcb_xml_phase_limit = -100'000.;
 inline constexpr double pcb_xml_unavailable_phase = -100'001.;
+
+inline bool pcb_xml_phase_available(double length, bool display_units) {
+    if (!display_units || length <= pcb_xml_phase_limit || length >= pcb_xml_phase_limit + .0001)
+        return length > pcb_xml_phase_limit;
+    // Converting a serialized display length can put the missing marker
+    // slightly above its cutoff. Test it at the shared wire precision.
+    return round_four_decimals(length) > pcb_xml_phase_limit;
+}
 
 } // namespace diptrace::detail

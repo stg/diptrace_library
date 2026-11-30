@@ -177,8 +177,7 @@ DchPreamble DchInput::preamble(const Diagnostics& diagnostics) {
             {"Type", std::int64_t{input_.integer()}}, {"Width", input_.number()},
             {"Clearance", input_.number()}, {"UpdateId", std::int64_t{input_.integer()}}});
         if (version_ < differential_classes_since)
-            rows_.update("NetClass", row, {{"DifClearance", -1.}, {"MaxUncoupledLength", 30.},
-                {"Tolerance", 6.}, {"Phase", 6.}, {"Phase_ErrorLength", 30.}});
+            rows_.update("NetClass", row, schematic_class_rule_defaults);
         sections.push_back(row);
     }
     const auto count = input_.count("components");

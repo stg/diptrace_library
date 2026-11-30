@@ -8,6 +8,7 @@ endif()
 # release. FetchContent sources/build products stay in the caller's build tree.
 set(diptrace_bundled_expat OFF)
 set(diptrace_installed_expat EXPAT::EXPAT)
+find_package(ZLIB REQUIRED)
 find_package(EXPAT 2.10 QUIET)
 if(NOT EXPAT_FOUND)
     enable_language(C)
@@ -44,7 +45,7 @@ add_library(diptrace_core STATIC
     src/pcb_asc_input.cpp src/pcb_asc_output.cpp src/pcb_asc_placement_input.cpp src/pcb_asc_placement_output.cpp
     src/pcb_asc_routes.cpp src/pcb_asc_pairs.cpp src/pcb_asc_graphics.cpp src/pcb_asc_cache.cpp
     src/pcb_asc_cache_footprint.cpp src/pcb_asc_cache_output.cpp
-    src/pcb_xml_input.cpp src/pcb_xml_settings.cpp src/pcb_xml_rules.cpp src/pcb_xml_graphics.cpp src/pcb_xml_library.cpp
+    src/pcb_xml_input.cpp src/pcb_xml_settings.cpp src/pcb_xml_rules.cpp src/pcb_xml_graphics.cpp src/pcb_xml_fills.cpp src/pcb_xml_library.cpp
     src/pcb_xml_placement.cpp src/pcb_xml_placement_links.cpp src/pcb_xml_pad_options.cpp src/pcb_xml_electrical.cpp src/pcb_xml_routes.cpp src/pcb_xml_pairs.cpp
     src/pcb_xml_connections.cpp src/pcb_xml_checks.cpp src/pcb_xml_dimensions.cpp src/pcb_xml_tables.cpp src/pcb_xml_output.cpp
     src/pcb_xml_output_graphics.cpp src/pcb_xml_output_resources.cpp src/pcb_xml_output_routing.cpp
@@ -87,6 +88,7 @@ add_library(diptrace_core STATIC
 add_library(diptrace::core ALIAS diptrace_core)
 target_compile_features(diptrace_core PUBLIC cxx_std_20)
 target_link_libraries(diptrace_core PRIVATE
+    ZLIB::ZLIB
     $<BUILD_INTERFACE:EXPAT::EXPAT>
     $<INSTALL_INTERFACE:${diptrace_installed_expat}>)
 set_target_properties(diptrace_core PROPERTIES

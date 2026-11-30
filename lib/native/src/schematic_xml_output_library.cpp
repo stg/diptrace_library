@@ -78,7 +78,9 @@ public:
         for (std::size_t index = 0; index < slots_.size(); ++index) {
             out.begin("Component");
             out.attribute("ComponentStyle", component_name(index));
-            for (const auto& variant : slots_[index]) write_symbol(variant);
+            const auto& variants = slots_[index];
+            for (std::size_t variant = 0; variant < variants.size(); ++variant)
+                write_symbol(variants[variant], variant == 0 ? &options : nullptr, project_dir);
             out.end();
         }
         out.end();
@@ -92,6 +94,7 @@ private:
     struct Variant { Record symbol; std::size_t pattern; bool placed = false; std::int64_t turns = 0; };
     struct Style { std::size_t slot, variant; };
     struct Instance { Variant definition; Style style{}; };
+    enum class SymbolProjection { complete, placement_match };
     struct PinPads {
         std::unordered_set<std::int64_t> unavailable;
         std::vector<std::size_t> assigned;
@@ -187,12 +190,48 @@ private:
     void share_symbols() {
         if (instances_.empty()) return;
         std::unordered_map<std::size_t, std::vector<Style>> candidates;
-        const auto signature = [&](const Variant& v) { return capture([&] { write_symbol(v); }); };
+        std::unordered_map<std::size_t, std::vector<Style>> grouped;
+        const auto variant_at = [&](Style style) -> const Variant& { return slots_[style.slot][style.variant]; };
+        const auto signature = [&](const Variant& v, SymbolProjection mode = SymbolProjection::complete) {
+            return capture([&] { write_symbol(v, nullptr, {}, mode); });
+        };
         const auto hash = std::hash<std::string_view>{};
+        const bool needs_groups = std::ranges::any_of(instances_, [&](const Instance& instance) {
+            return has_grouped_pins(instance.definition);
+        });
         for (std::size_t slot = 0; slot < slots_.size(); ++slot)
-            for (std::size_t index = 0; index < slots_[slot].size(); ++index)
-                candidates[hash(signature(slots_[slot][index]))].push_back({slot, index});
+            for (std::size_t index = 0; index < slots_[slot].size(); ++index) {
+                const Style style{slot, index};
+                const auto& variant = variant_at(style);
+                candidates[hash(signature(variant))].push_back(style);
+                if (needs_groups && has_grouped_pins(variant))
+                    grouped[hash(signature(variant, SymbolProjection::placement_match))].push_back(style);
+            }
         for (auto& instance : instances_) {
+            if (has_grouped_pins(instance.definition)) {
+                // Cached group geometry and drawing assignments belong to the
+                // definition. The placement carries the pin group ordinals.
+                const auto projection = signature(instance.definition, SymbolProjection::placement_match);
+                const auto bucket = grouped.find(hash(projection));
+                std::optional<Style> selected;
+                if (bucket != grouped.end()) {
+                    for (const auto style : bucket->second) {
+                        const auto& variant = variant_at(style);
+                        if (signature(variant, SymbolProjection::placement_match) != projection) continue;
+                        if (!selected) selected = style;
+                        else if (signature(variant_at(*selected)) != signature(variant)) {
+                            selected.reset();
+                            break;
+                        }
+                    }
+                }
+                if (selected) {
+                    instance.style = *selected;
+                    continue;
+                }
+                notices.add("placed-symbol-group", "DCHXML has no compatible cached group definition for this placement.",
+                    instance.definition.symbol, "Pin numbers and electrical connections remain available.");
+            }
             const auto contents = signature(instance.definition);
             auto& bucket = candidates[hash(contents)];
             // Existing ordered cache slots have priority over any later equal
@@ -250,7 +289,8 @@ private:
     }
 
     void append_slot(const Record& slot) {
-        if (!slot.text("LibPath").empty() || !std::get<std::u16string>(slot.get("VariablePath", u"")).empty())
+        if ((!profile.current_fields || !slot.child_count("Definition")) &&
+                (!slot.text("LibPath").empty() || !std::get<std::u16string>(slot.get("VariablePath", u"")).empty()))
             notices.add("cache-slot-path", "DCHXML omits cached file paths.", slot, "The source paths remain editable.");
         if (slot.get("Model3DFile_Variable", u"") != Value{u""})
             notices.add("unattached-model-path", "DCHXML omits a path without an owning 3D definition.", slot,
@@ -275,8 +315,19 @@ private:
         if (row.has(key) && !row.text(key).empty()) field(row, name, key);
     }
 
-    void local_group(const Record& row, std::span<const std::int64_t> groups, bool placed_pin) {
-        const auto key = placed_pin ? row.integer("Group") : xml_selection(row, "GroupRef", groups);
+    std::int64_t pin_group(const Record& row, const Variant& definition) {
+        if (definition.placed) return row.integer("Group");
+        const auto group = row.target("GroupRef");
+        return group && group->boolean("Enabled") ? static_cast<std::int64_t>(group->ordinal()) : -1;
+    }
+
+    bool has_grouped_pins(const Variant& definition) {
+        return std::ranges::any_of(schematic_children(definition.symbol, "Pins", "Pin"),
+            [&](const Record& pin) { return pin.boolean("Enabled") && pin_group(pin, definition) >= 0; });
+    }
+
+    void local_group(const Record& row, std::span<const std::int64_t> groups) {
+        const auto key = xml_selection(row, "GroupRef", groups);
         if (key >= 0) out.attribute("Group", key);
     }
 
@@ -300,7 +351,8 @@ private:
         return row.integer("Number");
     }
 
-    void pin(const Record& row, const Variant& definition, bool hierarchy, std::span<const std::int64_t> groups) {
+    void pin(const Record& row, const Variant& definition, bool hierarchy, std::span<const std::int64_t> groups,
+            SymbolProjection projection) {
         out.begin("Pin");
         point(definition_point({row.number("X"), row.number("Y")}, definition.turns));
         attr(row, "Locked");
@@ -317,7 +369,10 @@ private:
         out.attribute("SignalDelay", optional_number(row, "SignalDelay", 0.));
         attr(row, "NumOrientation", "PinNumRotate");
         attr(row, "NameOrientation", "PinNameRotate");
-        local_group(row, groups, definition.placed);
+        if (projection == SymbolProjection::placement_match) {
+            const auto group = pin_group(row, definition);
+            if (group >= 0) out.attribute("Group", group);
+        } else if (!definition.placed) local_group(row, groups);
         optional_text(row, "SpiceSignal", "ModelSig");
         optional_text(row, "Name");
         if (const auto repaired = keys_.repaired_connector(row); hierarchy && repaired)
@@ -339,12 +394,13 @@ private:
                 "The current font choice remains available in the model.");
     }
 
-    void drawing(const Record& row, const Variant& definition, std::span<const std::int64_t> groups) {
+    void drawing(const Record& row, const Variant& definition, std::span<const std::int64_t> groups,
+            SymbolProjection projection) {
         const auto type = row.integer("Type");
         out.begin("Shape");
         out.attribute("Type", xml_label(type, drawing_types));
         attr(row, "Locked");
-        local_group(row, groups, false);
+        if (projection == SymbolProjection::complete) local_group(row, groups);
         if (type == 10) {
             attr(row, "FontVector", "VectorFont");
             font_size(row.number("FontSize"), optional_boolean(row, "FontMono", false));
@@ -417,7 +473,8 @@ private:
         out.end();
     }
 
-    void write_symbol(const Variant& variant) {
+    void write_symbol(const Variant& variant, const SchematicXmlOutputOptions* options = nullptr,
+            std::u16string_view project_dir = {}, SymbolProjection projection = SymbolProjection::complete) {
         const auto& symbol = variant.symbol;
         const auto& physical = patterns_[variant.pattern];
         const auto type = symbol.integer("PartType");
@@ -456,10 +513,24 @@ private:
         optional_text(symbol, "Manufacturer");
         component_catalogue_.reference(out, symbol);
         supplier(symbol);
+        if (options && profile.current_fields && !variant.placed) {
+            const auto slot = symbol.parent().value().parent().value();
+            const auto actual = slot.text("LibPath");
+            auto variable = std::get<std::u16string>(slot.get("VariablePath", u""));
+            if (options->path_variables) variable = options->path_variables->select(variable, actual, project_dir);
+            if (variable.find_first_not_of(u' ') == variable.npos) variable = actual;
+            if (!actual.empty() || !variable.empty()) {
+                out.begin("LibPath");
+                field("Path", actual);
+                field("Var", variable);
+                out.end();
+            }
+        }
 
         const auto pins = schematic_children(symbol, "Pins", "Pin");
         const auto shapes = schematic_children(symbol, "Shapes", "Shape");
-        const auto groups = variant.placed ? std::vector<Record>{} : schematic_children(symbol, "Groups", "pt");
+        const auto groups = variant.placed || projection == SymbolProjection::placement_match ? std::vector<Record>{}
+            : schematic_children(symbol, "Groups", "pt");
         std::unordered_set<std::int64_t> reserved;
         if (!groups.empty()) {
             for (const auto& row : pins) reserve(reserved, row.get("GroupRef"));
@@ -472,12 +543,12 @@ private:
         };
         out.begin("Pins");
         for (const auto& row : pins)
-            if (row.boolean("Enabled")) pin(row, variant, type == 4, group_keys);
+            if (row.boolean("Enabled")) pin(row, variant, type == 4, group_keys, projection);
             else if (!variant.placed) omitted(row);
         out.end();
         out.begin("Shapes");
         for (const auto& row : shapes)
-            if (row.boolean("Enabled") && (!variant.placed || !row.boolean("MarkingGenerated"))) drawing(row, variant, group_keys);
+            if (row.boolean("Enabled") && (!variant.placed || !row.boolean("MarkingGenerated"))) drawing(row, variant, group_keys, projection);
             else if (!variant.placed) omitted(row);
         out.end();
         if (!groups.empty()) {

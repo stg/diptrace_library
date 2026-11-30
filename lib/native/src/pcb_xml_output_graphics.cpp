@@ -130,6 +130,7 @@ void PcbXmlEncoder::pours() {
     using namespace pcb_xml_labels;
     const auto pours = pcb_children(board_, "CopperPours", "CopperPour");
     if (pours.empty()) return;
+    std::vector<Record> filled;
     out_.begin("CopperPours");
     for (const auto& pour : pours) {
         if (!optional_boolean(pour, "Enabled", false))
@@ -148,6 +149,10 @@ void PcbXmlEncoder::pours() {
         enumeration(pour, "RatlineMode", pcb_xml_labels::ratlines, Form::attribute);
         fields(pour, {"Selected", "Poured", "UseNetClearance", "Locked", "SnapToBoard", "IslandRegion", "IslandInternal",
             "IslandConnection", "SMD_Separate", "PanelExclude", "Priority"}, Form::attribute);
+        if (current() && pour.child_count("Fill")) {
+            filled.push_back(pour);
+            if (pour.child("Fill").child_count("Regions")) out_.attribute("RegionsDone", true);
+        }
         out_.attribute("ViaDirect", optional_boolean(pour, "ViaDirect", false));
         for (const auto name : {"LineWidth", "Clearance", "LineSpacing", "SpokeWidth", "BoardClearance", "SMD_SpokeWidth"})
             out_.attribute(name, units_.from_shared(optional_number(pour, name, 0.)));
@@ -164,11 +169,12 @@ void PcbXmlEncoder::pours() {
         }
         graphic_points(pcb_children(pour, "Points", "pt"));
         out_.end();
-        if (pour.child_count("Fill"))
+        if (!current() && pour.child_count("Fill"))
             notices_.add("pour-fill-recalculation", "Destination omits calculated copper-pour fill.", pour.child("Fill"),
                 "The boundary and poured setting are retained. A receiving editor can recalculate the fill.", Severity::info);
     }
     out_.end();
+    if (!filled.empty()) write_pour_fills(filled);
 }
 
 } // namespace diptrace::detail

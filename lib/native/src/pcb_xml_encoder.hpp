@@ -58,6 +58,7 @@ private:
     [[nodiscard]] std::array<std::int64_t, 4> dimension_endpoint(const Record&, std::string_view side) const;
     void picture(const Record&);
     void pours();
+    void write_pour_fills(std::span<const Record> pours);
     void graphic_points(std::span<const Record>, bool bounding_box = false);
     void panel();
     void sheet();

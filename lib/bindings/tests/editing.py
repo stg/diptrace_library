@@ -1,10 +1,15 @@
 """Exercise the same read/edit/write model from a regular CPython process."""
+from contextlib import nullcontext
+import os
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(sys.argv[1])))
-import _diptrace_native as native
+runtime = (os.add_dll_directory(Path(sys.argv[2]).parent)
+           if sys.platform == 'win32' else nullcontext())
+with runtime:
+    import _diptrace_native as native
 
 
 board = native.parse(b'''<Source Type="DipTrace-PCB" Version="5.3.5.1" Units="mm">

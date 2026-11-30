@@ -281,7 +281,7 @@ void PcbXmlEncoder::trace_point(const Record& point, bool separate, std::array<s
             const bool supplied = !std::holds_alternative<Null>(point.get(name, Null{}));
             const auto value = supplied ? point.number(name) : pcb_xml_unavailable_phase;
             const auto display = current() ? units_.from_shared(value) : value;
-            if (supplied && (current() ? units_.to_shared(display) : display) <= pcb_xml_phase_limit)
+            if (supplied && !pcb_xml_phase_available(value, current()))
                 throw std::invalid_argument("DIPXML phase length is outside its available range at " + point.path());
             out_.attribute(name, display);
         }

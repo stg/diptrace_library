@@ -217,7 +217,8 @@ metadata/resource rules   warning  Definition fields or unused resources omitted
 supplier-source-locator   warning  Stored supplier source locator is omitted.
 supplier-quotes           warning  Saved quantity/price rows are omitted.
 empty-library-path        warning  DIPXML omits paths on an empty library slot.
-cache-slot-path           warning  DCHXML omits cached slot library paths.
+cache-slot-path           warning  Older DCHXML or an empty slot omits the cached library path.
+placed-symbol-group       warning  A placed pin group has no compatible cached definition in DCHXML.
 unattached-model-path     warning  XML omits a slot's independent 3D model path.
 supplier-preference       info     XML omits a cached preferred-supplier match.
 supplier-preference-default info   A missing old match flag uses an export default.
@@ -261,10 +262,13 @@ PCB          DIPXML   4.3/4.9/5.2/5.3 vocabulary   schema targets 54/58/60/62
 These ranges summarize the adapter declarations returned by format_capabilities().
 See the COMPONENT and PATTERN sections below for library format coverage.
 
-Some XML exports from DipTrace 5.3.5.1 exceed the current reader's field
-coverage. Known examples are Path within a schematic symbol and Note within
-a PCB layout. The reader reports unsupported content when it encounters these
-elements. The same designs' DipTrace 4.3.0.5 XML exports were accepted.
+In 5.3.5.1 DIPXML, a placed Pad/Note supplies the pad's Name. An omitted
+Note inherits the pattern pad's name. An empty Note clears it. Static vias
+can carry a pad note on the placement. OriginCommon and OriginCourtyard
+attributes on Component supply the placed pattern's own visibility settings.
+When absent, the template values apply. These rules can be checked by editing
+each value independently in an exported DIPXML, reopening it in the editor,
+and comparing its re-export with the corresponding pattern template.
 
 SCHEMATIC_VERSION
 Net.HiddenId requires output schema >=47; footprint Shape.PadId requires 48.
@@ -894,9 +898,10 @@ observable route without claiming a new experiment was performed here.
 
 PCB_NET_ROUTING_PREFERENCES
 Net.Width and Net.Clearance are independent routing preferences retained by DIP
-and PCB ASC. DIPXML has no corresponding fields: its export reports
-net-route-preferences as a warning for supplied non-inherited values, and XML
-import uses the inherited -1 choice. Existing trace-point widths, coordinates,
+and PCB ASC. DIPXML exports omit them and report net-route-preferences as a
+warning for supplied non-inherited values. When a DIPXML file leaves a net
+preference absent, the editable model inherits its routing rules. The editor
+can materialize routing defaults in a saved design. Existing trace-point widths, coordinates,
 class rules and endpoint references are separate facts and remain represented.
 A large raw difference between a preference and -1 is not a changed trace width.
 
@@ -1262,12 +1267,20 @@ compare their ASC group origins and ordered membership.
 
 SCHEMATIC_XML_ROUTING_PREFERENCES
 DCH and schematic ASC retain independent per-net Width and Clearance. DCHXML
-reopens these fields with the inherited value -1 and retains the net class and
-the rules available on that class. Export reports net-route-preferences when
-an explicit net override is omitted. Omitting an active wire or point selection
+retains the net class and its rules. The model uses -1 for the unavailable
+per-net override. DipTrace can materialize the class values again on reopen.
+Export reports net-route-preferences when an explicit net override is omitted.
+Omitting an active wire or point selection
 on a net or bus produces active-route-selection information. Saved wires and
 electrical connectivity use independent fields. The source retains its settings
 and selections.
+
+Omitted DCHXML net-class phase and tolerance use 6 shared length units.
+Omitted phase-error and maximum uncoupled lengths use 30 shared length units.
+Explicit values, including zero, use the file's length units. A normal class
+can omit these differential settings. To observe the defaults, remove the
+four settings from a differential class, set one to zero on a second class,
+and reopen the DCHXML in DipTrace before exporting ASC.
 
 Use a schematic ASC fixture with a named net class, a distinct width or
 clearance on one net, and wire point selections on a net and a bus. Save it as
@@ -1692,9 +1705,27 @@ empty dataset. Neither state calculates copper or changes the authored boundary.
 ASC and DIPXML can retain Poured without Fill. DIP requires its saved filled
 choice to have a Fill dataset: export projects missing Fill as unfilled and
 reports pour-fill-unavailable as info. The source model remains unchanged.
-DIPXML omits supplied calculated Fill with info; boundary and settings remain.
-This reconstructable omission is separate from losing an authored pour definition
-or settings, which requires a warning.
+DIPXML targeting DipTrace 5.3.5.1 reads and writes supplied fill geometry in
+CopperPourFillsZ. This element contains base64-encoded raw DEFLATE text.
+F selects the pour by its XML Id. L and S carry counted sequences of
+endpoints and region labels, with a width before the label for S.
+P carries a region label and a counted sequence of point pairs.
+An F record alone represents available empty fill in the library. DipTrace
+can recalculate geometry for a poured boundary when that record is empty.
+Coordinates use the surrounding XML units and Y direction. Readers convert
+these records to Fill geometry and discard the encoded payload. The writer
+generates a new payload from the current model.
+
+To inspect the records, pour copper on a small board in DipTrace 5.3.5.1 and
+export both DIPXML and ASC. Decode the XML element from base64 and inflate it
+as raw DEFLATE. Compare its counts, endpoints, widths, points and labels with
+the ASC pour's Lines, SpokeLine and Polygons. A board with thermal connections
+produces spoke records. Use separate examples for millimetres and mils to
+observe the coordinate scaling.
+
+Older DIPXML targets omit supplied calculated Fill with info. Boundary and
+settings remain. This reconstructable omission is separate from losing an
+authored pour definition or settings, which requires a warning.
 
 POUR_REGION_CLASSIFICATION
 --------------------------------------------------
@@ -1713,7 +1744,8 @@ updates every member's output label. Cross-fill references and duplicate labels
 are rejected atomically. Referenced groups require explicit disconnection before
 removal, following the ordinary relationship-removal policy.
 
-DIP and ASC import consume their saved classification-validity indication.
+DIP, ASC and current DIPXML import consume their saved classification-validity
+indication. DIPXML uses RegionsDone together with its supplied fill geometry.
 Valid classification becomes Regions and member references; negative labels
 become unassigned members. Invalid classification becomes absent Regions, without
 keeping stale positive labels. Existing binary import gates apply, including
@@ -1721,7 +1753,8 @@ classification invalidation before schema 38. Geometry, settings and Poured
 remain; pour-regions-unavailable is info, since a geometric editor can reconstruct
 classification. The library does not perform that calculation.
 
-DIP/ASC output derives validity from Regions presence, independently of whether
+DIP, ASC and current DIPXML output derive validity from Regions presence,
+independently of whether
 every primitive is assigned. It writes each member's current Number or -1.
 Available empty and available partly unassigned classifications remain distinct
 from unavailable classification. Unused Region labels have no independent record
@@ -1856,9 +1889,19 @@ component referring to a missing Part remains an import error.
 
 In DIPXML, Slot.LibPath and Slot.VariablePath project to a definition's
 Part/LibPath/Path and Part/LibPath/Var. Nonempty values on a slot without a
-definition produce empty-library-path warnings. DCHXML reports cache-slot-path
-for nonempty cached library paths. DCHXML's placed schematic Part has its own
-LibPath element for the placement's paths.
+definition produce empty-library-path warnings. DCHXML targeting 5.3.5.1
+stores a cache slot's path on its first Part. On import that Part supplies
+the slot path, as can be checked by inserting different paths on two Parts
+of one cached Component and comparing the next editor save. Older DCHXML and
+empty slots report cache-slot-path when they omit a nonempty path. The
+schematic's placed Part has its own LibPath element.
+
+When a placed symbol's geometry and pin-group ordinals match one cached
+grouped definition, the XML writer reuses it. That definition owns the group
+coordinates and the pin and drawing memberships. Inspect the referenced
+library Part after placing a grouped symbol and exporting DCHXML. A
+synthetic definition without a matching group table omits those pin group
+selectors and reports placed-symbol-group.
 
 An independent Slot.Model3DFile_Variable has no XML field in either family
 and produces unattached-model-path. Physical definitions have their own model
@@ -2246,6 +2289,15 @@ kind 10 retains its text body and TextAlign without ordinary text styling.
 
 PCB_STATIC_VIA_STYLES
 --------------------
+On an ordinary DIPXML placement, an omitted ViaStyle selects the first
+listed via style when one is available. An explicit nonnegative selector
+chooses its saved style and -1 leaves the link absent. Ordinary placement
+geometry comes from the footprint. The XML writer
+omits selection of the first style on ordinary placements and can retain
+explicit alternative and absent selections. To check this, load a board
+with two via styles and ordinary footprints carrying each selector
+condition, then compare their ViaStyle values in a saved DIP or ASC.
+
 The PCB adapter resolves an active static via's physical geometry
 from its valid selected ViaStyle during DIP, ASC and DIPXML import. This sets
 the pad's circular copper size, circular hole, zero corner radius and shape offsets;
@@ -2399,6 +2451,11 @@ current values exposed after loading those designs. This is an import upgrade,
 not a change to the model's optional-field default. A newly authored point can
 still have unavailable phase data. Schema 40 and later retain their supplied
 signed lengths; the established unavailable-phase marker becomes None.
+Current DIPXML expresses phase lengths in display units. A converted
+missing marker can land just above its shared-unit cutoff, so availability
+is checked at the four-decimal shared wire precision. Supplied phase
+values retain their original precision. A paired DIPXML and ASC export
+of a routed design with unavailable phase data exposes this difference.
 
 External derivation: convert a small routed design saved before the phase section
 was introduced into ASC and DIPXML. The public point values expose the zero
@@ -3041,6 +3098,12 @@ equal font properties and very different LineWidth values. Canonical binary
 exports expose the changed slots; equal rendered masks after translation and
 the XML font/stroke fields distinguish active font width from inactive geometry.
 This procedure uses ordinary files, editor rendering and canonical conversions.
+
+Standalone surface styles without a drill can have a -1 PadHole and PadHoleH
+in editor ASC. XML import uses zero for those absent drill dimensions. Both
+represent a surface style with no drill. Save a library with surface and
+through-hole styles as XML, then reopen and export ASC to see the inactive
+markers alongside the actual hole dimensions of drilled pads.
 
 Standalone library ASC compatibility text boxes use the selected receiving
 application's layout profile. The checked 4.3/4.9 profiles use proportional vector

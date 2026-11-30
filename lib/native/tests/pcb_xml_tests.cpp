@@ -327,6 +327,59 @@ void board_drawings() {
         "DIP writes the boundary as unfilled without changing the source pour");
 }
 
+void compressed_pour_fills() {
+    const auto source = [](std::string_view payload) {
+        return change("<CopperPours>", "<CopperPourFillsZ>" + std::string(payload) + "</CopperPourFillsZ><CopperPours>");
+    };
+    // Base64 of raw DEFLATE containing one line, one spoke and one polygon
+    // for pour 37. All three are assigned to region 2.
+    const auto document = read(source("c1MwNufyUTBUMNQzVdA1AhLGIIYJkDDiCgaJA0UVjIEiCgZ6RiDBAAUQ3wAIjcBY14gLAA=="));
+    const auto verify = [](const Document& design) {
+        const auto pours = design.root().child("Board").child("CopperPours");
+        const auto fill = pours.child("CopperPour").child("Fill");
+        const auto line = fill.child("Lines").child("Line");
+        const auto spoke = fill.child("SpokeLine").child("Line");
+        const auto polygon = fill.child("Polygons").child("Poly");
+        const auto region = fill.child("Regions").child("Region");
+        const auto vertex = polygon.child("Points").child("pt", 2);
+        require(near(line.number("X1"), 1.5 * .0762) && near(line.number("Y2"), 4.5 * .0762)
+            && near(spoke.number("Width"), .25 * .0762) && near(vertex.number("Y"), 2 * .0762)
+            && region.integer("Number") == 2 && line.target("Region") == region
+            && spoke.target("Region") == region && polygon.target("Region") == region,
+            "compressed copper-pour fill keeps units, geometry and region references");
+        require(!pours.child("CopperPour", 1).child_count("Fill"), "a pour without a compressed fill keeps absent geometry");
+    };
+    verify(document);
+    const auto current = pcb::write_dipxml(document);
+    require(current.find("<CopperPourFillsZ>") != current.npos, "current PCB XML writes compressed fill");
+    verify(read(current));
+
+    ConversionReport report;
+    const auto older = pcb::write_dipxml(document, {.version = 54, .diagnostics = {&report}});
+    require(older.find("CopperPourFillsZ") == older.npos
+        && std::ranges::any_of(report.notices, [](const auto& notice) {
+            return notice.rule == "pour-fill-recalculation" && notice.severity == Severity::info;
+        }), "older PCB XML omits geometric fill with an informational diagnostic");
+    const auto projected = read(older).root().child("Board").child("CopperPours").child("CopperPour");
+    require(projected.boolean("Poured") && !projected.child_count("Fill"), "older output preserves poured intent");
+
+    // A header without geometry is an available empty fill for pour 37.
+    const auto empty = read(source("c1MwNucCAA=="));
+    const auto empty_pours = read(pcb::write_dipxml(empty)).root().child("Board").child("CopperPours");
+    const auto empty_fill = empty_pours.child("CopperPour").child("Fill");
+    require(!empty_fill.child_count("Lines") && !empty_fill.child_count("SpokeLine")
+        && !empty_fill.child_count("Polygons") && empty_fill.child_count("Regions")
+        && !empty_pours.child("CopperPour", 1).child_count("Fill"),
+        "current PCB XML distinguishes available empty fill from absent fill");
+
+    for (const auto invalid : {"%", "AA==", "c1OwtLTk8lEw4AIA", "c1MwNufyUTBSMARiYwUTBSMuAA=="}) {
+        try {
+            (void)read(source(invalid));
+            throw std::runtime_error("invalid compressed copper-pour data was accepted");
+        } catch (const xml::Error&) {}
+    }
+}
+
 void embedded_library() {
     const auto design = read(change("<Board>", std::string(library) + "<Board>"));
     const auto board = design.root().child("Board"), cache = board.child("CacheLib");
@@ -385,13 +438,14 @@ void placed_components() {
     auto source = change("<Board>", std::string(library) + "<Board>");
     constexpr std::string_view old_pad = "Id=\"17\" Style=\"S\" X=\"10\"";
     source.replace(source.find(old_pad), old_pad.size(), "Id=\"17\" Style=\"S\" X=\"20\"");
+    source.insert(source.find("</Number></Pad>") + std::string_view("</Number>").size(), "<Note>Template note</Note>");
     source.replace(source.find("<Components/>"), std::string_view("<Components/>").size(), R"xml(<Components>
       <Component Id="61" PatternStyle="P" RefDes="J1" X="100" Y="-40" Angle="1.5707963267948966" Group="9"
-        UpdateId="62" MarkingFontSize="4" MarkingFontSizeFloat="4.25">
+        UpdateId="62" MarkingFontSize="4" MarkingFontSizeFloat="4.25" OriginCommon="Show" OriginCourtyard="Hide" ViaStyle="17">
         <Name>Top connector</Name><LibPath><Path>connectors.eli</Path><Var>%projectdir%/connectors.eli</Var></LibPath>
         <RefDesMarking><Silk Show="Show" Align="Position" X="8" Y="-4"/></RefDesMarking>
         <AddFields><AddField><Name>Assembly</Name><Text>Slot A</Text><Assy Show="Show"/></AddField></AddFields>
-        <Pads><Pad Id="17" NetId="7" SignalDelay="2.5" ShieldGroup="3" DefStyle="N"/></Pads>
+        <Pads><Pad Id="17" NetId="7" SignalDelay="2.5" ShieldGroup="3" DefStyle="N"><Note>Placed note</Note></Pad></Pads>
       </Component>
       <Component Id="82" PatternStyle="P" RefDes="J2" Side="Bottom" Flip="Y" HorzFlip="Y" X="200" Y="-40"><Value>Override</Value></Component>
     </Components>)xml");
@@ -403,6 +457,33 @@ void placed_components() {
     auto top_pad = top_pads.child("Pad");
     const auto bottom_pad = bottom_pads.child("Pad");
     const auto template_pad = board.child("CacheLib").child("Slots").child("Slot").child("Definition").child("Pattern").child("Pads").child("Pad");
+    const auto via_styles = board.child("ViaStyles");
+    require(top.target("Via") == via_styles.child("ViaStyle", 1) && bottom.target("Via") == via_styles.child("ViaStyle"),
+        "a missing placement selector uses the first via style and an explicit selector wins");
+    require(top_pad.text("Name") == u"Placed note" && top_pad.text("Name") != template_pad.text("Name")
+        && bottom_pad.text("Name") == template_pad.text("Name") && top_body.integer("OriginCommon") == 0
+        && top_body.integer("OriginCourtyard") == 1, "placed notes and origin settings override the footprint");
+    const auto reopened_xml = read(pcb::write_dipxml(design)).root().child("Board");
+    const auto reopened_top = reopened_xml.child("Components").child("Component");
+    const auto reopened_bottom = reopened_xml.child("Components").child("Component", 1);
+    const auto projected_body = reopened_top.child("Pattern");
+    require(reopened_top.integer("ViaStyle") == 1 && reopened_bottom.integer("ViaStyle") == 0,
+        "DIPXML keeps placement style selections across a save");
+    require(projected_body.child("Pads").child("Pad").text("Name") == u"Placed note"
+        && projected_body.integer("OriginCommon") == 0 && projected_body.integer("OriginCourtyard") == 1,
+        "DIPXML 5.3 preserves placed pad notes and origin settings");
+    auto blank_note = source;
+    constexpr std::string_view note_text = "<Note>Placed note</Note>";
+    blank_note.replace(blank_note.find(note_text), note_text.size(), "<Note/>");
+    const auto blank = read(blank_note).root().child("Board").child("Components").child("Component").child("Pattern").child("Pads").child("Pad");
+    require(blank.text("Name").empty() && bottom_pad.text("Name") == u"Template note",
+        "an empty note clears the template name and an omitted note inherits it");
+    auto cleared_style = source;
+    constexpr std::string_view style_selector = "ViaStyle=\"17\">";
+    cleared_style.replace(cleared_style.find(style_selector), style_selector.size(), "ViaStyle=\"-1\">");
+    const auto cleared_board = read(pcb::write_dipxml(read(cleared_style))).root().child("Board");
+    require(!cleared_board.child("Components").child("Component").target("Via"),
+        "an explicit absent style keeps the placement unassigned");
     require(top_body.text("RefDes") == u"J" && !top_body.has("Datasheet"), "footprint metadata follows the supplied template");
     auto missing_metadata = source;
     constexpr std::string_view prefix_attribute = "PatternStyle=\"P\" RefDes=\"J\"";
@@ -580,15 +661,15 @@ void static_via_output_with_independent_pad_data() {
     pad.update({{"Name", u"Local via label"}, {"StringNumber", u"1"}});
     ConversionReport report;
     const auto text = pcb::write_dipxml(document, {.diagnostics = {&report}});
-    require(text.find("PatternStyle=\"BoardFootprint0\"") != text.npos
-        && text.find("Local via label") != text.npos && pad.text("Name") == u"Local via label"
-        && std::ranges::any_of(report.notices, [](const auto& item) {
+    require(text.find("PatternStyle=\"BoardFootprint0\"") == text.npos
+        && text.find("<Note>Local via label</Note>") != text.npos && pad.text("Name") == u"Local via label"
+        && std::ranges::none_of(report.notices, [](const auto& item) {
             return item.rule == "xml-via-pad-data" && item.severity == Severity::warning;
-        }), "DIPXML writes explicit authored template data and reports via initialization");
+        }), "current DIPXML stores a via pad note on the placement");
     const auto board = read(text).root().child("Board");
     const auto via = board.child("Components").child("Component");
     const auto saved = via.child("Pattern").child("Pads").child("Pad");
-    require(saved.text("Name").empty() && saved.target("Net") == board.child("Nets").child("Net")
+    require(saved.text("Name") == u"Local via label" && saved.target("Net") == board.child("Nets").child("Net")
         && via.target("Via") == board.child("ViaStyles").child("ViaStyle", 1)
         && near(saved.number("PadWidth_New"), pad.number("PadWidth_New"))
         && saved.number("SignalDelay") == 3. && saved.integer("DisableTopMask") == 1,
@@ -790,7 +871,7 @@ void ordinary_traces() {
     input.replace(input.find("<Pads/><Traces/>"), std::string_view("<Pads/><Traces/>").size(), R"xml(<Pads><Item Comp="100" Pad="501"/></Pads>
       <Traces>
         <Trace Id="91" Connected1="Pad" Object1="100" SubObject1="501" Connected2="Trace" Object2="7" SubObject2="13" Point2="1" Group="9">
-          <Points><Point Id="9" X="40" Y="50" Lay="30" Width="4" PhaseFwd="2" PhaseBack="-2000000" Selected="Y"/>
+          <Points><Point Id="9" X="40" Y="50" Lay="30" Width="4" PhaseFwd="2" PhaseBack="-1312335.958" Selected="Y"/>
             <Point X="45" Y="60" Lay="8" ViaStyle="17" Arc="Y" ShieldGroup="2" MeanderAngle=".25"/></Points>
           <ConnectedTeardrops><Item>22</Item><Item>981</Item><Item>933</Item><Item>-1</Item></ConnectedTeardrops>
         </Trace>
@@ -1987,13 +2068,14 @@ void board_xml_output() {
         && near(saved_last.number("X"), .2286) && near(saved_last.number("Y"), .3048)
         && near(original_box.child("pt").number("X"), .2286),
         "DIPXML consistently orders box corners without changing the source shape");
-    require(saved_pour.boolean("Poured") && saved_pour.child_count("Fill") == 0 && saved_pour.target("Net") == saved_plane
+    require(saved_pour.boolean("Poured") && saved_pour.child_count("Fill") == 1 && saved_pour.target("Net") == saved_plane
         && saved_pour.target("Layer") == selected && saved_pour.integer("TraceShieldGroup") == 22
         && near(saved_pour.number("MinimumArea"), .02322576) && saved_pour.child("Points").child_count("pt") == 3
         && pour.child("Fill").child("Lines").child_count("Line") == 1
-        && std::ranges::any_of(report.notices, [](const auto& note) {
+        && saved_pour.child("Fill").child("Lines").child_count("Line") == 1
+        && std::ranges::none_of(report.notices, [](const auto& note) {
             return note.rule == "pour-fill-recalculation" && note.severity == Severity::info;
-        }), "XML keeps the authored pour and reports its omitted fill without changing the source");
+        }), "current XML keeps the authored pour and its supplied fill without changing the source");
     require(!custom.child("NonSignal").boolean("Visible") && custom.child("NonSignal", 1).boolean("Visible")
         && current.child("AssemblyVariants").child("AssemblyVariant").text("Name") == u"Production"
         && current.child("HierarchySheets").child("HSheet").child("UpdateIds").child("UId").integer("Id") == 415,
@@ -2055,8 +2137,9 @@ void board_xml_output() {
 
     options.version.reset();
     const auto binary = pcb::read_dip(pcb::write_dip(read(output)));
-    require(!binary.root().child("Board").child("CopperPours").child("CopperPour").boolean("Poured"),
-        "binary output requires fill data to keep the poured state");
+    const auto binary_pour = binary.root().child("Board").child("CopperPours").child("CopperPour");
+    require(binary_pour.boolean("Poured") && binary_pour.child("Fill").child("Lines").child_count("Line") == 1,
+        "binary output keeps the poured state with the geometry supplied by current XML");
     const auto binary_xml = read(pcb::write_dipxml(binary, options));
     const auto binary_net = binary_xml.root().child("Board").child("Nets").child("Net");
     const auto binary_routes = binary_net.child("Traces"), binary_branch = binary_routes.child("Trace", 1);
@@ -2447,6 +2530,7 @@ int main() {
         layer_references();
         design_rules();
         board_drawings();
+        compressed_pour_fills();
         embedded_library();
         library_rejects_invalid_input();
         placed_components();

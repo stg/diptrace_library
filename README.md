@@ -84,9 +84,9 @@ All schematic schemas within the listed ranges are supported, including those
 between the release checkpoints above. Older versions outside these ranges are
 not supported because their behavior has not been verified.
 
-[^1]: XML input covers recognized fields through DipTrace 5.3.5.1. Some exports
-    from that release can still contain fields the reader rejects. See the
-    [capability register](references/FORMAT_CAPABILITIES.txt) for field-specific limits.
+[^1]: XML input covers recognized fields through DipTrace 5.3.5.1. See the
+    [capability register](references/FORMAT_CAPABILITIES.txt) for field support
+    and differences between export targets.
 
 ### Regenerated binaries
 

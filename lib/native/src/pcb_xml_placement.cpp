@@ -45,8 +45,11 @@ bool PcbXmlInput::placement_record(Frame& row, const Frame& parent) {
             throw xml::Error(row.position, "invalid or duplicate PCB XML component Id");
         placement.style = f.text("PatternStyle", u"");
         placement.group = f.integer("Group", -1);
-        placement.via = f.integer("ViaStyle", -1);
+        if (const auto via = f.take("ViaStyle")) placement.via = via->integer();
         if (const auto kind = f.take("Type")) placement.type = xml_pcb_pattern_type(*kind);
+        constexpr std::string_view common[]{"Show", "Hide"}, courtyard[]{"Show", "Hide", "Show if not center"};
+        if (const auto origin = f.take("OriginCommon")) placement.origin_common = origin->choice(common);
+        if (const auto origin = f.take("OriginCourtyard")) placement.origin_courtyard = origin->choice(courtyard);
         const auto side = f.take("Side"), align = f.take("GridAlign"), fiducial = f.take("ShowFiducials");
         const auto side_number = side ? side->choice(sides) : 0;
         if (side_number < 0 || side_number > 1) throw xml::Error(row.position, "unknown PCB placement side");
@@ -88,6 +91,7 @@ bool PcbXmlInput::placement_record(Frame& row, const Frame& parent) {
         pad.shield = f.integer("ShieldGroup", -1);
         pad.delay = f.number("SignalDelay", 0.);
         if (explicit_style) pad.standard = explicit_style->boolean();
+        if (const auto note = f.take("Note")) pad.note = note->text();
         pad.position = row.position;
         break;
     }
@@ -124,6 +128,7 @@ void PcbXmlInput::apply_placement_pad(SavedPad& saved, const PlacementPad& input
     const auto pad = saved.pad;
     rows_.update(pad_type, pad, {{"SignalDelay", input.delay}, {"ShieldGroup", input.shield}});
     if (input.standard) rows_.update(pad_type, pad, {{"Standard", *input.standard}});
+    if (input.note) rows_.update(pad_type, pad, {{"Name", *input.note}});
     if (input.options) apply_pad_options(pad, *input.options);
 }
 
@@ -175,6 +180,7 @@ void PcbXmlInput::finish_placements(std::span<const Node> layers) {
         assembly.copy_type("LibraryDimension", dimension_type, {{"Group", std::int64_t{-1}}}),
     };
     const auto settings = rows_.child(board(), "Settings");
+    const auto via_styles = rows_.children(*rows_.child(board(), "ViaStyles"), "ViaStyle");
     const bool common_fiducials = !settings || !present(rows_, *settings, "PcbSettings", "ShowCompFiducials")
         || rows_.boolean("PcbSettings", *settings, "ShowCompFiducials");
     std::size_t corrected_defaults = 0, static_vias = 0, refreshed_vias = 0, initialized_origins = 0, cleared_models = 0;
@@ -184,8 +190,8 @@ void PcbXmlInput::finish_placements(std::span<const Node> layers) {
         placement.pad_begin = pads_.size();
         const auto node = placement.node;
         std::optional<Node> style, source;
-        if (placement.via >= 0) {
-            const auto selected = via_keys_.find(placement.via);
+        if (placement.via && *placement.via >= 0) {
+            const auto selected = via_keys_.find(*placement.via);
             if (selected == via_keys_.end()) throw xml::Error(placement.position, "unavailable PCB XML placement via style");
             style = selected->second;
             rows_.resolve(node, "Via", *style);
@@ -203,6 +209,8 @@ void PcbXmlInput::finish_placements(std::span<const Node> layers) {
                 NamedValue{"Width", .001}, NamedValue{"Height", .001}};
             return rows_.append(pattern_type, node, "Pattern", defaults);
         }();
+        if (placement.origin_common) rows_.update(pattern_type, pattern, {{"OriginCommon", *placement.origin_common}});
+        if (placement.origin_courtyard) rows_.update(pattern_type, pattern, {{"OriginCourtyard", *placement.origin_courtyard}});
         rows_.update(component_type, node, {{"BaseName", rows_.get(pattern_type, pattern, "Name")}});
         for (const auto field : {"Value", "Manufacturer", "Datasheet"}) if (!present(rows_, node, component_type, field)) {
             const auto inherited = field == std::string_view("Manufacturer") ? "Pattern_Manufacturer" : field;
@@ -236,6 +244,7 @@ void PcbXmlInput::finish_placements(std::span<const Node> layers) {
             placement.pad_end = pads_.size();
             continue;
         }
+        if (!placement.via && !via_styles.empty()) rows_.resolve(node, "Via", via_styles.front());
         for (const auto pad : body.pads) {
             placement.pads.emplace(rows_.integer(pad_type, pad, "Id"), pads_.size());
             pads_.push_back({pad, -1, placement.position});

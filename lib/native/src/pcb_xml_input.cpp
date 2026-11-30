@@ -108,6 +108,7 @@ constexpr Child children[]{
     {Tag::picture_points, "Item", Tag::picture_point, "PcbVectorPoint", "Item", true, {"X", "Y"}},
     {Tag::picture_points, "Point", Tag::picture_point, "PcbVectorPoint", "Item", true, {"X", "Y"}},
     {Tag::board, "CopperPours", Tag::pours, "PcbCopperPours", "CopperPours"},
+    {Tag::board, "CopperPourFillsZ", Tag::pour_fills},
     {Tag::pours, "CopperPour", Tag::pour, "PcbCopperPour", "CopperPour", true},
     {Tag::pour, "Points", Tag::graphic_points, "Points", "Points"},
     {Tag::board, "Dimensions", Tag::dimensions, "PcbDimensions", "Dimensions"},
@@ -210,7 +211,7 @@ bool text_row(Tag tag) {
     return tag == Tag::tab || tag == Tag::variant || tag == Tag::visibility || tag == Tag::allowed_via || tag == Tag::route_layer
         || tag == Tag::drawing_line || tag == Tag::pad_layer || tag == Tag::trace_teardrop || tag == Tag::check_layer
         || tag == Tag::table_row_member || tag == Tag::hierarchy_step || tag == Tag::assembly_exclusion || tag == Tag::internal_member
-        || tag == Tag::classification_name;
+        || tag == Tag::classification_name || tag == Tag::pour_fills;
 }
 
 std::int64_t choice(XMLFields& fields, std::string_view name, std::span<const std::string_view> labels, std::int64_t fallback = 0) {

@@ -96,16 +96,17 @@ void PcbXmlInput::pour_record(Frame& row) {
         values.push_back({std::string(name), supplied ? units_.to_shared(supplied->number()) : fallback});
     }
     rows_.update(pour_type, row.node, values);
-    // XML can remember the poured state, but does not supply fill or regions.
-    (void)f.boolean("RegionsDone", false);
+    const auto regions_done = f.boolean("RegionsDone", false);
     if (!f.has("Points")) (void)rows_.append("Points", row.node, "Points");
-    pours_.push_back({row.node, row.position, key, group, net, layer ? std::optional{layer->integer()} : std::nullopt, enabled});
+    pours_.push_back({row.node, row.position, key, group, net, layer ? std::optional{layer->integer()} : std::nullopt,
+        enabled, regions_done});
 }
 
 bool PcbXmlInput::graphic_record(Frame& row) {
     switch (row.tag) {
     case Tag::drawing: drawing_record(row); break;
     case Tag::pour: pour_record(row); break;
+    case Tag::pour_fills: encoded_pour_fills_.emplace(std::move(row.content), row.position); break;
     case Tag::graphic_point: case Tag::picture_point: {
         const auto [x, y] = point(row.fields, "X", "Y", true);
         rows_.update(row.tag == Tag::graphic_point ? "Point" : "PcbVectorPoint", row.node, {{"X", x}, {"Y", y}});
@@ -161,6 +162,7 @@ bool PcbXmlInput::bind_graphic_links(Node node, std::int64_t group, std::int64_t
 }
 
 void PcbXmlInput::finish_graphics(std::span<const Node> layers, std::span<const Node> non_signals) {
+    finish_pour_fills();
     std::vector<Node> removed;
     std::erase_if(group_keys_, [&](const auto& item) {
         if (rows_.boolean("PcbGroup", item.second, "Enabled")) return false;

@@ -156,8 +156,10 @@ library reference does not import a replacement footprint. The model retains
 the explicit geometry and results until the caller edits or removes them.
 
 Missing calculated data remains absent. In particular, a filled pour may arrive
-without fill geometry from a format that omits it. Export applies the
-destination's requirements and reports the resulting adaptation. It does not
+without fill geometry. DipTrace 5.3.5.1 DIPXML can carry the geometry and region
+assignments. Earlier DIPXML export targets keep the poured setting and leave
+fill calculation to the receiving editor. Export to DIP needs a supplied fill
+dataset to retain a filled pour. The library reports the adaptation and does not
 calculate missing copper.
 
 Marking settings can describe a component label without a calculated text

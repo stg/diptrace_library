@@ -50,7 +50,7 @@ jobs:
         with:
           msystem: UCRT64
           update: true
-          pacboy: gcc:p cmake:p ninja:p
+          pacboy: gcc:p cmake:p ninja:p zlib:p
       - uses: actions/setup-python@v7
         if: runner.os == 'macOS'
         with:

@@ -2,6 +2,8 @@
 
 #include "binary_grid_input.hpp"
 
+#include <array>
+
 namespace diptrace::detail {
 
 struct SchematicSchemaHooks {
@@ -43,5 +45,8 @@ RecordInit default_schematic_footprint_drawing();
 RecordInit default_schematic_sheet_drawing();
 RecordInit default_schematic_net();
 RecordInit schematic_import_prototype(std::string_view type);
+
+inline const std::array<NamedValue, 5> schematic_class_rule_defaults{{{"DifClearance", -1.},
+    {"MaxUncoupledLength", 30.}, {"Tolerance", 6.}, {"Phase", 6.}, {"Phase_ErrorLength", 30.}}};
 
 } // namespace diptrace::detail

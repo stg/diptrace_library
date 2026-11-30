@@ -47,7 +47,7 @@ void XmlCachedSymbol::notice(std::string rule, std::string message, Severity sev
 }
 
 void XmlCachedSymbol::start(std::string_view name, std::span<const xml::Attribute> attributes, xml::Position at) {
-    const auto child = frames_.empty() ? Element::part : symbol_child(frames_.back(), name, at, pcb_);
+    const auto child = frames_.empty() ? Element::part : symbol_child(frames_.back(), name, at, true);
     if (child == Element::classification) classification_ = {};
     if (child == Element::pin) pin_font_ = {};
     if (child == Element::drawing) {
