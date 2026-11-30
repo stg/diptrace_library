@@ -130,9 +130,9 @@ cmake --install build/cpp --prefix "$PWD/build/sdk"
 
 ## Link your C++ application
 
-In a separate project folder, save the [standalone schematic example](../examples/schematic/native_edit.cpp)
-as `main.cpp`. It creates, edits and converts a design in memory. Add this
-`CMakeLists.txt` beside it.
+In a separate project folder, save the [schematic workflow](../examples/schematic/workflow.cpp)
+as `main.cpp`. It creates a schematic file, edits it and saves the result as
+DCHXML. Add this `CMakeLists.txt` beside it.
 
 ```cmake
 cmake_minimum_required(VERSION 3.20)
@@ -149,11 +149,11 @@ SDK. Point `CMAKE_PREFIX_PATH` at the installed prefix from the preceding step.
 ```sh
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PREFIX_PATH=/path/to/diptrace/build/sdk"
 cmake --build build
-./build/diptrace_example
+./build/diptrace_example example-output
 ```
 
-Use `./build/diptrace_example.exe` on Windows. The example prints that it
-converted a schematic to ASC and DCHXML after editing a connector and net.
+Use `./build/diptrace_example.exe` on Windows. The example writes `example.dch`
+and `edited.dchxml` into `example-output` and checks the net after reopening it.
 
 For system-font measurement in C++, install FreeType and HarfBuzz and add
 `-DDIPTRACE_SYSTEM_FONTS=ON` when configuring the SDK. In your application,

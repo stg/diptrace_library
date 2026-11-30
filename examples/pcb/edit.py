@@ -20,7 +20,8 @@ def edit(design):
     signal = pad['Net']
     signal['Name'] = 'INPUT'
     nets = design.one('/Board/Nets')
-    nets.add('Net', pcb.new_net('UNUSED'))
+    unused = nets.add('Net', pcb.new_net('UNUSED'))
+    unused['Class'] = signal.target('Class')
     signal.move_to(nets, 'Net', 1)
     # Pads and trace endpoints still reference the same objects. Serialized
     # selectors follow the new order without a rebuild or manual renumbering.
@@ -30,9 +31,19 @@ def edit(design):
     return design
 
 
+def edit_file(source, output):
+    pcb.write(edit(pcb.read(source)), output)
+
+    saved = pcb.read(output)
+    net = saved.one('/Board/Nets/Net[Name="INPUT"]')
+    pad = net.one('Traces/Trace').target('Target1')
+    assert pad['StringNumber'] == '1'
+    assert pad.target('Net') == net
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('input', help='A file produced by examples.pcb.create')
     parser.add_argument('output')
     args = parser.parse_args()
-    pcb.write(edit(pcb.read(args.input)), args.output)
+    edit_file(args.input, args.output)

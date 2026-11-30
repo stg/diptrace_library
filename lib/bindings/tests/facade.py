@@ -33,8 +33,6 @@ def check_installation(stage, repository):
     if not result.wasSuccessful() or result.skipped or result.testsRun == 0:
         return 1
 
-    for family in ('schematic', 'pcb', 'component', 'pattern'):
-        runpy.run_path(str(repository / 'examples' / family / 'native_edit.py'), run_name='__main__')
     return 0
 
 

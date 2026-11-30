@@ -455,8 +455,8 @@ void Writer::ascii(std::string_view value) {
 void Writer::begin(std::u16string_view value) {
     if (terminated_) throw std::logic_error("ASC library is already terminated");
     if (!name(value)) throw std::invalid_argument("ASC record name is not an identifier");
-    if (!children_.empty()) { children_.back() = true; put(u'\n'); indent(children_.size()); }
-    put(u'('); append(value); children_.push_back(false);
+    if (!contents_.empty()) { contents_.back() = Content::children; put(u'\n'); indent(contents_.size()); }
+    put(u'('); append(value); contents_.push_back(Content::empty);
 }
 void Writer::begin(std::string_view value, std::string_view prefix) {
     if (terminated_) throw std::logic_error("ASC library is already terminated");
@@ -468,20 +468,27 @@ void Writer::begin(std::string_view value, std::string_view prefix) {
     };
     if (!identifier(value) || (!prefix.empty() && !identifier(prefix)))
         throw std::invalid_argument("ASC record name is not an identifier");
-    if (!children_.empty()) { children_.back() = true; put(u'\n'); indent(children_.size()); }
-    put(u'('); ascii(prefix); ascii(value); children_.push_back(false);
+    if (!contents_.empty()) { contents_.back() = Content::children; put(u'\n'); indent(contents_.size()); }
+    put(u'('); ascii(prefix); ascii(value); contents_.push_back(Content::empty);
 }
-void Writer::end() {
-    if (children_.empty()) throw std::logic_error("ASC writer has no open record");
-    const bool multiline = children_.back(); children_.pop_back();
-    if (multiline) { put(u'\n'); indent(children_.size()); }
+void Writer::end() { end(false); }
+void Writer::end_section() { end(true); }
+void Writer::end(bool section) {
+    if (contents_.empty()) throw std::logic_error("ASC writer has no open record");
+    // DipTrace's ASC importer can reject a named empty section on one line.
+    const bool multiline = section || contents_.back() != Content::values;
+    contents_.pop_back();
+    if (multiline) { put(u'\n'); indent(contents_.size()); }
     put(u')');
-    if (children_.empty()) put(u'\n');
+    if (contents_.empty()) put(u'\n');
 }
 void Writer::separator() {
-    if (children_.empty()) throw std::logic_error("ASC scalar needs an open record");
-    if (children_.back()) { put(u'\n'); indent(children_.size()); }
-    else put(u' ');
+    if (contents_.empty()) throw std::logic_error("ASC scalar needs an open record");
+    if (contents_.back() == Content::children) { put(u'\n'); indent(contents_.size()); }
+    else {
+        contents_.back() = Content::values;
+        put(u' ');
+    }
 }
 void Writer::text(std::u16string_view value) {
     if (value.find(u'"') != std::u16string_view::npos) throw std::invalid_argument("ASC has no supported embedded-quote escape");
@@ -534,12 +541,12 @@ void Writer::number_four_decimals(double value, bool percent) {
     if (percent) put(u'%');
 }
 void Writer::library_end() {
-    if (!children_.empty() || terminated_) throw std::logic_error("ASC library terminator needs closed, unterminated records");
+    if (!contents_.empty() || terminated_) throw std::logic_error("ASC library terminator needs closed, unterminated records");
     append(u"()\n");
     terminated_ = true;
 }
 void Writer::require_closed() const {
-    if (!children_.empty()) throw std::logic_error("ASC writer has unclosed records");
+    if (!contents_.empty()) throw std::logic_error("ASC writer has unclosed records");
 }
 const std::u16string& Writer::finish() const & {
     if (stream_) throw std::logic_error("complete stream output with finish_stream");

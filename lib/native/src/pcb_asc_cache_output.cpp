@@ -340,7 +340,7 @@ void PlacementOutput::cached_footprint(const Record& pattern, const Record& firs
     const auto names = pcb_children(pattern, "PossibleNames", "PossibleName");
     begin("PossibleNames"); count(names.size());
     for (const auto& name : names) field(name, "PossibleName", "Name");
-    out.end();
+    out.end_section();
     terminals(pattern);
     points(pattern, "PadPoints", "PadPoints");
     paste(pattern, "PadMask_TopSegments");

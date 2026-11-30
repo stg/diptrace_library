@@ -169,7 +169,7 @@ void SchematicAscEncoder::library_cache(const Record& schematic, const Schematic
     out.begin("DesignCache_Links");
     count(links.size());
     for (const auto& link : links) value("Link", output_ordinal(link, "Slot", "SlotIndex", slots.size(), "ASC cache"), link);
-    out.end();
+    out.end_section();
     out.begin("CacheLib");
     record_prefix = "cl_";
     categories(cache ? *cache : schematic);
@@ -177,7 +177,7 @@ void SchematicAscEncoder::library_cache(const Record& schematic, const Schematic
     begin("Subfolders");
     count(folders.size());
     for (const auto& folder : folders) value("Subfolder", folder.get("Name"), folder);
-    out.end();
+    out.end_section();
     begin("Components");
     for (const auto& slot : slots) {
         const auto definitions = slot.children("Definition");

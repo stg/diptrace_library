@@ -173,7 +173,7 @@ void SchematicAscEncoder::simulation(const Record& owner, const SchematicKeyPlan
         fields(signal, {"signal_display_name", "signal_plotted", "signal_visible", "signal_color"});
         out.end();
     }
-    out.end();
+    out.end_section();
     for (const auto& group : simulation_layout::arguments) {
         const SimulationArguments arguments(simulator, group.name, group.fields, "ASC");
         if (group.name == "sim_digital") {

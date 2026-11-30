@@ -1,9 +1,12 @@
 # DipTrace Library
 
-DipTrace saves designs as binary files. To use their contents in scripts or
-external tools, you normally have to open DipTrace and export them to ASC or XML
-first. Without DipTrace, you're stuck. I built this library so you can read, edit
-and write those files directly, without that export step or DipTrace installed.
+DipTrace saves designs and libraries as binary files. I built this library so I
+could read, inspect, edit and convert schematics, PCB layouts, component libraries
+and pattern libraries directly from scripts, without opening DipTrace first.
+
+Each family uses one searchable, editable model for its binary, ASC and XML
+files. You can read and write all three formats through the same API and choose
+an output revision where the format supports it.
 
 For example, convert a schematic to XML and save an older binary version from
 the same design:
@@ -21,14 +24,12 @@ GitHub without manual exports from DipTrace.
 
 Existing XML-based tools can use the conversion layer to prepare their input and
 save their edited results back to the required format. That removes the manual
-XML export/edit/re-import steps. Scripts that edit through the shared model also
-have their references updated automatically.
+XML export/edit/re-import steps.
 
 I also use it for tasks I would otherwise do manually inside DipTrace, such as
 [generating BOMs from schematics](apps/diptrace_bom/README.md) or
 [finding where I have used a component before](apps/diptrace_db/README.md).
-Scripts can use the same model without each needing its own file parser.
-Ordinary use does not require DipTrace to be installed.
+The library works without DipTrace installed.
 
 ## Background
 
@@ -56,12 +57,57 @@ They show some prior approaches that led up to this working implementation.
 My collection of hand-written tests, notes and scattered one-off experiments with
 the binary formats will **not** be made public :D
 
-## Schematics
+## Editing
 
-Schematic support is the strongest and most extensively checked part of the
-library. DCH, ASC and DCHXML all read into the same searchable, editable model,
-and all three can be written. Any supported input can therefore be converted to
-any supported output, including a different supported file version.
+You can inspect components, pins, nets, drawings, tables and library definitions;
+query named fields; edit values and settings; and copy, move or remove records.
+
+```python
+part = design.one('/Schematic/Components/Part[RefDes="R1"]')
+part["Value"] = "22k"
+part["RefDes"] = "R12"  # Updates bound labels and tracked references.
+```
+
+The model keeps links attached to the same objects when you rename them or
+reorder a list. It rejects edits that would break tracked relationships before
+applying them. On a PCB, for example, you can rename a net through a connected pad.
+The rest of the board still refers to that same net.
+
+```python
+pad = board.one('/Board/Components/Component[RefDes="J1"]/Pattern/Pads/Pad[1]')
+pad.target("Net")["Name"] = "INPUT"
+```
+
+The library is for programmatic data editing. A change to a component's
+position moves that component. Wire and trace geometry keep their own
+coordinates. A library reference is a link you can edit, and a copper pour
+boundary is geometry you can edit. Following those links to import library
+content, rerouting wires or traces, and recalculating pours are jobs for DipTrace
+or a separate editing tool.
+
+```python
+part["X"] += 30  # Move 10 mm; connected wire geometry stays in place.
+```
+
+## Regenerated binaries
+
+A binary regenerated from a text companion should represent the same design.
+The writer rebuilds bookkeeping, and small rounding or text-layout differences
+can change the bytes. Repeated conversions are designed to keep positions and
+dimensions stable.
+
+The library updates supported older representations when it reads them. If an
+output format or revision has fewer fields, the full design stays in memory
+while the writer produces what that destination can hold. Conversion reports
+distinguish routine reconstruction from meaningful loss and invalid data.
+See the [capability register](references/FORMAT_CAPABILITIES.txt) for details.
+
+## Supported formats
+
+### Schematics
+
+The schematic model exposes sheets and hierarchy blocks, symbols, pins, nets,
+drawings and cached library definitions.
 
 | Format | Input | Output |
 | --- | --- | --- |
@@ -69,9 +115,56 @@ any supported output, including a different supported file version.
 | ASCII schematic (`.asc`) | Schematic dialect 46 | Schematic dialect 46 |
 | XML schematic (`.dchxml`) | Recognized schematic XML fields[^1] | Schema targets 46–52; default 46 |
 
-Sadly, I have not maintained a schema-to-DipTrace version list over the years.
-The schema numbers above are internal file-format revisions. The following
-save-format checkpoints are known:
+See the [schematic examples](examples/schematic/README.md), [getting started guide](doc/GETTING_STARTED.md)
+and [schematic catalogue](doc/SCHEMATIC.md).
+
+### PCB layouts
+
+The board model exposes placed components and pads, layers, nets, traces,
+copper pours and design rules.
+
+| Format | Input | Output |
+| --- | --- | --- |
+| Binary PCB (`.dip`) | Schemas 31–62 | Schemas 54–62; default 62 |
+| ASCII PCB (`.asc`) | PCB dialect 53 | PCB dialect 53 |
+| XML PCB (`.dipxml`) | Recognized fields from DipTrace 4.3, 4.9, 5.2 and 5.3[^1] | Schema targets 54, 58, 60 and 62; default 62 |
+
+See the [PCB examples](examples/pcb/README.md), [PCB guide](doc/PCB_GUIDE.md)
+and [PCB catalogue](doc/PCB.md).
+
+### Components
+
+The component library model exposes descriptions, symbol parts and their pins,
+optional footprints, and pin-to-pad links.
+
+| Format | Input | Output |
+| --- | --- | --- |
+| Binary component library (`.eli`) | Schemas 23–33 | Schemas 31–33; default 33 |
+| ASCII component library (`.asc`) | Component dialect 31 | Component dialect 31 |
+| XML component library (`.elixml`) | DipTrace 4.3, 4.9 and 5.3 vocabulary | Releases 4.3.0.5, 4.9.5.0 and 5.3.5.1; default 5.3.5.1 |
+
+See the [component examples](examples/component/README.md), [library guide](doc/LIBRARIES.md)
+and [component catalogue](doc/COMPONENT.md).
+
+### Patterns
+
+The pattern library model exposes reusable footprints with pads, drawings,
+dimensions, 3D attachments and authoring settings.
+
+| Format | Input | Output |
+| --- | --- | --- |
+| Binary pattern library (`.lib`) | Schemas 17–26 | Schemas 24–26; default 26 |
+| ASCII pattern library (`.asc`) | Pattern dialect 24 | Pattern dialect 24 |
+| XML pattern library (`.libxml`) | DipTrace 4.3, 4.9, 5.2 and 5.3 vocabulary | Releases 4.3.0.5, 4.9.5.0, 5.2.0.1 and 5.3.5.1; default 5.3.5.1 |
+
+See the [pattern examples](examples/pattern/README.md), [library guide](doc/LIBRARIES.md)
+and [pattern catalogue](doc/PATTERN.md).
+
+### File revisions and DipTrace releases
+
+Sadly, I haven't kept a complete list of which DipTrace releases wrote which
+file revisions. These are the save-format checkpoints I know for schematics
+and PCB layouts.
 
 | DCH schema | DIP schema | Verified DipTrace version |
 | --- | --- | --- |
@@ -80,116 +173,12 @@ save-format checkpoints are known:
 | 51 | 60 | 5.2.0.1 |
 | 52 | 62 | 5.3.5.1 |
 
-All schematic schemas within the listed ranges are supported, including those
-between the release checkpoints above. Older versions outside these ranges are
-not supported because their behavior has not been verified.
+The individual tables include supported revisions between those releases.
+Support for older files starts at the earliest revisions I could verify.
 
 [^1]: XML input covers recognized fields through DipTrace 5.3.5.1. See the
     [capability register](references/FORMAT_CAPABILITIES.txt) for field support
     and differences between export targets.
-
-### Regenerated binaries
-
-A binary regenerated from a text companion should represent the same design,
-but may not be identical byte for byte. Writers regenerate bookkeeping, and small
-rounding or text-layout differences can also change the bytes without changing
-the design's meaning. These conversions are designed to remain stable when
-repeated, rather than accumulating positional or numerical drift. There are
-also a small number of proven bugs and inconsistencies in DipTrace that are
-intentionally not reproduced.
-
-Byte differences alone therefore do not mean that a file is damaged or that
-authored data was lost. Conversion reports distinguish routine reconstruction
-from meaningful loss and invalid data. The
-[capability register](references/FORMAT_CAPABILITIES.txt) documents the limits.
-
-### Editing
-
-You can inspect components, pins, nets, drawings, tables and library definitions;
-query named fields; edit values and settings; and copy, move or remove records.
-
-```python
-part = design.one('/Schematic/Components/Part[RefDes="R1"]')
-part["Value"] = "22k"
-```
-
-The model coordinates supported references automatically. Renaming a component
-updates its bound labels and dependent references; reordering records keeps links
-attached to the same objects. Edits that would break tracked relationships are
-rejected before they are applied, and ordinary editing needs no manual rebuild.
-
-```python
-part["RefDes"] = "R12"          # Bound labels and tracked references update.
-part.move_to(part.parent, 0)    # Links follow the component's new position in the list.
-```
-
-The library updates supported older file representations when reading them.
-Saving to an older format may leave out data that it cannot represent
-(see: [format capabilities](references/FORMAT_CAPABILITIES.txt)). That data remains
-in the design you're editing.
-
-These are data edits. High-level operations are not implemented: moving a
-component does not make its wires follow, changing a library reference does not
-import or replace the referenced content, and changing a copper pour's shape
-does not calculate its fill. This is not a replacement for DipTrace; it is a
-tool for programmatic DipTrace data editing with wide format support.
-
-```python
-part["X"] += 30  # Move 10 mm; connected wire geometry stays in place.
-```
-
-## PCB layouts
-
-DIP, PCB ASC and DIPXML all read into the same searchable, editable board model,
-and all three can be written. The shared API supports inspection, data editing,
-format conversion and version conversion, with automatic reference maintenance.
-
-| Format | Input | Output |
-| --- | --- | --- |
-| Binary PCB (`.dip`) | Schemas 31–62 | Schemas 54–62; default 62 |
-| ASCII PCB (`.asc`) | PCB dialect 53 | PCB dialect 53 |
-| XML PCB (`.dipxml`) | Recognized fields from DipTrace 4.3, 4.9, 5.2 and 5.3[^1] | Schema targets 54, 58, 60 and 62; default 62 |
-
-Start with the [PCB examples](examples/pcb/README.md) or the
-[PCB guide](doc/PCB_GUIDE.md). The generated [PCB catalogue](doc/PCB.md)
-describes every record and field. As with schematics, these are data operations;
-moving components does not route their traces, and editing a pour does not
-calculate its fill.
-
-## Components
-
-ELI, component ASC and ELIXML all read and write the same editable component
-library. Components own their descriptions, symbol parts and optional physical
-patterns. Pin-to-pad selections, folders and catalogue choices use managed
-references, so reordering or renaming their targets keeps the data coordinated.
-
-| Format | Input | Output |
-| --- | --- | --- |
-| Binary component library (`.eli`) | Schemas 23–33 | Schemas 31–33; default 33 |
-| ASCII component library (`.asc`) | Component dialect 31 | Component dialect 31 |
-| XML component library (`.elixml`) | DipTrace 4.3, 4.9 and 5.3 vocabulary | Releases 4.3.0.5, 4.9.5.0 and 5.3.5.1; default 5.3.5.1 |
-
-Start with [the library guide](doc/LIBRARIES.md), the
-[component catalogue](doc/COMPONENT.md) or the
-[native component example](examples/component/native_edit.py). Editing a library reference
-does not load another library or replace an attached pattern.
-
-## Patterns
-
-LIB, pattern ASC and LIBXML read and write reusable footprint definitions,
-including pads, drawings, dimensions, 3D attachments and authoring settings.
-The same field, query and reference API applies. Changing a template parameter
-edits that setting; it does not redraw the footprint.
-
-| Format | Input | Output |
-| --- | --- | --- |
-| Binary pattern library (`.lib`) | Schemas 17–26 | Schemas 24–26; default 26 |
-| ASCII pattern library (`.asc`) | Pattern dialect 24 | Pattern dialect 24 |
-| XML pattern library (`.libxml`) | DipTrace 4.3, 4.9, 5.2 and 5.3 vocabulary | Releases 4.3.0.5, 4.9.5.0, 5.2.0.1 and 5.3.5.1; default 5.3.5.1 |
-
-See [the library guide](doc/LIBRARIES.md), the
-[pattern catalogue](doc/PATTERN.md) and the
-[native pattern example](examples/pattern/native_edit.py).
 
 ## Validation
 
@@ -276,18 +265,9 @@ but show only a small part of what the library can do:
 For your own scripts, start with [Getting started](doc/GETTING_STARTED.md),
 the [Python API reference](doc/API.md) and the
 [model guide](doc/MODEL.md). The paired examples exercise the same design
-operations in both languages.
-
-| Design | Python | C++ |
-| --- | --- | --- |
-| Schematic | [Edit a schematic and its net](examples/schematic/native_edit.py) | [Schematic editing](examples/schematic/native_edit.cpp) |
-| PCB layout | [Rename a copper plane's net](examples/pcb/native_edit.py) | [PCB editing](examples/pcb/native_edit.cpp) |
-| Component | [Edit a component with a footprint](examples/component/native_edit.py) | [Component editing](examples/component/native_edit.cpp) |
-| Pattern | [Edit a footprint and its pad](examples/pattern/native_edit.py) | [Pattern editing](examples/pattern/native_edit.cpp) |
-
-The [C++ editing reference](doc/CPP_API.md) explains the native model and
-build integration. The [schematic](doc/SCHEMATIC.md) and [PCB catalogues](doc/PCB.md)
-list every declared record and field.
+operations in both languages. The [example walkthroughs](examples/README.md)
+create, edit and convert real files in all four families. The
+[C++ editing reference](doc/CPP_API.md) covers build integration and the native API.
 
 ## Bugs and contributions
 

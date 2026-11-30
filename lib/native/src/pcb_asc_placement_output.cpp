@@ -137,7 +137,7 @@ void PlacementOutput::component(const Record& row, bool show_fiducials) {
     begin("PossibleNames"); count(names.size());
     for (const auto& name : names)
         value("PossibleName", name.text("Name"), name);
-    out.end();
+    out.end_section();
     classifications(row, "Component_CategoryTypes", "Component_Type");
     classifications(pattern, "Pattern_CategoryTypes", "Pattern_Type");
     if (row.child_count("Suppliers")) {
@@ -171,11 +171,11 @@ void PlacementOutput::component(const Record& row, bool show_fiducials) {
         }
         value("pt", hidden, row);
     }
-    out.end();
+    out.end_section();
     const auto exclusions = pcb_children(row, "AssemblyExclude", "Item");
     begin("AssemblyExclude"); count(exclusions.size());
     for (const auto& excluded : exclusions) value("pt", selection(excluded, "Variant"), excluded);
-    out.end();
+    out.end_section();
     internal_connections(row, connections);
     out.end();
 }
@@ -388,7 +388,7 @@ void PlacementOutput::classifications(const Record& owner, std::string_view kind
         out.integer(item.integer("TypeIndex")); out.integer(item.integer("SubTypeIndex"));
         out.end();
     }
-    out.end();
+    out.end_section();
 }
 
 void PlacementOutput::internal_connections(const Record& component, const PcbPlacementConnections& connections) {

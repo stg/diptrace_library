@@ -1,7 +1,7 @@
 """Create component, pad, net and explicit trace data without a template file."""
 import argparse
 
-from lib import pcb, write
+from lib import RecordInit, pcb, write
 
 
 def build():
@@ -16,6 +16,14 @@ def build():
         pads.append(pad)
 
     signal = board.child('Nets').add('Net', pcb.new_net('SIGNAL'))
+    rules = board.child('NetClasses').add('NetClass', pcb.new_net_class('Default'))
+    rules.update({'AllLayers': True, 'AllVias': True, 'RouteAllLayers': True})
+    layer_rules = rules.add('LayProperties', RecordInit('PcbClassLayerProperties'))
+    layer_rules.add('LayProperty', RecordInit('PcbClassLayerProperty', fields={'Width': 0.6, 'Clearance': 0.45}))
+    board['DefaultClass'] = rules
+    signal['Class'] = rules
+    via = board.child('ViaStyles').add('ViaStyle', pcb.new_via_style('Default', size=1.8, hole_size=0.9))
+    connector['Via'] = via
     for pad in pads:
         pad['DirectNet'] = signal
 

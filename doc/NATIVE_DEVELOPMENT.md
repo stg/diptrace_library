@@ -246,7 +246,7 @@ The writer returns UTF-8 and accepts optional revision, units, diagnostics,
 and a filename table for legacy picture references. Query
 `xml_read_families()`, `xml_write_versions()` and
 `xml_default_write_version()` for the declared revisions.
-[PCB editing example](../examples/pcb/native_edit.cpp)
+[PCB file workflow](../examples/pcb/workflow.cpp)
 
 The DIPXML reader loads the board outline, display and sheet
 settings, panel options, project paths, hierarchy identities, copper and
@@ -407,9 +407,8 @@ values and simulation data belong to individual parts. Pins can select pads in
 their component's attached footprint. Symbol groups are local to each part.
 Body size follows enabled pin anchors and ordinary drawing geometry. Group size
 also accounts for the pin and text selection envelopes. The component example
-creates a multipart component, assigns a pad, saves the library and checks the
-assignment after reopening it.
-[Component editing example](../examples/component/native_edit.cpp)
+renames a pin, reorders the pads and checks the pin-to-pad link after reopening.
+[Component file workflow](../examples/component/workflow.cpp)
 
 `diptrace::component::read_eli` imports a binary component library from a byte
 span. Query `eli_read_versions()` for the input revisions. An optional
@@ -599,9 +598,9 @@ with ASC input. Both readers accept optional diagnostics.
 The DCH adapter can open, edit and save a schematic. It
 calculates saved keys from the current model, keeps unavailable selections
 from picking up new targets and reports version-specific output changes.
-The [C++ schematic example](../examples/schematic/native_edit.cpp) creates a
-DCH schematic, edits a placed connector and its net, and checks the ASC and
-DCHXML results after reopening.
+The [C++ schematic workflow](../examples/schematic/workflow.cpp) creates a
+DCH schematic, edits a placed connector and its net, and checks the DCHXML
+result after reopening.
 
 ```cpp
 using namespace diptrace;
@@ -683,8 +682,9 @@ a recognized family for a truncated or unsupported document.
 `diptrace/io.hpp` exposes `read()` and `write()` for byte buffers across
 all four families. The input declaration chooses the adapter. A supplied
 family or format must agree with that declaration. Output takes a
-destination format and uses the document's family. The [schematic example](../examples/schematic/native_edit.cpp)
-uses this API to reopen the same edited model from different formats.
+destination format and uses the document's family. The
+[schematic workflow](../examples/schematic/workflow.cpp) uses the file variants
+`read_file()` and `write_file()` to edit a DCH and check the resulting DCHXML.
 
 Use `format_capabilities(format, family)` for supported versions and defaults.
 ASC requires a family for this query. For XML, `supports_read()` accepts
@@ -872,9 +872,9 @@ auto output_bytes = diptrace::pattern::write_lib(library);
 
 The `diptrace/pattern.hpp` constructors create libraries, footprints,
 pads, drawings, groups, dimensions and internal connections in the native model.
-The [C++ editing example](../examples/pattern/native_edit.cpp) demonstrates pad
-placement, collection reordering, and a LIB round trip that preserves a
-drawing's pad selection. Build it with `-DDIPTRACE_BUILD_EXAMPLES=ON`.
+The [C++ pattern workflow](../examples/pattern/workflow.cpp) demonstrates
+creating a LIB, changing a pad width in millimetres, and checking the converted
+LIBXML. Build it with `-DDIPTRACE_BUILD_EXAMPLES=ON`.
 
 Dimension attachments select pad, hole, drawing, terminal or vertex identities.
 Their numeric selection fields follow current collection order. Fixed anchor

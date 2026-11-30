@@ -1,26 +1,23 @@
 # PCB examples
 
-The [Python example](native_edit.py) renames a copper plane's net and checks
-the link after converting the board. The [C++ example](native_edit.cpp) runs
-the same workflow in the [CMake example build](../../doc/NATIVE_DEVELOPMENT.md).
-
 ## Create, edit, and convert a file
 
-Install the [native wheel](../../doc/NATIVE_DEVELOPMENT.md#python-wheel) and
-run the scripts from a directory outside the source checkout. Replace
-`<checkout>` with the path to your copy of the repository.
+See the [examples index](../README.md) for setup.
 
 ```sh
 python "<checkout>/examples/pcb/create.py" example.dip
 python "<checkout>/examples/pcb/edit.py" example.dip edited.dip
-python "<checkout>/examples/pcb/convert.py" edited.dip edited.dipxml
+python "<checkout>/examples/convert.py" edited.dip edited.dipxml
 ```
 
-The same examples accept PCB ASC and DIPXML. The create example supplies its
-trace geometry explicitly. The edit example demonstrates queries, RefDes
-allocation, named fields, user data and reference maintenance after reordering.
-Conversion accepts an optional output version and shares one diagnostic report
-across input and output.
+The create example supplies its net class, via style and trace geometry
+explicitly. The edit example demonstrates queries, RefDes allocation, named
+fields, user data and reference maintenance after reordering. You can also
+give it an existing PCB ASC or DIPXML file.
+The [PCB conversion example](convert.py) also shows how to select output units.
+
+The [C++ workflow](workflow.cpp) creates a DIP, renames a net through its pad,
+and checks the pad and trace links in the edited DIPXML.
 
 See the [model guide](../../doc/MODEL.md) for editing boundaries, the
 [API reference](../../doc/API.md) for shared operations, and the

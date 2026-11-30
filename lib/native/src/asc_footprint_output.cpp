@@ -271,7 +271,7 @@ void AscFootprintOutput::classifications(const Record& owner, std::string_view n
         for (const auto field_name : {"Type", "SubType", "TypeIndex", "SubTypeIndex"}) scalar(row.get(field_name), row);
         out.end();
     }
-    out.end();
+    out.end_section();
 }
 
 void AscFootprintOutput::possible_names(const Record& owner) {
@@ -281,7 +281,7 @@ void AscFootprintOutput::possible_names(const Record& owner) {
     if (rows) for (const auto& row : rows->children("PossibleName")) {
         out.begin("PossibleName"); text_value(row.text("Name"), row); out.end();
     }
-    out.end();
+    out.end_section();
 }
 
 void AscFootprintOutput::verification(const Record& owner) {

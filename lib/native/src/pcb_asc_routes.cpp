@@ -308,7 +308,6 @@ void RoutingOutput::routes(const Record& net) {
 }
 
 void RoutingOutput::ratlines(const Record& board) {
-    if (!board.child_count("Ratlines")) return;
     begin("Connections");
     for (const auto& row : pcb_children(board, "Ratlines", "Ratline")) {
         const auto pad_number = [&](std::string_view field) {

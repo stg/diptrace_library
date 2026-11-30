@@ -14,6 +14,13 @@ def build():
     net = design.one('/Schematic/Nets').add('Net', schematic.new_net('SIGNAL'))
     schematic.assign_net(pin, net)
 
+    # Give the net a visible wire with one end on the pin.
+    wire = net.child('Lines').add('Line', schematic.new_wire(sheet))
+    terminal_x = pin['X'] - pin['Length']  # The default pin faces left.
+    for y, direction in ((0, -1), (12, 1)):
+        wire.child('Points').add('pt', RecordInit('WirePoint', fields={'X': terminal_x, 'Y': y, 'Dir': direction}))
+    wire['Endpoint1'] = pin
+
     drawing = design.one('/Schematic/Shapes').add('Shape', schematic.new_shape(sheet))
     drawing['Type'] = 1  # Line. Lengths are three units per millimetre.
     for x, y in ((0, 15), (30, 15)):

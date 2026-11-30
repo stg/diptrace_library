@@ -197,6 +197,6 @@ for other destination options and font measurement.
 | Look up Python editing and conversion operations | [Python API reference](API.md) |
 | Find a schematic record, field, type or unit | [The schematic catalogue](SCHEMATIC.md) |
 | Work with PCB data | [The PCB guide](PCB_GUIDE.md) and [catalogue](PCB.md) |
-| Start from a complete script | [Edit a connector and its linked net](../examples/schematic/native_edit.py) |
+| Start from a complete script | [Examples for all four families](../examples/README.md) |
 | Work with the same model from C++ | [The C++ editing API](CPP_API.md) |
 | Have a look at functional applications | [Applications](../apps/README.md) |

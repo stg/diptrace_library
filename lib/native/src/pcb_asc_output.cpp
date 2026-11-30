@@ -179,15 +179,16 @@ std::u16string Output::encode(const Document& document, int version) {
     matrix(board, order);
     document_settings(root, board, order, units);
     placements(board);
+    // PCB Layout reads Connections before Nets.
+    ratlines(board);
+    nets(board, order);
     drawings(board);
     pours(board);
     dimensions(board);
     tables(board);
-    nets(board, order);
     length_rules(board, order);
     pairs(board, order, false);
     pairs(board, order, true);
-    ratlines(board);
     design_checks(board, order);
     library_cache(board);
     out.end();
@@ -204,7 +205,7 @@ void Output::library_cache(const Record& board) {
             field(path, name, "Path");
             value(variable, path.get("VariablePath", u""), path);
         }
-        out.end();
+        out.end_section();
     }
     const auto cache = board.child_count("CacheLib") ? board.child("CacheLib") : Record{};
     const auto slots = pcb_children(cache, "Slots", "Slot");
@@ -224,7 +225,7 @@ void Output::library_cache(const Record& board) {
             }
             value("Link", saved, link);
         }
-        out.end();
+        out.end_section();
     }
     if (!cache.valid()) return;
 
@@ -234,7 +235,7 @@ void Output::library_cache(const Record& board) {
     const auto folders = pcb_children(cache, "Subfolders", "Folder");
     begin("Subfolders"); count(folders.size());
     for (const auto& folder : folders) field(folder, "Subfolder", "Name");
-    out.end();
+    out.end_section();
     begin("Components");
     for (const auto& slot : slots) cached_component(slot);
     out.end();
@@ -334,7 +335,7 @@ void Output::length_policy(const Record& policy, std::string_view saved_kind, co
         out.boolean(row.boolean("Error"));
         out.end();
     }
-    out.end();
+    out.end_section();
 }
 
 void Output::length_rules(const Record& board, const PcbOutputOrder& order) {
@@ -904,7 +905,7 @@ void Output::classes(const Record& board, const PcbOutputOrder& order) {
 }
 
 void Output::matrix(const Record& board, const PcbOutputOrder& order) {
-    if (!board.child_count("ClassClearances")) return;
+    // PCB Layout expects the matrix section even for zero class pairs.
     std::map<std::pair<std::int64_t, std::int64_t>, Record> rules;
     std::int64_t dimension = 0;
     for (const auto& cell : pcb_children(board, "ClassClearances", "Cell")) {
@@ -931,7 +932,7 @@ void Output::matrix(const Record& board, const PcbOutputOrder& order) {
         else for (const auto& layer : order.layer_rows(cell, "LayerClearances", "LayerClearance")) clearance(layer);
         out.end();
     }
-    out.end();
+    out.end_section();
 }
 
 void Output::nets(const Record& board, const PcbOutputOrder& order) {

@@ -270,6 +270,28 @@ When absent, the template values apply. These rules can be checked by editing
 each value independently in an exported DIPXML, reopening it in the editor,
 and comparing its re-export with the corresponding pattern template.
 
+ASC_EMPTY_SECTIONS
+------------------
+The ASC writer closes a named record with no arguments or child records on
+a separate line. A schematic exported by DipTrace 5.3.5.1 can fail to import
+if its empty named sections are compressed onto a single line. This can be
+checked by changing only that layout on a small canonical ASC export and
+reopening both copies. Counted collections also use a separate closing line
+when they have no child records. Component and pattern ASC imports can stall
+if those collections are compacted, and a schematic can open with missing
+records. The distinction can be checked by comparing imports of small files
+with the same values and the two layouts. Scalar fields, including scalars
+with value zero, remain inline. The standalone library terminator is the
+unnamed `()`.
+
+PCB ASC places Connections between Components and Nets. The writer emits the
+section even when the board has no ratlines. Moving Connections behind Nets
+can detach pad-to-net links when PCB Layout loads the file. Compare re-exports
+of a board with connected pads and a trace while varying only that section's
+position. PCB ASC also emits CTC_Cells as a multiline section for an empty
+class-clearance matrix. Removing that section or writing `(CTC_Cells 0)` on
+one line can cause the editor to omit placements and nets on import.
+
 SCHEMATIC_VERSION
 Net.HiddenId requires output schema >=47; footprint Shape.PadId requires 48.
 Schema selection is info; nondefault omitted gated fields currently warn.

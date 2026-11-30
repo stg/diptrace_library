@@ -103,6 +103,11 @@ void board_resources() {
     const auto output = pcb::write_asc(design, {.diagnostics = Diagnostics{&report}});
     require(output.find(u"(Name 003") != std::u16string::npos && output.find(u"(CTC_Cells 2") != std::u16string::npos,
         "output regenerates the ASC layer spelling and the symmetric matrix");
+    const auto connections = output.find(u"\n  (Connections\n  )"), net_section = output.find(u"\n  (Nets\n");
+    require(net_section != std::u16string::npos && connections < net_section,
+        "PCB Layout needs the Connections section before Nets, even without ratlines");
+    require(pcb::write_asc(pcb::new_document()).find(u"\n  (CTC_Cells 0\n  )") != std::u16string::npos,
+        "PCB Layout needs the matrix section even when it is empty");
     const auto reopened = pcb::read_asc(output);
     const auto saved = reopened.root().child("Board"), saved_classes = saved.child("NetClasses");
     const auto saved_plane = saved.child("Layers").child("Layer", 1);

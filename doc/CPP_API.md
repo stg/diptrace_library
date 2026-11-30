@@ -151,12 +151,13 @@ Pass optional `ReadContext` and `WriteContext` settings for one call. A shared
 affected paths. Reuse it across reads and writes, or call `clear()` to start
 another batch. Check exceptions as well as notices when handling failed I/O.
 
-The paired examples exercise the same edits through C++ and the Python bindings.
-Build the C++ examples with `-DDIPTRACE_BUILD_EXAMPLES=ON`.
+The examples create a binary file, edit it and write the result as XML. Build
+the C++ examples with `-DDIPTRACE_BUILD_EXAMPLES=ON` and pass an output directory
+to the executable. See the [examples index](../examples/README.md).
 
 | Document | Edit | C++ | Python |
 | --- | --- | --- | --- |
-| Schematic | Rename a connector and its linked net | [Example](../examples/schematic/native_edit.cpp) | [Example](../examples/schematic/native_edit.py) |
-| PCB | Rename the net linked to a copper plane | [Example](../examples/pcb/native_edit.cpp) | [Example](../examples/pcb/native_edit.py) |
-| Component | Edit a multipart symbol and link a pin to a pad | [Example](../examples/component/native_edit.cpp) | [Example](../examples/component/native_edit.py) |
-| Pattern | Reorder pads and retain a drawing attachment | [Example](../examples/pattern/native_edit.cpp) | [Example](../examples/pattern/native_edit.py) |
+| Schematic | Rename a net through a connected pin | [Source](../examples/schematic/workflow.cpp) | [Walkthrough](../examples/schematic/README.md) |
+| PCB | Rename a net through a connected pad | [Source](../examples/pcb/workflow.cpp) | [Walkthrough](../examples/pcb/README.md) |
+| Component | Rename a pin and reorder its footprint pads | [Source](../examples/component/workflow.cpp) | [Walkthrough](../examples/component/README.md) |
+| Pattern | Change a pad width in millimetres | [Source](../examples/pattern/workflow.cpp) | [Walkthrough](../examples/pattern/README.md) |

@@ -218,7 +218,7 @@ void SchematicAscEncoder::paths(const Record& owner, std::string_view collection
         value(kind, actual, row);
         value(variable, expression, row);
     }
-    out.end();
+    out.end_section();
 }
 
 void SchematicAscEncoder::table_axis(const Record& owner, std::string_view kind, std::string_view name) {

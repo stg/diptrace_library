@@ -103,7 +103,7 @@ void AscFieldOutput::pad_terminals(const Record& owner) {
         out.end();
         out.end();
     }
-    out.end();
+    out.end_section();
 }
 
 void AscFieldOutput::mask_segments(const Record& owner) {
@@ -118,7 +118,7 @@ void AscFieldOutput::mask_segments(const Record& owner) {
                 out.end();
             }
         } else count(0);
-        out.end();
+        out.end_section();
     }
 }
 
@@ -154,7 +154,7 @@ void AscFieldOutput::categories(const Record& library) {
         }
         out.end();
     }
-    out.end();
+    out.end_section();
 }
 
 } // namespace diptrace::detail

@@ -287,7 +287,7 @@ void SchematicAscEncoder::classification_rows(const Record& owner, std::string_v
         for (const auto field_name : {"Type", "SubType", "TypeIndex", "SubTypeIndex"}) scalar(category.get(field_name), category);
         out.end();
     }
-    out.end();
+    out.end_section();
 }
 
 void SchematicAscEncoder::footprint(const Record& pattern, bool refresh, bool cached) {
@@ -364,7 +364,7 @@ void SchematicAscEncoder::footprint(const Record& pattern, bool refresh, bool ca
     const auto names = schematic_children(pattern, "PossibleNames", "PossibleName");
     begin("PossibleNames"); count(names.size());
     for (const auto& name : names) value("PossibleName", name.get("Name"), name);
-    out.end();
+    out.end_section();
     out.end();
 }
 

@@ -1,7 +1,7 @@
 """Inspect and edit the example design, including identity-based relationships."""
 import argparse
 
-from lib import RecordInit, read, schematic, write
+from lib import RecordInit, read, write
 
 
 def edit(design):
@@ -18,15 +18,10 @@ def edit(design):
     })
     part.child('UserFields').add('UserField', field)
 
-    nets = design.one('/Schematic/Nets')
-    alternate = nets.add('Net', schematic.new_net('ALTERNATE'))
     pin = part.one('Pins/Pin')
-    schematic.assign_net(pin, alternate)
-    member = alternate.one('Parts/pt')
-    replacement = part.child('Pins').add('Pin', schematic.new_pin())
-    replacement.update({'Number': 2, 'StringNumber': '2'})
-    member['Pin'] = replacement
-    alternate.move_to(nets, 'Net', 0)  # Membership still names this same net.
+    net = pin.target('Net')
+    net['Name'] = 'ALTERNATE'
+    assert net.one('Lines/Line').target('Endpoint1') == pin
 
     # Copy owned links and geometry; incoming users still refer to the original.
     shapes = design.one('/Schematic/Shapes')
@@ -36,9 +31,20 @@ def edit(design):
     return design
 
 
+def edit_file(source, output):
+    write(edit(read(source)), output)
+
+    # Check the saved relationship through the same file API a caller uses.
+    saved = read(output)
+    pin = saved.one('/Schematic/Components/Part[RefDes="J1"]/Pins/Pin')
+    net = pin.target('Net')
+    assert net['Name'] == 'ALTERNATE'
+    assert net.one('Lines/Line').target('Endpoint1') == pin
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('input', help='A file produced by examples.schematic.create')
     parser.add_argument('output')
     args = parser.parse_args()
-    write(edit(read(args.input)), args.output)
+    edit_file(args.input, args.output)

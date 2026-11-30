@@ -116,6 +116,8 @@ public:
     void begin(std::u16string_view name);
     void begin(std::string_view name, std::string_view prefix = {});
     void end();
+    // Close a section on its own line, including an empty counted collection.
+    void end_section();
     void text(std::u16string_view value);
     void symbol(std::u16string_view value);
     // A text position whose unquoted spelling may also look like a number.
@@ -131,6 +133,9 @@ public:
     void finish_stream();
 
 private:
+    enum class Content { empty, values, children };
+
+    void end(bool section);
     void append(std::u16string_view);
     void put(char16_t);
     void flush();
@@ -139,7 +144,7 @@ private:
     void indent(std::size_t depth);
     void ascii(std::string_view value);
     std::u16string output_;
-    std::vector<bool> children_;
+    std::vector<Content> contents_;
     std::ostream* stream_ = nullptr;
     Encoding encoding_ = Encoding::windows_1252;
     bool started_stream_ = false;

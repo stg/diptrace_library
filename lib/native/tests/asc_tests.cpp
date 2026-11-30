@@ -47,7 +47,8 @@ void stream_and_layout() {
     writer.begin(u"Child"); writer.text(text); writer.boolean(true); writer.boolean(false);
     writer.end(); writer.number(25, true); writer.symbol(u"Top.Cu"); writer.end();
     writer.begin(u"Next"); writer.end();
-    check(writer.finish() == u"(Root 12\n  (Child \"a\\b\n(c)\" \"Y\" \"N\")\n  25%\n  Top.Cu\n)\n(Next)\n");
+    writer.begin(u"Items"); writer.integer(0); writer.end_section();
+    check(writer.finish() == u"(Root 12\n  (Child \"a\\b\n(c)\" \"Y\" \"N\")\n  25%\n  Top.Cu\n)\n(Next\n)\n(Items 0\n)\n");
     const std::u16string unusual{u'\0', char16_t(0xd800), char16_t(0xd83d), char16_t(0xde00)};
     Writer strings; strings.begin(u"Text"); strings.text(unusual); strings.end();
     Reader unicode(strings.finish()); unicode.begin(u"Text");
@@ -123,7 +124,7 @@ void malformed_and_libraries() {
     rejects<std::invalid_argument>([&] { writer.number(std::numeric_limits<double>::infinity()); });
     rejects<std::invalid_argument>([&] { writer.number(std::numeric_limits<double>::quiet_NaN()); });
     writer.end(); writer.library_end();
-    check(writer.finish() == u"(A)\n()\n");
+    check(writer.finish() == u"(A\n)\n()\n");
     rejects<std::logic_error>([&] { writer.library_end(); });
     rejects<std::logic_error>([&] { writer.begin(u"TooLate"); });
 
