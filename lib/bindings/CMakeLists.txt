@@ -10,6 +10,13 @@ endif()
 
 nanobind_add_module(_diptrace_native module.cpp)
 target_compile_features(_diptrace_native PRIVATE cxx_std_20)
+if(MINGW AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU"
+        AND CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 16
+        AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 17)
+    # GCC 16 MinGW can leave std::string's move constructor undefined under
+    # C++20 with nanobind's size optimization. See GCC PR 125359.
+    target_compile_options(_diptrace_native PRIVATE -fno-declone-ctor-dtor)
+endif()
 target_link_libraries(_diptrace_native PRIVATE diptrace::core)
 if(TARGET diptrace::fonts)
     target_link_libraries(_diptrace_native PRIVATE diptrace::fonts)
