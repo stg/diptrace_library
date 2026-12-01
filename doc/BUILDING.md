@@ -67,9 +67,11 @@ dependencies with [auditwheel](https://github.com/pypa/auditwheel).
 The macOS configuration targets Xcode 26 and macOS 26. Run
 `export MACOSX_DEPLOYMENT_TARGET=26.0` before building the wheel or the C++ SDK.
 Apple's libc++ provides the floating-point parser used by the core starting
-with macOS 26. The [macOS workflow](../.github/workflows/native-core.yml)
-shows how to build the font dependencies statically. macOS runtime verification
-is pending. [libc++ availability declarations](https://github.com/llvm/llvm-project/blob/main/libcxx/include/__configuration/availability.h)
+with macOS 26. [libc++ availability declarations](https://github.com/llvm/llvm-project/blob/main/libcxx/include/__configuration/availability.h)
+
+The Native core workflow builds the static font dependencies and checks the
+installed C++ packages and CPython wheel on macOS 26 ARM64.
+[Native core workflow](../.github/workflows/native-core.yml)
 
 ### Windows
 
