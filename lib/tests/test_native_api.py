@@ -8,10 +8,10 @@ from unittest.mock import Mock, patch
 import warnings
 
 
-@unittest.skipUnless(find_spec('lib._diptrace_native') is not None, 'native extension is not built')
+@unittest.skipUnless(find_spec('diptracelib._diptrace_native') is not None, 'native extension is not built')
 class NativeApiTests(unittest.TestCase):
     def test_catalogue_lists_calculated_and_assignable_views(self):
-        from lib import native_api as api
+        from diptracelib import native_api as api
 
         schema = api.schematic.schematic_schema()
         net = {field.name: field.writable for field in schema.computed_fields('Net')}
@@ -21,7 +21,7 @@ class NativeApiTests(unittest.TestCase):
         self.assertEqual(schema.reference_targets('DesignCacheLink', 'Slot'), ['LibrarySlot'])
 
     def test_export_warnings_follow_python_filters_before_publication(self):
-        from lib import native_api as api
+        from diptracelib import native_api as api
 
         design = api.new_schematic()
         settings = api.ExportContext(version=999, allow_earlier_version=True)
@@ -52,7 +52,7 @@ class NativeApiTests(unittest.TestCase):
                 self.assertEqual(path.read_bytes(), data)
 
     def test_registered_file_adapters_extend_the_native_api(self):
-        from lib import native_api as api
+        from diptracelib import native_api as api
 
         design = api.new_schematic()
         reader = Mock(return_value=design)
@@ -89,7 +89,7 @@ class NativeApiTests(unittest.TestCase):
                              [('native-test', 'extension test')])
 
     def test_unresolved_selector_can_be_inspected_and_retargeted(self):
-        from lib import native_api as api
+        from diptracelib import native_api as api
 
         design = api.schematic.new_document()
         net = design.one('/Schematic/Nets').add('Net', api.schematic.new_net('Clock'))
@@ -113,7 +113,7 @@ class NativeApiTests(unittest.TestCase):
         design.validate()
 
     def test_unit_view_authoring_and_references_use_the_current_model(self):
-        from lib import native_api as api
+        from diptracelib import native_api as api
 
         design = api.schematic.new_document().in_units('mm')
         sheet = design.one('/Schematic/Pages/Page')
@@ -144,7 +144,7 @@ class NativeApiTests(unittest.TestCase):
         design.validate()
 
     def test_compiled_schema_describes_uninstantiated_route_points(self):
-        from lib import native_api as api
+        from diptracelib import native_api as api
 
         design = api.schematic.new_document()
         schema = design.in_units('mm').schema
@@ -163,7 +163,7 @@ class NativeApiTests(unittest.TestCase):
         self.assertEqual(api.schematic_schema().record_types(), schema.record_types())
 
     def test_family_schema_queries_and_shared_footprint_factories(self):
-        from lib import native_api as api
+        from diptracelib import native_api as api
 
         for name in ('schematic', 'pcb', 'component', 'pattern'):
             with self.subTest(family=name):
@@ -185,7 +185,7 @@ class NativeApiTests(unittest.TestCase):
         design.validate()
 
     def test_geometry_helpers_use_the_current_native_records(self):
-        from lib import native_api as api
+        from diptracelib import native_api as api
 
         bounds = api.Bounds.from_points(point for point in ((2, -1), (-2, 1)))
         self.assertEqual(bounds, api.Bounds(-2, -1, 2, 1))
@@ -214,7 +214,7 @@ class NativeApiTests(unittest.TestCase):
         self.assertEqual(api.symbol_bounds(symbol.in_units('mm')), api.Bounds(1, -2, 1, -2))
 
     def test_coalesce_routes_with_and_without_a_unit_view(self):
-        from lib import native_api as api
+        from diptracelib import native_api as api
 
         for unit in (None, 'mm'):
             with self.subTest(unit=unit):
@@ -239,7 +239,7 @@ class NativeApiTests(unittest.TestCase):
                 document.validate()
 
     def test_document_and_family_io_share_the_native_model(self):
-        from lib import native_api as api
+        from diptracelib import native_api as api
 
         def text_records(document):
             return tuple((node.path, node.values) for node in document.root.walk() if node.kind != 'UID32')
@@ -276,7 +276,7 @@ class NativeApiTests(unittest.TestCase):
                         self.assertFalse(any(notice.severity == 'error' for notice in report.notices))
 
     def test_project_is_detached_and_takes_the_native_export_context(self):
-        from lib import native_api as api
+        from diptracelib import native_api as api
 
         design = api.pattern.new_library()
         footprint = design.one('/Library/Patterns').add('Pattern', api.pattern.new_pattern('\u03a9 footprint'))
@@ -293,7 +293,7 @@ class NativeApiTests(unittest.TestCase):
         self.assertEqual((notice.severity, notice.operation, notice.label), ('error', 'export', 'footprint'))
 
     def test_decoded_text_keeps_unicode_in_the_native_model(self):
-        from lib import native_api as api
+        from diptracelib import native_api as api
 
         name = 'Control \u03a9'
         design = api.schematic.new_document(name)
@@ -306,7 +306,7 @@ class NativeApiTests(unittest.TestCase):
                 self.assertEqual(api.parse_source(content).metadata['source_format'], api.input_identity(content).format)
 
     def test_unit_defaults_and_clone_apply_to_new_views_only(self):
-        from lib import native_api as api
+        from diptracelib import native_api as api
 
         design = api.schematic.new_document()
         with api.using_units('inch'):
@@ -321,7 +321,7 @@ class NativeApiTests(unittest.TestCase):
         self.assertEqual(api.parse(copy.to_dch_bytes()).one('/Schematic/Pages/Page')['Name'], 'Edited copy')
 
     def test_source_scope_errors_include_family_and_format(self):
-        from lib import native_api as api
+        from diptracelib import native_api as api
 
         report = api.ConversionReport()
         raw = api.pcb.new_document().to_dipxml_bytes()

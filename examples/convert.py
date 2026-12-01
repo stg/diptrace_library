@@ -1,7 +1,7 @@
 """Convert a schematic, board, component library or pattern library."""
 import argparse
 
-from lib import ConversionReport, read, write
+from diptracelib import ConversionReport, read, write
 
 
 def convert(source, target, *, version=None):

@@ -8,7 +8,7 @@ import sys
 from tempfile import TemporaryDirectory
 import unittest
 
-from lib import ConversionReport, new_schematic
+from diptracelib import ConversionReport, new_schematic
 from apps.common.tests.design_cases import add_schematic_part
 from apps.diptrace_bom.build_bom import build_bom, group_bom, main
 from apps.common.components import Component

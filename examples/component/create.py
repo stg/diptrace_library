@@ -1,7 +1,7 @@
 """Build a logical component with explicit symbol-pin and physical-pad links."""
 import argparse
 
-from lib import component, write
+from diptracelib import component, write
 
 
 def build():

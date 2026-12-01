@@ -1,7 +1,7 @@
 """Create component, pin, net and drawing data without a template file."""
 import argparse
 
-from lib import RecordInit, schematic, write
+from diptracelib import RecordInit, schematic, write
 
 
 def build():

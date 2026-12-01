@@ -15,7 +15,7 @@ every record and field. Consult the README support tables or
 ## Read, inspect and convert
 
 ```python
-from lib import read, write
+from diptracelib import read, write
 
 library = read("parts.lib")
 for pattern in library.select("/Library/Patterns/Pattern"):
@@ -100,8 +100,8 @@ pattern have their own scope.
 ## Construct a small library
 
 ```python
-from lib.pattern import new_library, new_pattern, new_pad
-from lib import write
+from diptracelib.pattern import new_library, new_pattern, new_pad
+from diptracelib import write
 
 library = new_library("Example footprints")
 pattern = library.one("/Library/Patterns").append(new_pattern("Two pads"))
@@ -157,8 +157,8 @@ text-layout services and ASC receiver conventions. ASC byte encoding is an I/O
 option; XML output is UTF-8.
 
 ```python
-from lib import ConversionReport, write
-from lib.pattern import ExportContext
+from diptracelib import ConversionReport, write
+from diptracelib.pattern import ExportContext
 
 report = ConversionReport()
 write(library, "parts.libxml", context=ExportContext(units="mm"), report=report)

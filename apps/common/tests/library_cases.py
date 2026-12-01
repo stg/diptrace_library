@@ -8,7 +8,7 @@ FAMILIES = (('pattern', 'lib', 'libxml'), ('component', 'eli', 'elixml'))
 
 
 def example(family):
-    api = import_module(f'lib.{family}')
+    api = import_module(f'diptracelib.{family}')
     document = api.new_library('Examples')
     if family == 'pattern':
         pattern = add_item(document.one('/Library/Patterns'), 'Pattern', api.new_pattern('Example'))

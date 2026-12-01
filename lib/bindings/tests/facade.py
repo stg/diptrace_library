@@ -14,14 +14,16 @@ import unittest
 
 def check_installation(stage, repository):
     sys.path.insert(0, str(stage))
-    import lib
-    from lib import _diptrace_native
+    import diptracelib as lib
+    from diptracelib import _diptrace_native
 
-    package = stage / 'lib'
+    package = stage / 'diptracelib'
     if (Path(lib.__file__).resolve().parent != package
             or Path(_diptrace_native.__file__).resolve().parent != package
             or lib.Document is not _diptrace_native.Document
-            or find_spec('lib.common.model') is not None):
+            or find_spec('diptracelib.common.model') is not None
+            or find_spec('diptracelib.apps.diptrace_convert.convert') is None
+            or (stage / 'lib').exists() or (stage / 'apps').exists()):
         raise RuntimeError('the test requires the installed native public API')
 
     test = Path(shutil.copy(repository / 'lib/tests/test_native_api.py', stage))

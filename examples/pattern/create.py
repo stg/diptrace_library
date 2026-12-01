@@ -1,7 +1,7 @@
 """Build an editable footprint library without a template file."""
 import argparse
 
-from lib import pattern, write
+from diptracelib import pattern, write
 
 
 def build():

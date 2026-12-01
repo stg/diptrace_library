@@ -4,8 +4,8 @@ Convert a design by recognizing its input content and selecting the output forma
 from its extension:
 
 ```sh
-python -m apps.diptrace_convert input.dch output.dchxml
-python -m apps.diptrace_convert input.dchxml output.dch --version 52
+diptrace-convert input.dch output.dchxml
+diptrace-convert input.dchxml output.dch --version 52
 ```
 
 Inputs need no particular extension: a DipTrace XML export named `input.xml`
@@ -20,7 +20,7 @@ pattern libraries. Conversion stays within the input document's family.
 For example, convert a component library to XML for an older supported release:
 
 ```sh
-python -m apps.diptrace_convert parts.eli parts.elixml --version 4.3.0.5
+diptrace-convert parts.eli parts.elixml --version 4.3.0.5
 ```
 
 `--version` selects the destination version using the adapter's own selector:

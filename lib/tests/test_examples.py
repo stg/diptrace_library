@@ -6,7 +6,7 @@ from runpy import run_path
 from tempfile import TemporaryDirectory
 import unittest
 
-from lib import ConversionReport, Document, parse, read, serialize, write
+from diptracelib import ConversionReport, Document, parse, read, serialize, write
 
 
 def workflow(family, script, operation):

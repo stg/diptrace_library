@@ -411,7 +411,7 @@ LengthUnit view_unit(std::optional<std::string_view> name) {
     if (name) return length_unit(*name);
     // The preferred unit belongs to the Python execution context. The core
     // still uses canonical lengths, and standalone bindings default to mm.
-    const auto package_name = nb::str("lib.common.measurements");
+    const auto package_name = nb::str("diptracelib.common.measurements");
     if (auto* package = PyImport_GetModule(package_name.ptr())) {
         const auto preference = nb::steal<nb::object>(package).attr("get_default_units")();
         return length_unit(nb::cast<std::string>(preference));

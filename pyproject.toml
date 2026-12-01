@@ -3,39 +3,30 @@ requires = ["scikit-build-core>=0.11", "nanobind>=3.1"]
 build-backend = "scikit_build_core.build"
 
 [project]
-name = "diptrace-library"
-version = "0.1.0a1"
+name = "diptracelib"
+version = "0.1.0"
 description = "A library for reading, editing, and converting DipTrace designs"
 readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"
 license-files = ["LICENSE", "licenses/*.txt"]
 classifiers = [
-    "Development Status :: 3 - Alpha",
     "Programming Language :: C++",
     "Programming Language :: Python :: 3",
 ]
 
 [project.scripts]
-diptrace-convert = "apps.diptrace_convert.convert:main"
-diptrace-check = "apps.diptrace_check.check:main"
-diptrace-bom = "apps.diptrace_bom.build_bom:main"
-diptrace-db = "apps.diptrace_db.build_db:main"
-git-diptrace = "apps.diptrace_git.__main__:main"
+diptrace-convert = "diptracelib.apps.diptrace_convert.convert:main"
+diptrace-check = "diptracelib.apps.diptrace_check.check:main"
+diptrace-bom = "diptracelib.apps.diptrace_bom.build_bom:main"
+diptrace-db = "diptracelib.apps.diptrace_db.build_db:main"
+git-diptrace = "diptracelib.apps.diptrace_git.__main__:main"
 
 [tool.scikit-build]
 cmake.version = ">=3.20"
 sdist.exclude = ["lib/deprecated/**"]
 install.components = ["PythonNative"]
-wheel.packages = ["apps"]
-wheel.exclude = [
-    "lib/bindings/**",
-    "lib/native/**",
-    "lib/deprecated/**",
-    "lib/**/tests/**",
-    "apps/**/tests/**",
-    "**/__pycache__/**",
-]
+wheel.packages = []
 
 [tool.scikit-build.cmake.define]
 BUILD_TESTING = "OFF"

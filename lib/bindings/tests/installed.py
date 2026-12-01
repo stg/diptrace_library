@@ -6,11 +6,11 @@ import sys
 import tempfile
 
 sys.path.insert(0, sys.argv[1])
-from lib import ConversionNotice, ConversionReport, native_api as api
-from lib import _diptrace_native
+from diptracelib import ConversionNotice, ConversionReport, native_api as api
+from diptracelib import _diptrace_native
 
 
-assert Path(_diptrace_native.__file__).resolve().is_relative_to(Path(sys.argv[1]).resolve())
+assert Path(_diptrace_native.__file__).resolve().parent == Path(sys.argv[1]).resolve() / 'diptracelib'
 assert api.split_refdes('R0') == api.split_refdes('R') == ('R', 0)
 assert api.split_refdes('R1-X003') == ('R1-X', 3)
 document = api.schematic.new_schematic('Clock')

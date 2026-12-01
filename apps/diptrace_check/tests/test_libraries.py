@@ -6,7 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-import lib
+import diptracelib as lib
 from apps.common.tests.library_cases import FAMILIES, example
 from apps.diptrace_check.check import check_file, main
 from apps.diptrace_check.reference import Reference, source_document, source_rows, source_snapshot

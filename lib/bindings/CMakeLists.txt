@@ -16,7 +16,7 @@ if(TARGET diptrace::fonts)
     target_compile_definitions(_diptrace_native PRIVATE DIPTRACE_BINDING_FONTS)
 endif()
 set_target_properties(_diptrace_native PROPERTIES CXX_EXTENSIONS OFF)
-install(TARGETS _diptrace_native DESTINATION lib COMPONENT Python)
+install(TARGETS _diptrace_native DESTINATION diptracelib COMPONENT Python)
 include(PythonPackage.cmake)
 
 if(BUILD_TESTING)

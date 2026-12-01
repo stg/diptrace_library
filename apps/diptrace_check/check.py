@@ -4,9 +4,9 @@ from decimal import Decimal, InvalidOperation
 import json
 from pathlib import Path
 
-import lib
-from apps.common.cli import Console, PROCESSING_ERRORS, add_report_argument, version_argument
-from apps.common.paths import require_distinct_paths
+import diptracelib as lib
+from ..common.cli import Console, PROCESSING_ERRORS, add_report_argument, version_argument
+from ..common.paths import require_distinct_paths
 from .comparison import compare, snapshot
 from .reference import Reference
 

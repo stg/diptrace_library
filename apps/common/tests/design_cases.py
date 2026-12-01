@@ -1,7 +1,7 @@
 """Create small application fixtures with either public model during migration."""
 
-import lib
-from lib import pcb, schematic
+import diptracelib as lib
+from diptracelib import pcb, schematic
 
 
 def add_item(parent, kind, draft):
@@ -20,12 +20,7 @@ def add_schematic_part(document, name, reference):
 
 
 def pcb_layout():
-    if hasattr(lib, 'RecordInit'):
-        document = pcb.new_document()
-        components = document.one('/Board/Components')
-        components.add('Component', pcb.new_component('Connector', 'J1'))
-        return document
-    # The former DIP writer requires detailed explicit configuration.
-    from lib.pcb.tests.test_dip_output import configured_document
-
-    return configured_document()
+    document = pcb.new_document()
+    components = document.one('/Board/Components')
+    components.add('Component', pcb.new_component('Connector', 'J1'))
+    return document

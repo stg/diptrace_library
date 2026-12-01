@@ -241,14 +241,15 @@ deciding whether the library is suitable for your work and verifying the files
 you produce with it. The library is provided without warranty; see the
 [license](LICENSE) for the full terms.
 
-## Requirements
+## Install
 
-The wheel requires **CPython 3.12 or newer**. I have tested native wheels on
-Windows and GNU Linux with CPython 3.12. The Git companion also requires Git
-installed and available on `PATH`. The build guide covers
-[installing a wheel](doc/BUILDING.md#install-a-python-wheel),
-[building a wheel from source](doc/BUILDING.md#build-a-python-wheel) and
-[building the standalone C++ library](doc/BUILDING.md#build-the-c-library).
+The Python package and its import name are both `diptracelib`. Once the first
+release is published, install it into your project with
+`python -m pip install diptracelib`. If you just want the command-line tools,
+use `pipx install diptracelib`. The Git companion also needs Git on `PATH`.
+
+The [build guide](doc/BUILDING.md) covers the wheel platforms, installing a
+downloaded wheel, building from a checkout and using the standalone C++ library.
 
 Builds with system-font support are based in part on the work of the FreeType Team.
 

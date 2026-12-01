@@ -1,7 +1,7 @@
 """Rename a symbol pin and reorder its footprint pads."""
 import argparse
 
-from lib import component
+from diptracelib import component
 
 
 def edit(library):

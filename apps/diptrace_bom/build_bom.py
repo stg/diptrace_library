@@ -6,10 +6,10 @@ import csv
 from pathlib import Path
 import re
 
-import lib
-from apps.common.components import Component, Signature, physical_components
-from apps.common.cli import Console, PROCESSING_ERRORS, add_report_argument
-from apps.common.paths import require_distinct_paths
+import diptracelib as lib
+from ..common.components import Component, Signature, physical_components
+from ..common.cli import Console, PROCESSING_ERRORS, add_report_argument
+from ..common.paths import require_distinct_paths
 
 CSV_FIELDS = ("RefDes", "Name", "Value", "Pattern")
 NUMBER_RUN = re.compile(r"([0-9]+)")

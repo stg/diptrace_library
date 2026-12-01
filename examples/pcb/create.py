@@ -1,7 +1,7 @@
 """Create component, pad, net and explicit trace data without a template file."""
 import argparse
 
-from lib import RecordInit, pcb, write
+from diptracelib import RecordInit, pcb, write
 
 
 def build():

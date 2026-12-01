@@ -3,11 +3,11 @@ import gc
 from dataclasses import dataclass
 from pathlib import Path
 
-import lib
-from lib.common import xml
-from lib.common.source_tree import SourceElement
-from lib.source_syntax import load_text_source
-from apps.common.cli import PROCESSING_ERRORS
+import diptracelib as lib
+from diptracelib.common import xml
+from diptracelib.common.source_tree import SourceElement
+from diptracelib.source_syntax import load_text_source
+from ..common.cli import PROCESSING_ERRORS
 from .comparison import compare, compare_ordered, snapshot
 
 

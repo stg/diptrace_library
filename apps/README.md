@@ -7,8 +7,7 @@ These tools show a few uses of the library rather than its full API.
 
 [Install the Python wheel](../doc/BUILDING.md#install-a-python-wheel) to use
 `diptrace-convert`, `diptrace-check`, `diptrace-bom`, `diptrace-db` and
-`git-diptrace`. You can also run the commands below from a checkout with the
-native extension built.
+`git-diptrace`.
 
 ## Designs in Git
 
@@ -17,7 +16,7 @@ and rebuilds native working files from checked-out revisions. Unchanged text
 leaves the original binary untouched.
 
 ```sh
-python -m apps.diptrace_git --repo /path/to/project init
+git-diptrace --repo /path/to/project init
 ```
 
 The [Git companion guide](diptrace_git/README.md) covers setup, enable/disable
@@ -31,8 +30,8 @@ four document families. See
 [conversion options](diptrace_convert/README.md).
 
 ```sh
-python -m apps.diptrace_convert input.dch output.dchxml
-python -m apps.diptrace_convert input.dchxml output.dch --version 52
+diptrace-convert input.dch output.dchxml
+diptrace-convert input.dchxml output.dch --version 52
 ```
 
 ## Check the library with your designs
@@ -44,7 +43,7 @@ too. Your originals stay untouched; the app does not run DipTrace. Use it to
 assess the library with your own designs and find cases that need better support.
 
 ```sh
-python -m apps.diptrace_check design.dip --json check.json
+diptrace-check design.dip --json check.json
 ```
 
 If a check fails or something looks wrong, please
@@ -58,8 +57,8 @@ explains the different checks and how to read the results.
 a scan directory; subsequent runs reuse it and skip unchanged files.
 
 ```sh
-python -m apps.diptrace_db.build_db --root inputs
-python -m apps.diptrace_db.build_db
+diptrace-db --root inputs
+diptrace-db
 ```
 
 The default output is in your Documents folder. See [database options and saved
@@ -71,7 +70,7 @@ data](diptrace_db/README.md).
 CSV, accepting the library's supported schematic inputs. See [BOM details](diptrace_bom/README.md).
 
 ```sh
-python -m apps.diptrace_bom.build_bom input.dch output.csv
+diptrace-bom input.dch output.csv
 ```
 
 ## Command output

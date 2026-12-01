@@ -6,9 +6,17 @@ to it through CMake. The C++ build runs without Python.
 
 ## Install a Python wheel
 
+Once the first release is published, install the package in your Python
+environment with `python -m pip install diptracelib`. The Python import name is
+`diptracelib`. For the command-line tools alone, use `pipx install diptracelib`.
+
+The release matrix targets CPython 3.12–3.14 on Windows x64, Linux x86-64
+with glibc 2.28 or newer, and macOS 26 on Apple Silicon.
+[GitHub Releases](https://github.com/stg/diptrace_library/releases)
+
 Use CPython 3.12 or later and a `.whl` file that matches your Python version,
-operating system and CPU architecture. If you have a source checkout, follow
-the [wheel build steps](#build-a-python-wheel) first.
+operating system and CPU architecture if you are installing a downloaded wheel.
+To build a wheel from a source checkout, follow the [wheel build steps](#build-a-python-wheel).
 
 From a project directory outside the source checkout, create a virtual
 environment with the interpreter that will run your scripts. Substitute
@@ -23,7 +31,7 @@ On Linux or macOS, run these commands.
 
 ```sh
 .venv/bin/python -m pip install "/path/to/your-wheel.whl"
-.venv/bin/python -c "import lib; print(lib.Document.__module__)"
+.venv/bin/python -c "import diptracelib; print(diptracelib.Document.__module__)"
 .venv/bin/diptrace-convert --help
 ```
 
@@ -31,11 +39,11 @@ On Windows, use PowerShell.
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install "C:\path\to\your-wheel.whl"
-.\.venv\Scripts\python.exe -c "import lib; print(lib.Document.__module__)"
+.\.venv\Scripts\python.exe -c "import diptracelib; print(diptracelib.Document.__module__)"
 .\.venv\Scripts\diptrace-convert.exe --help
 ```
 
-The import prints `lib._diptrace_native`. Continue with
+The import prints `diptracelib._diptrace_native`. Continue with
 [Getting Started](GETTING_STARTED.md) or the [command-line apps](../apps/README.md).
 
 ## Build a Python wheel

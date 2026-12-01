@@ -173,7 +173,7 @@ Each DisableTopMask/DisableBottomMask/DisableTopPaste/DisableBottomPaste propert
 holds one integer mode, rather than an old boolean/state tuple. See the capability
 register for the mask and paste mode names and compatibility projections.
 
-  from lib import read
+  from diptracelib import read
 
   document = read('input.dch')
   part = document.one('/Schematic/Components/Part[RefDes="R1"]')
@@ -270,8 +270,8 @@ defaults: mm, vector text, font size 2, grid snap enabled and fallback line widt
 in the exported view. ASC units select display units; XML units also determine
 serialized physical lengths. The author's model remains unchanged.
 
-  from lib import AscExportContext, DchXmlExportContext, ExportReport
-  from lib.schematic.layout.markings import MarkingStyle
+  from diptracelib import AscExportContext, DchXmlExportContext, ExportReport
+  from diptracelib.schematic.layout.markings import MarkingStyle
 
   style = MarkingStyle(vector=True, font_size=2)
   asc_context = AscExportContext(units='mm', project_dir='', grid_snap=True,
@@ -307,7 +307,7 @@ ConversionReport works with read(), parse(), parse_dch(), source-view readers
 and as_schematic(), and with every export. ImportReport and ExportReport are
 compatible aliases for that same type. One report can cover a whole conversion:
 
-  from lib import ConversionReport, read
+  from diptracelib import ConversionReport, read
   report = ConversionReport()
   design = read('design.dch', report=report)
   design.save_dchxml('design.dchxml', report=report)
@@ -350,7 +350,7 @@ routing and copper-pour recalculation belong to later layers.
 
 Format/version support
 ----------------------
-from lib import format_capabilities
+from diptracelib import format_capabilities
 capabilities = format_capabilities('dch')  # Leading dots and case are normalized.
 
 FormatCapabilities is immutable. It exposes format, family, read_versions,

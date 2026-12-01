@@ -30,10 +30,10 @@ def schematic(api):
     return design
 
 
-@unittest.skipUnless(find_spec('lib._diptrace_native') is not None, 'native extension is not built')
+@unittest.skipUnless(find_spec('diptracelib._diptrace_native') is not None, 'native extension is not built')
 class NativeAppsTests(unittest.TestCase):
     def test_converter_resolves_json_units_on_the_selected_adapter(self):
-        from lib import native_api as api
+        from diptracelib import native_api as api
 
         families = ((schematic(api), 'dch', 'dchxml'), (api.pcb.new_document(), 'dip', 'dipxml'),
                     (api.component.new_library(), 'eli', 'elixml'), (api.pattern.new_library(), 'lib', 'libxml'))
@@ -52,7 +52,7 @@ class NativeAppsTests(unittest.TestCase):
                     self.assertEqual(source.read_bytes(), before)
 
     def test_bom_and_usage_database_share_native_component_facts(self):
-        from lib import native_api as api
+        from diptracelib import native_api as api
 
         with TemporaryDirectory(dir=Path(__file__).parent) as directory:
             root = Path(directory).resolve()
@@ -73,7 +73,7 @@ class NativeAppsTests(unittest.TestCase):
             self.assertEqual(source.read_bytes(), before)
 
     def test_git_sync_reopens_all_families_with_both_companion_formats(self):
-        from lib import native_api as api
+        from diptracelib import native_api as api
 
         families = ((schematic(api), 'dch'), (api.pcb.new_document(), 'dip'),
                     (api.component.new_library(), 'eli'), (api.pattern.new_library(), 'lib'))

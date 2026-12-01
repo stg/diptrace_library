@@ -35,10 +35,10 @@ both copies to be edited independently would make it unclear which design to kee
 
 ## Setup and selection
 
-Run this once from the library checkout, supplying your project's Git directory:
+Run this once after installing the wheel, supplying your project's Git directory.
 
 ```sh
-python -m apps.diptrace_git --repo /path/to/project init
+git-diptrace --repo /path/to/project init
 ```
 
 Then, from that project:

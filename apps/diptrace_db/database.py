@@ -7,8 +7,8 @@ from dataclasses import asdict, dataclass
 import json
 from pathlib import Path
 
-from apps.common.components import Signature
-from lib import ConversionNotice
+from ..common.components import Signature
+from diptracelib import ConversionNotice
 
 DATABASE_VERSION = 2
 

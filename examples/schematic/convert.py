@@ -2,7 +2,7 @@
 import argparse
 from pathlib import Path
 
-from lib import ConversionReport, export_context, read, write
+from diptracelib import ConversionReport, export_context, read, write
 
 
 def convert(source, destination, *, version=None, units=None):

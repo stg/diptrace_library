@@ -8,7 +8,7 @@ import sys
 from tempfile import TemporaryDirectory
 import unittest
 
-from lib import ConversionReport, UnsupportedFileError, export_context, format_capabilities, new_schematic, parse, read, serialize
+from diptracelib import ConversionReport, UnsupportedFileError, export_context, format_capabilities, new_schematic, parse, read, serialize
 from apps.common.tests.design_cases import add_schematic_part
 from apps.diptrace_convert.convert import convert, main
 from apps.diptrace_convert.context import load_context

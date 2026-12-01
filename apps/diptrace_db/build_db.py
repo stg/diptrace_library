@@ -8,9 +8,9 @@ import json
 import os
 from pathlib import Path
 
-import lib
-from apps.common.components import physical_components
-from apps.common.cli import Console, PROCESSING_ERRORS, add_report_argument
+import diptracelib as lib
+from ..common.components import physical_components
+from ..common.cli import Console, PROCESSING_ERRORS, add_report_argument
 from .database import (
     FileComponents, FileStamp, assemble_database, cached_files, read_database,
 )

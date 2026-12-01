@@ -14,8 +14,8 @@ from ..files import Stamp, json_bytes
 from ..locking import internal_commands
 from ..setup import change_selection, install, uninstall
 from ..sync import candidates, synchronize
-import lib
-from lib import ConversionNotice
+import diptracelib as lib
+from diptracelib import ConversionNotice
 from apps.common.tests.design_cases import add_item
 
 
@@ -269,8 +269,8 @@ class InstallationTests(unittest.TestCase):
                     self.assertFalse((self.root / (source.name + '.git.json')).exists())
 
     def test_library_xml_export_and_rebuild_use_their_own_version_selectors(self):
-        from lib.component import new_library as components, new_component
-        from lib.pattern import new_library as patterns, new_pattern
+        from diptracelib.component import new_library as components, new_component
+        from diptracelib.pattern import new_library as patterns, new_pattern
 
         self.binary.unlink()
         for native, version, factory, collection, item in (
@@ -298,8 +298,8 @@ class InstallationTests(unittest.TestCase):
                 self.assertEqual(rebuilt.one(collection + '/*')['Name'], 'Example')
 
     def pcb_git_workflow(self, text_format):
-        from lib import ConversionReport, input_identity, read, serialize
-        from lib.pcb import new_document, new_component
+        from diptracelib import ConversionReport, input_identity, read, serialize
+        from diptracelib.pcb import new_document, new_component
 
         # Each test owns a disposable repository. Replace its schematic fixture
         # with a board whose older output version must survive reconstruction.

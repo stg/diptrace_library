@@ -23,7 +23,7 @@ try:
 except ModuleNotFoundError as error:
     if error.name != f'{__package__}._diptrace_native':
         raise
-    raise ImportError('Build and install the DipTrace native extension before importing lib. See doc/NATIVE_DEVELOPMENT.md.') from error
+    raise ImportError('Install the diptracelib wheel before importing the Python API. See doc/BUILDING.md.') from error
 
 
 AscEncoding = _native.AscEncoding

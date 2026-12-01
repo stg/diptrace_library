@@ -8,8 +8,8 @@ import subprocess
 import sys
 import time
 
-from lib import ConversionReport
-from apps.common.cli import Console, PROCESSING_ERRORS, add_report_argument
+from diptracelib import ConversionReport
+from ..common.cli import Console, PROCESSING_ERRORS, add_report_argument
 from .config import CONFIG, FAMILIES, ConfigurationError, load_config
 from .files import read_json
 from .git import Repository

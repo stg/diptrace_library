@@ -6,7 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from lib import ConversionReport, document_family, export_context, read, serialize
+from diptracelib import ConversionReport, document_family, export_context, read, serialize
 from apps.common.components import physical_components
 from apps.common.tests.design_cases import pcb_layout
 from apps.diptrace_convert.context import load_context

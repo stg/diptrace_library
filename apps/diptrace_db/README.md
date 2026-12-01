@@ -5,8 +5,8 @@ Only enabled physical components with a reference designator are included.
 Authored names are preserved.
 
 ```sh
-python -m apps.diptrace_db.build_db --root path/to/designs
-python -m apps.diptrace_db.build_db
+diptrace-db --root path/to/designs
+diptrace-db
 ```
 
 The first run requires `--root`. Later runs reuse the directory saved in the

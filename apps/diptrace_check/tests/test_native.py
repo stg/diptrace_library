@@ -7,10 +7,10 @@ import unittest
 from apps.diptrace_check.check import check_file
 
 
-@unittest.skipUnless(find_spec('lib._diptrace_native') is not None, 'native extension is not built')
+@unittest.skipUnless(find_spec('diptracelib._diptrace_native') is not None, 'native extension is not built')
 class NativeCheckTests(unittest.TestCase):
     def test_all_families_compare_native_reopens_and_supplied_exports(self):
-        from lib import native_api as api
+        from diptracelib import native_api as api
 
         schematic = api.schematic.new_schematic('Control')
         schematic.one('/Schematic/Nets').add('Net', api.schematic.new_net('GND'))

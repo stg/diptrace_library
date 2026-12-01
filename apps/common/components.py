@@ -2,7 +2,7 @@
 from collections.abc import Iterator
 from dataclasses import dataclass
 
-import lib
+import diptracelib as lib
 
 Signature = tuple[str, str, str]
 

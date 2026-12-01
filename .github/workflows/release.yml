@@ -1,0 +1,147 @@
+name: Release wheels
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [master]
+    paths:
+      - .github/workflows/release.yml
+      - .github/scripts/**
+      - pyproject.toml
+      - lib/bindings/**
+      - lib/python/**
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  wheels:
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [ubuntu-latest, windows-latest, macos-26]
+        python: ['3.12', '3.13', '3.14']
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        if: runner.os != 'Linux'
+        with:
+          python-version: ${{ matrix.python }}
+          architecture: ${{ runner.os == 'Windows' && 'x64' || 'arm64' }}
+      - uses: msys2/setup-msys2@v2
+        if: runner.os == 'Windows'
+        with:
+          msystem: UCRT64
+          path-type: inherit
+          update: true
+          pacboy: gcc:p cmake:p ninja:p zlib:p
+      - name: Build and verify Windows wheel
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          export CC=gcc CXX=g++ CMAKE_GENERATOR=Ninja CMAKE_BUILD_PARALLEL_LEVEL=2
+          python -c "import sys; assert sys.platform == 'win32' and sys.maxsize > 2**32"
+          python -m pip install delvewheel
+          bash .github/scripts/build-fonts.sh build/release-fonts
+          font_prefix=$(cygpath -am build/release-fonts/install)
+          python -m pip wheel . --no-deps --wheel-dir build/raw-wheels \
+            "-Ccmake.define.CMAKE_PREFIX_PATH=$font_prefix"
+          python -m delvewheel repair --add-path "$(cygpath -am /ucrt64/bin)" \
+            --wheel-dir dist build/raw-wheels/*.whl
+          python .github/scripts/verify-wheel.py dist/*.whl
+      - name: Build and verify macOS wheel
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          MACOSX_DEPLOYMENT_TARGET: '26.0'
+          CMAKE_BUILD_PARALLEL_LEVEL: '2'
+        run: |
+          set -euo pipefail
+          python -m pip install delocate
+          bash .github/scripts/build-fonts.sh build/release-fonts
+          python -m pip wheel . --no-deps --wheel-dir build/raw-wheels \
+            "-Ccmake.define.CMAKE_PREFIX_PATH=$PWD/build/release-fonts/install"
+          delocate-wheel --require-archs arm64 -w dist build/raw-wheels/*.whl
+          python .github/scripts/verify-wheel.py dist/*.whl
+      - name: Build and verify manylinux wheel
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          PYTHON_VERSION: ${{ matrix.python }}
+        run: |
+          docker run --rm --volume "$PWD:/project" --workdir /project --env PYTHON_VERSION \
+            quay.io/pypa/manylinux_2_28_x86_64 bash -c '
+              set -euo pipefail
+              version=${PYTHON_VERSION/./}
+              export PATH="/opt/python/cp$version-cp$version/bin:$PATH"
+              export CMAKE_BUILD_PARALLEL_LEVEL=2
+              dnf install -y zlib-devel
+              python -m pip install cmake ninja auditwheel
+              bash .github/scripts/build-fonts.sh /tmp/diptrace-fonts
+              python -m pip wheel . --no-deps --wheel-dir build/raw-wheels \
+                -Ccmake.define.CMAKE_PREFIX_PATH=/tmp/diptrace-fonts/install \
+                "-Ccmake.define.CMAKE_MODULE_LINKER_FLAGS=-static-libstdc++ -static-libgcc -Wl,--exclude-libs,ALL"
+              auditwheel repair --plat manylinux_2_28_x86_64 -w dist build/raw-wheels/*.whl
+              python .github/scripts/verify-wheel.py dist/*.whl
+            '
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheel-${{ matrix.platform }}-cp${{ matrix.python }}
+          path: dist/*.whl
+          if-no-files-found: error
+
+  publish-pypi:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: wheels
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: wheel-*
+          merge-multiple: true
+          path: dist
+      - name: Check release tag and wheel set
+        shell: bash
+        run: |
+          git merge-base --is-ancestor HEAD origin/master
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          import tomllib
+          version = tomllib.loads(Path("pyproject.toml").read_text())["project"]["version"]
+          assert os.environ["GITHUB_REF_NAME"] == f"v{version}", "Tag and package version differ"
+          wheels = list(Path("dist").glob(f"diptracelib-{version}-*.whl"))
+          assert len(wheels) == 9, f"Expected nine release wheels, found {len(wheels)}"
+          PY
+      - uses: pypa/gh-action-pypi-publish@release/v1
+
+  publish-github:
+    needs: publish-pypi
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: wheel-*
+          merge-multiple: true
+          path: dist
+      - name: Release the verified wheels
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes dist/*.whl

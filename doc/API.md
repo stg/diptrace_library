@@ -35,7 +35,7 @@ writing. Input operations consume a single supplied design file or buffer and
 produce the current, editable model.
 
 ```python
-from lib import read
+from diptracelib import read
 
 board = read("control.dip")
 board.write("control.dipxml")
@@ -113,7 +113,7 @@ Pass a mapping to require field equalities. Pass a sequence of
 A callable passed as `where` runs in Python on the records selected by the path.
 
 ```python
-from lib import Comparison, Criterion
+from diptracelib import Comparison, Criterion
 
 parts = board.in_units("mm").select(
     "/Board/Components/Component",
@@ -160,7 +160,7 @@ accepts named fields and ordered `(kind, child_draft)` pairs for types without
 a convenience factory. Supply required fields for drafts you build directly.
 
 ```python
-from lib import schematic
+from diptracelib import schematic
 
 design = schematic.new_schematic("Control")
 sheet = design.one("/Schematic/Pages/Page")
@@ -224,7 +224,7 @@ equals three length units. Factories and `RecordInit` always accept shared
 units, including when attached through a measurement view.
 
 ```python
-from lib import using_units
+from diptracelib import using_units
 
 with using_units("mil"):
     position = board.in_units().one('/Board/Components/Component[RefDes="J1"]')
@@ -252,7 +252,7 @@ settings for the chosen format. Use `context.validate(format=..., family=...)`
 to check a manually constructed context before writing.
 
 ```python
-from lib import export_context, write
+from diptracelib import export_context, write
 
 context = export_context("dipxml", units="mil")
 write(board, "control.dipxml", context=context)
@@ -296,7 +296,7 @@ order. `report.infos`, `report.warnings` and `report.errors` filter by
 severity. `report.clear()` empties a report before a new batch.
 
 ```python
-from lib import ConversionReport, read, write
+from diptracelib import ConversionReport, read, write
 
 report = ConversionReport()
 board = read("control.dip", report=report, label="load")

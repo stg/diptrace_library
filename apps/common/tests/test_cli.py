@@ -5,7 +5,7 @@ import io
 from types import SimpleNamespace
 import unittest
 
-from lib import ConversionNotice, ConversionReport
+from diptracelib import ConversionNotice, ConversionReport
 from apps.common.cli import Console
 
 

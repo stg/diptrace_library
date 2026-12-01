@@ -10,7 +10,7 @@ uses the file content; the filename does not need the usual suffix. Output uses
 the destination suffix, or an explicit `format` argument.
 
 ```python
-from lib.pcb import read, write
+from diptracelib.pcb import read, write
 
 design = read('board.dip')
 write(design, 'board.dipxml')
@@ -23,7 +23,7 @@ editable source unchanged. See the main support table for version limits;
 `format_capabilities()` reads the same declarations used by the adapters.
 
 ```python
-from lib.pcb import format_capabilities
+from diptracelib.pcb import format_capabilities
 
 support = format_capabilities('dip')
 print(support.read_versions, support.write_versions, support.default_write_version)
@@ -211,8 +211,8 @@ from an editor's preferences. Set the fields under `/Board/Settings` before
 writing when other values are wanted. Explicit stored settings take precedence.
 
 ```python
-from lib import ConversionReport
-from lib.pcb import ExportContext
+from diptracelib import ConversionReport
+from diptracelib.pcb import ExportContext
 
 report = ConversionReport()
 design = read('board.dip', report=report, label='load')

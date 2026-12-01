@@ -1,7 +1,7 @@
 """Inspect and edit the example design, including identity-based relationships."""
 import argparse
 
-from lib import RecordInit, read, write
+from diptracelib import RecordInit, read, write
 
 
 def edit(design):

@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from lib import new_schematic
+from diptracelib import new_schematic
 from apps.common.tests.design_cases import add_schematic_part
 from apps.diptrace_db.build_db import build_db, main, read_components
 from apps.diptrace_db.database import assemble_database, cached_files

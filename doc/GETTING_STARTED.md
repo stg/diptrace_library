@@ -21,7 +21,7 @@ Use your own schematic, or create a small `design.dch` with a connector and a
 named net.
 
 ```python
-from lib import schematic, write
+from diptracelib import schematic, write
 
 sample = schematic.new_document()
 sheet = sample.one("/Schematic/Pages/Page")
@@ -38,7 +38,7 @@ With your own file, replace the filename and component reference as you go.
 ## Open the design
 
 ```python
-from lib import read, write
+from diptracelib import read, write
 
 design = read("design.dch")
 ```
@@ -128,7 +128,7 @@ Navigation goes beyond searching for whole components. A component owns its
 pin collection, and a pin can refer to a net:
 
 ```python
-from lib import UnresolvedReference
+from diptracelib import UnresolvedReference
 
 pins = part.child("Pins").children("Pin")
 for pin in pins:
@@ -153,7 +153,7 @@ An output format may not carry every fact in the design. To inspect conversion
 notices in your script, attach a report:
 
 ```python
-from lib import ConversionReport
+from diptracelib import ConversionReport
 
 report = ConversionReport()
 write(design, "checked.dchxml", report=report)
@@ -176,7 +176,7 @@ Ordinary conversion uses the design's stored settings and standard defaults.
 An optional context changes choices for one output without changing the design:
 
 ```python
-from lib import export_context
+from diptracelib import export_context
 
 write(
     design,

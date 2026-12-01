@@ -9,8 +9,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-import lib
-from lib import UnsupportedFileError, new_schematic, serialize
+import diptracelib as lib
+from diptracelib import UnsupportedFileError, new_schematic, serialize
 from apps.diptrace_check.check import check_file, main
 from apps.diptrace_check.comparison import compare, compare_ordered, snapshot
 
@@ -45,7 +45,7 @@ class CheckTests(unittest.TestCase):
 
     def test_snapshots_compare_segment_targets_and_detect_retargeting(self):
         if hasattr(lib, 'RecordInit'):
-            from lib import schematic
+            from diptracelib import schematic
 
             document = new_schematic()
             sheet = document.one('/Schematic/Pages/Page')
@@ -61,7 +61,7 @@ class CheckTests(unittest.TestCase):
             self.assertEqual(before, snapshot(document.clone()))
             join.update({'SegmentStart1': second, 'Endpoint1': third})
         else:
-            from lib import Document, Index, Segment
+            from diptracelib import Document, Index, Segment
 
             document = Document()
             points = document.root.add('Points')
@@ -89,10 +89,10 @@ class CheckTests(unittest.TestCase):
             return SimpleNamespace(x=Decimal(x), validate=lambda: None)
         original = model('0')
         rebuilt = [model(x) for x in positions]
-        with patch('lib.read', return_value=original), \
-             patch('lib.document_family', return_value='schematic'), \
-             patch('lib.serialize', return_value=b'file'), \
-             patch('lib.parse', side_effect=rebuilt), \
+        with patch('diptracelib.read', return_value=original), \
+             patch('diptracelib.document_family', return_value='schematic'), \
+             patch('diptracelib.serialize', return_value=b'file'), \
+             patch('diptracelib.parse', side_effect=rebuilt), \
              patch('apps.diptrace_check.check.snapshot', side_effect=lambda d: {'x': ('number', '', d.x)}):
             return check_file('unused', formats=['asc'], tolerance=Decimal('.001'))[0]
 
@@ -153,7 +153,7 @@ class CheckTests(unittest.TestCase):
         errors = io.StringIO()
         error = UnsupportedFileError('PCB support is unavailable')
         error.family, error.reason = 'pcb', 'family'
-        with patch('lib.read', side_effect=error), redirect_stderr(errors):
+        with patch('diptracelib.read', side_effect=error), redirect_stderr(errors):
             self.assertEqual(main(['design.dip']), 1)
         self.assertIn('PCB support is unavailable', errors.getvalue())
 

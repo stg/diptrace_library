@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from lib import ConversionReport, export_context, new_schematic, parse, read, serialize
+from diptracelib import ConversionReport, export_context, new_schematic, parse, read, serialize
 from apps.common.tests.design_cases import add_schematic_part, pcb_layout
 from apps.diptrace_check.check import check_file, main
 from apps.diptrace_check.comparison import compare, compare_ordered
@@ -101,7 +101,7 @@ class ReferenceTests(unittest.TestCase):
         def blind_reader(data, **options):
             return parse(data.replace(b' ProbeUnknown="authored"', b''), **options)
 
-        with patch('lib.parse', side_effect=blind_reader):
+        with patch('diptracelib.parse', side_effect=blind_reader):
             _, comparison = self.reference_result(source, reference, formats=['dchxml'])
         self.assertEqual(comparison['model']['counts'], {})
         self.assertTrue(comparison['serialized']['needs_review'])

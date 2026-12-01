@@ -200,9 +200,9 @@ def _install(repo, *, text_format=None, fallback=None, migrate_legacy=False):
     names = set(HOOKS)
     if prior_dir.is_dir():
         names.update(p.name for p in prior_dir.iterdir() if p.is_file() and not p.name.endswith('.sample'))
-    source = Path(__file__).resolve().parents[2]
+    source = Path(__file__).resolve().parents[len(__package__.split('.'))]
     atomic_write(runner, ('import sys\n' + f'sys.path.insert(0, {str(source)!r})\n'
-                         'from apps.diptrace_git.__main__ import main\n'
+                         f'from {__package__}.__main__ import main\n'
                          'raise SystemExit(main())\n').encode())
     for name in sorted(names):
         old = (prior / name).as_posix()

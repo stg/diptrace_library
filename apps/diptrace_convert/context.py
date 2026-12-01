@@ -2,7 +2,7 @@
 import json
 from pathlib import Path
 
-import lib
+import diptracelib as lib
 
 
 def read_settings(path):

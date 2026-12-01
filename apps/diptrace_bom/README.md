@@ -3,7 +3,7 @@
 Build a component list for purchasing or further processing:
 
 ```sh
-python -m apps.diptrace_bom.build_bom input.dch output.csv
+diptrace-bom input.dch output.csv
 ```
 
 DCH, ASC and DCHXML inputs use the same component selection as the usage database:

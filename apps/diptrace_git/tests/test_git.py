@@ -10,7 +10,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from lib import ConversionReport, input_identity, new_schematic, read, serialize
+from diptracelib import ConversionReport, input_identity, new_schematic, read, serialize
 from apps.common.tests.design_cases import add_schematic_part
 from apps.diptrace_git.__main__ import main
 from apps.diptrace_git.config import CONFIG
@@ -117,7 +117,7 @@ class GitTests(unittest.TestCase):
             if path in (self.binary, self.text):
                 raise AssertionError('unchanged design body was read')
             return original(path)
-        with patch.object(Path, 'read_bytes', guarded), patch('lib.parse') as parse:
+        with patch.object(Path, 'read_bytes', guarded), patch('diptracelib.parse') as parse:
             self.assertEqual(self.export().actions, [])
         parse.assert_not_called()
 
@@ -353,7 +353,7 @@ class GitTests(unittest.TestCase):
         state = json.loads((self.repo.state_dir / 'state.json').read_text())
         self.assertIn('design.dch', state['files'])
         (self.root / 'zz-broken.dch').unlink()
-        with patch('lib.parse', side_effect=AssertionError('unnecessary parse')):
+        with patch('diptracelib.parse', side_effect=AssertionError('unnecessary parse')):
             self.assertEqual(self.export().actions, [])
 
     def test_force_targets_only_named_designs(self):

@@ -2,7 +2,7 @@
 import argparse
 from math import isclose
 
-from lib import pattern
+from diptracelib import pattern
 
 
 def edit(library):

@@ -3,8 +3,8 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 import os
 
-import lib
-from apps.common.cli import PROCESSING_ERRORS
+import diptracelib as lib
+from ..common.cli import PROCESSING_ERRORS
 
 from .config import FAMILIES, METADATA_SUFFIX, companion_format, companions, load_config, load_manifest, manifest, native_format, serialization
 from .files import atomic_write, digest, equivalent_library_xml, json_bytes, read_json, snapshot, unchanged

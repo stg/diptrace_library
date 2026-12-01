@@ -1,7 +1,7 @@
 """Inspect and edit PCB data while the model maintains references."""
 import argparse
 
-from lib import pcb
+from diptracelib import pcb
 
 
 def edit(design):
