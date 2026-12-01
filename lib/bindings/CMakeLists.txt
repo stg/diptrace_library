@@ -1,5 +1,12 @@
 find_package(Python 3.12 REQUIRED COMPONENTS Interpreter Development.Module)
-find_package(nanobind CONFIG REQUIRED)
+find_package(nanobind CONFIG QUIET)
+if(NOT nanobind_FOUND)
+    # A custom dependency prefix can omit the selected interpreter's packages.
+    execute_process(COMMAND "${Python_EXECUTABLE}" -m nanobind --cmake_dir
+        OUTPUT_VARIABLE _diptrace_nanobind_dir OUTPUT_STRIP_TRAILING_WHITESPACE
+        ERROR_QUIET)
+    find_package(nanobind CONFIG REQUIRED HINTS "${_diptrace_nanobind_dir}")
+endif()
 
 nanobind_add_module(_diptrace_native module.cpp)
 target_compile_features(_diptrace_native PRIVATE cxx_std_20)
