@@ -229,7 +229,7 @@ void SchematicAscEncoder::placed_symbols(const Record& design, const SchematicKe
         field(part, "ModelType");
         out.begin("ModelString"); receiver_text(part.text("ModelString"), part); out.end();
         fields(part, {"LockProperties", "Origin_X", "Origin_Y"});
-        out.begin("ModelBody");
+        out.begin_text_block("ModelBody");
         for (const auto& line : schematic_children(part, "ModelBody", "Line")) receiver_text(line.text("Text"), line);
         out.end();
         optional_text(part, "Datasheet");

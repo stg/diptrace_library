@@ -115,6 +115,8 @@ public:
     Writer(std::ostream& stream, Encoding encoding);
     void begin(std::u16string_view name);
     void begin(std::string_view name, std::string_view prefix = {});
+    // Begin a list whose quoted values occupy separate lines.
+    void begin_text_block(std::string_view name, std::string_view prefix = {});
     void end();
     // Close a section on its own line, including an empty counted collection.
     void end_section();
@@ -133,7 +135,7 @@ public:
     void finish_stream();
 
 private:
-    enum class Content { empty, values, children };
+    enum class Content { empty, values, block };
 
     void end(bool section);
     void append(std::u16string_view);

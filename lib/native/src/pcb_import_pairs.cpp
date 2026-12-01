@@ -85,7 +85,7 @@ void PcbImportPairScopes::add(const PcbImportPair& pair) {
     for (std::size_t side = 0; side < pair.nets.size(); ++side) {
         const auto [scope, inserted] = net_sides_.emplace(pair.nets[side], Side{&pair, side});
         if (!inserted) scope->second.pair = nullptr;
-        if (pair.separate[side].empty()) continue;
+        if (address_ != SeparateTraceAddress::saved_id || pair.separate[side].empty()) continue;
         auto& keys = separate_[&pair][side];
         for (const auto& member : pair.separate[side])
             if (!keys.emplace(member.route.key, &member.route).second)
@@ -111,10 +111,16 @@ std::optional<Node> PcbImportPairScopes::target(LibraryImport& rows, const PcbIm
                 if (const auto* point = pcb_saved_at(members, end.point)) return *point;
             }
         }
-    } else if (const auto keyed = separate_.find(scope->pair); keyed != separate_.end()) {
-        const auto& choices = keyed->second[scope->index];
-        if (const auto found = choices.find(end.member); found != choices.end()) {
-            const auto* trace = found->second;
+    } else {
+        const PcbImportTrace* trace = nullptr;
+        if (address_ == SeparateTraceAddress::position) {
+            if (const auto* member = pcb_saved_at(scope->pair->separate[scope->index], end.member))
+                trace = &member->route;
+        } else if (const auto keyed = separate_.find(scope->pair); keyed != separate_.end()) {
+            const auto& choices = keyed->second[scope->index];
+            if (const auto found = choices.find(end.member); found != choices.end()) trace = found->second;
+        }
+        if (trace && trace->points) {
             auto points = points_.find(trace);
             if (points == points_.end()) points = points_.emplace(trace, rows.children(*trace->points, "Point")).first;
             if (const auto* point = pcb_saved_at(points->second, end.point)) return *point;

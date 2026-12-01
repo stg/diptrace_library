@@ -455,6 +455,9 @@ void differential_pairs() {
 
     last.move_to(centers, "CenterPoint", 0);
     const auto output = pcb::write_asc(document);
+    require(output.find(u"(PosPoints 0\n") != std::u16string::npos
+        && output.find(u"(NegPoints 0\n") != std::u16string::npos,
+        "empty differential side-point collections close on their own lines");
     const auto reopened = pcb::read_asc(output);
     const auto saved = reopened.root().child("Board");
     const auto saved_pair = saved.child("DifferentialPairs").child("DifferentialPair");
@@ -485,6 +488,16 @@ void differential_pairs() {
     require(rebuilt.child("PadPoints").child_count() == 1
         && rebuilt.child("Segments").child("Segment").target("Start") == rebuilt.child("PadPoints").child("PadPoint"),
         "automatic members inferred in the current model also bind segment endpoint selectors");
+
+    constexpr std::u16string_view segment_end = u"(ConnectMode2 5) (Connect2 0) (ConnectP2 1) (ConnectL2 0)";
+    source.replace(source.find(segment_end), segment_end.size(),
+        u"(ConnectMode2 6) (Connect2 -1) (ConnectP2 0) (ConnectL2 0)");
+    const auto separate_document = pcb::read_asc(source);
+    const auto route_board = separate_document.root().child("Board");
+    const auto route_pair = route_board.child("DifferentialPairs").child("DifferentialPair");
+    const auto target = route_pair.child("PosSeparateTraces").child("PosTrace").child("Points").child("Point");
+    require(route_board.child("Nets").child("Net").child("Traces").child("Trace").target("Target2") == target,
+        "a separate trace endpoint selects its side's position even when the saved old number differs");
 }
 
 void board_drawings() {
@@ -546,6 +559,7 @@ void board_drawings() {
 
 void copper_pours() {
     const auto source = change(u"(Components)", uR"asc(
+      (Settings (GridEnabled "Y"))
       (CopperPours
         (CopperPour (OldNumber 60) (Enabled "Y") (Layer 1) (Group 8) (NetNumber 17) (Poured "Y") (MinimumArea 2.5)
           (Points (pt 0 0) (pt 1 0)) (Lines (pt 0 0 1 0 18) (pt 0 1 1 1 -1))
@@ -581,6 +595,18 @@ void copper_pours() {
     layer.move_to(layers, "Layer", 0);
     net.move_to(nets, "Net", 1);
     const auto output = pcb::write_asc(design);
+    const auto shapes_position = output.find(u"\n  (Shapes\n  )");
+    const auto groups_position = output.find(u"(Groups");
+    const auto pours_position = output.find(u"(CopperPours");
+    require(pours_position != std::u16string::npos && output.find(u"(Nets") < shapes_position
+        && shapes_position < groups_position && groups_position < pours_position,
+        "PCB Layout reads copper pours after nets, board shapes and groups, including an empty Shapes block");
+    const auto tables_position = output.find(u"\n  (Tables\n  )");
+    const auto dimensions_position = output.find(u"\n  (Dimensions\n  )");
+    const auto settings_position = output.find(u"\n  (Settings\n");
+    require(settings_position != std::u16string::npos && pours_position < tables_position
+        && tables_position < dimensions_position && dimensions_position < settings_position,
+        "PCB Layout needs Tables and Dimensions before Settings to retain its design cache");
     const auto reopened = pcb::read_asc(output);
     const auto saved = reopened.root().child("Board"), saved_pours = saved.child("CopperPours");
     const auto saved_first = saved_pours.child("CopperPour");

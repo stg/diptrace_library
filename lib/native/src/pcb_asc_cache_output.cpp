@@ -190,7 +190,7 @@ void PlacementOutput::cached_symbol(const Record& part, const Record& pattern, c
     out.end();
     classifications(part, "Component_CategoryTypes", "CategoryType", "CategoryTypes");
     cached_user_fields(part, true);
-    begin("ModelBody");
+    out.begin_text_block("ModelBody", record_prefix);
     for (const auto& line : pcb_children(part, "ModelBody", "Line")) text_value(line.text("Text"), line);
     out.end();
     if (part.child_count("Suppliers")) {

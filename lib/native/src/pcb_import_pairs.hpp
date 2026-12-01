@@ -65,13 +65,16 @@ public:
 // trace carries its own scope; ordinary traces inherit it from their net.
 class PcbImportPairScopes {
 public:
+    enum class SeparateTraceAddress { position, saved_id };
     struct Side { const PcbImportPair* pair; std::size_t index; };
+    explicit PcbImportPairScopes(SeparateTraceAddress address = SeparateTraceAddress::position) : address_(address) {}
     void add(const PcbImportPair&);
     std::optional<LibraryImport::Node> target(LibraryImport&, const PcbImportRouteEnd&, std::int64_t net,
         std::optional<Side>);
 
 private:
     using SeparateKeys = std::unordered_map<std::int64_t, const PcbImportTrace*>;
+    const SeparateTraceAddress address_;
     std::unordered_map<std::int64_t, Side> net_sides_;
     std::unordered_map<const PcbImportPair*, std::array<SeparateKeys, 2>> separate_;
     std::unordered_map<const PcbImportTrace*, std::vector<LibraryImport::Node>> points_;

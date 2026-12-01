@@ -157,7 +157,7 @@ class Encoder : private AscFootprintOutput {
         value("OriginY", part.number("Origin_Y") - frame.center.y, part);
         field(owner, "Datasheet");
         fields(part, {"ModelType", "ModelString"});
-        out.begin("ModelBody");
+        out.begin_text_block("ModelBody");
         if (part.child_count("ModelBody")) for (const auto& line : part.child("ModelBody").children("Line"))
             text_value(line.text("Text"), line);
         out.end();

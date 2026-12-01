@@ -138,7 +138,7 @@ void SchematicAscEncoder::cached_part(const Record& part, const SchematicKeyPlan
     cached_drawings(part);
     symbol_user_fields(part, true);
     fields(part, {"ModelType", "ModelString"});
-    begin("ModelBody");
+    out.begin_text_block("ModelBody", record_prefix);
     for (const auto& line : schematic_children(part, "ModelBody", "Line")) text_value(line.text("Text"), line);
     out.end();
     fields(part, {"SubfolderIndex", "Verification"});

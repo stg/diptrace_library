@@ -378,6 +378,6 @@ void RoutingOutput::pair_side_points(const Record& center, std::size_t side) {
         out.boolean(optional_boolean(point, "Arc", false));
         out.end();
     }
-    out.end();
+    out.end_section();
 }
 } // namespace diptrace::detail::pcb_asc

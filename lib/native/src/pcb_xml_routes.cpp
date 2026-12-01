@@ -118,7 +118,7 @@ void PcbXmlInput::finish_routes() {
         "Valid polygon geometry and trace selections are retained.", Severity::info, Operation::import_,
         diagnostics_.file, diagnostics_.label});
     const auto removed = normalize_pcb_routes(rows_, routes, TraceCoordinates::shared_lengths, "dipxml", diagnostics_);
-    PcbImportPairScopes scopes;
+    PcbImportPairScopes scopes(PcbImportPairScopes::SeparateTraceAddress::saved_id);
     bind_pairs(removed, trace_at, scopes);
 
     constexpr std::array targets{"Target1", "Target2"};

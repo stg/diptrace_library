@@ -455,7 +455,7 @@ void Writer::ascii(std::string_view value) {
 void Writer::begin(std::u16string_view value) {
     if (terminated_) throw std::logic_error("ASC library is already terminated");
     if (!name(value)) throw std::invalid_argument("ASC record name is not an identifier");
-    if (!contents_.empty()) { contents_.back() = Content::children; put(u'\n'); indent(contents_.size()); }
+    if (!contents_.empty()) { contents_.back() = Content::block; put(u'\n'); indent(contents_.size()); }
     put(u'('); append(value); contents_.push_back(Content::empty);
 }
 void Writer::begin(std::string_view value, std::string_view prefix) {
@@ -468,8 +468,12 @@ void Writer::begin(std::string_view value, std::string_view prefix) {
     };
     if (!identifier(value) || (!prefix.empty() && !identifier(prefix)))
         throw std::invalid_argument("ASC record name is not an identifier");
-    if (!contents_.empty()) { contents_.back() = Content::children; put(u'\n'); indent(contents_.size()); }
+    if (!contents_.empty()) { contents_.back() = Content::block; put(u'\n'); indent(contents_.size()); }
     put(u'('); ascii(prefix); ascii(value); contents_.push_back(Content::empty);
+}
+void Writer::begin_text_block(std::string_view name, std::string_view prefix) {
+    begin(name, prefix);
+    contents_.back() = Content::block;
 }
 void Writer::end() { end(false); }
 void Writer::end_section() { end(true); }
@@ -484,7 +488,7 @@ void Writer::end(bool section) {
 }
 void Writer::separator() {
     if (contents_.empty()) throw std::logic_error("ASC scalar needs an open record");
-    if (contents_.back() == Content::children) { put(u'\n'); indent(contents_.size()); }
+    if (contents_.back() == Content::block) { put(u'\n'); indent(contents_.size()); }
     else {
         contents_.back() = Content::values;
         put(u' ');

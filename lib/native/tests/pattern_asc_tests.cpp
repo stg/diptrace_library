@@ -27,6 +27,9 @@ Document control() {
     auto p = add(document, library.child("Patterns"), "Pattern", pattern::new_pattern(u"Package"));
     auto pad = add(document, p.child("Pads"), "Pad", pattern::new_pad(u"1", u"Signal", 10, 20));
     pad.update({{"PadWidth_New", 2.}, {"PadHeight_New", 4.}, {"Standard", false}, {"SurfacePad", true}, {"DisableTopMask", std::int64_t{3}}});
+    (void)add(document, pad, "PadTerminal", {"PadTerminal",
+        {{"Type", std::int64_t{0}}, {"X", 0.}, {"Y", 0.}, {"Angle", 0.},
+         {"ShapeWidth", 1.}, {"ShapeHeight", 1.}, {"ShapeCorner", 0.}}, {}});
     auto text = add(document, p.child("Shapes"), "Shape", pattern::new_drawing(7));
     (void)add(document, text.child("Points_New"), "pt", {"Point", {{"X", 12.}, {"Y", 25.}}, {}});
     (void)add(document, text.child("TextLine"), "pt", {"TextLine", {{"Text", u"Line \"\u03a9\"\nnext"}}, {}});
@@ -39,6 +42,9 @@ Document control() {
     auto category = add(document, library.child("Categories"), "Category", {"CatalogCategory", {{"Name", u"Passive"}, {"Index", std::int64_t{80}}}, {}});
     auto type = add(document, category, "Type", {"CatalogType", {{"Name", u"Type"}, {"Index", std::int64_t{200}}}, {}});
     auto subtype = add(document, type, "Subtype", {"CatalogSubtype", {{"Name", u"Subtype"}, {"Index", std::int64_t{500}}}, {}});
+    (void)add(document, library.child("Categories"), "Category",
+        {"CatalogCategory", {{"Name", u"Empty category"}, {"Index", std::int64_t{81}}}, {}});
+    (void)add(document, category, "Type", {"CatalogType", {{"Name", u"Empty type"}, {"Index", std::int64_t{201}}}, {}});
     p.set("Category", category);
     auto classification = add(document, p.child("Pattern_CategoryTypes"), "CategoryType", {"LibraryClassification", {}, {}});
     classification.update({{"TypeDefinition", type}, {"SubTypeDefinition", subtype}});
@@ -120,6 +126,9 @@ void verify() {
     check(output.find(u"(Source \"DipTrace-ComLibrary\" 24)") != std::u16string::npos);
     check(output.find(u"Native O") != std::u16string::npos && output.find(u"Line !O!!next") != std::u16string::npos);
     check(output.find(u"(PadPoints_New") != std::u16string::npos && output.find(u"(CategoryTypeType") != std::u16string::npos);
+    check(output.find(u"(ShapePoints 0\n") != std::u16string::npos);
+    check(output.find(u"(Category \"Empty category\" 81 0\n") != std::u16string::npos);
+    check(output.find(u"(Type \"Empty type\" 201 0\n") != std::u16string::npos);
     for (const auto name : {"monospaced-font", "drawing-pad-reference", "asc-text-sanitization", "asc-text-encoding"})
         check(std::any_of(report.notices.begin(), report.notices.end(), [&](const auto& notice) { return notice.rule == name && notice.format == "asc"; }));
     check(stable(pattern::write_lib(document)) == before);

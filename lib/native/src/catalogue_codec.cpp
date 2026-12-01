@@ -220,10 +220,10 @@ void write_categories(asc::Writer& output, const Record& categories) {
             for (const auto& subtype : type.children("Subtype")) {
                 output.begin(u"SubType"); write(subtype, "CatalogSubtype"); output.end();
             }
-            output.end();
+            output.end_section();
         }
-        output.end();
+        output.end_section();
     }
-    output.end();
+    output.end_section();
 }
 } // namespace diptrace::detail

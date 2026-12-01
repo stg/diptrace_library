@@ -284,6 +284,22 @@ with the same values and the two layouts. Scalar fields, including scalars
 with value zero, remain inline. The standalone library terminator is the
 unnamed `()`.
 
+For pad terminals that have no polygon vertices, ShapePoints and its schematic
+cache spelling cl_ShapePoints use the same multiline closing form. Closing
+these counted sections inline can cause DipTrace to drop placed symbols and
+nets when importing ASC. Compare re-exports of a schematic with nonpolygon
+pad terminals while changing only the empty ShapePoints layout.
+Catalog Category and Type rows are counted containers too. In standalone
+component and pattern imports, compacting an empty Category can silently
+drop it and compacting an empty Type can reject the file. Compare the
+re-exports of a library containing an empty category and a type without
+subtypes, varying the two layouts independently. SubType is a leaf row.
+ModelBody is a list of quoted SPICE model lines. Each string starts on its
+own line, and the closing delimiter is on a separate line. A component ASC
+with inline model text can open with missing pins and footprint records.
+Compare imports of a component library with populated model bodies while
+changing only their line breaks.
+
 PCB ASC places Connections between Components and Nets. The writer emits the
 section even when the board has no ratlines. Moving Connections behind Nets
 can detach pad-to-net links when PCB Layout loads the file. Compare re-exports
@@ -291,6 +307,20 @@ of a board with connected pads and a trace while varying only that section's
 position. PCB ASC also emits CTC_Cells as a multiline section for an empty
 class-clearance matrix. Removing that section or writing `(CTC_Cells 0)` on
 one line can cause the editor to omit placements and nets on import.
+Empty PosPoints and NegPoints collections in differential route centres also
+close on their own lines. Compacting just these empty collections can change
+the side-point memberships that DipTrace saves after importing the ASC.
+PCB ASC places board Shapes and Groups after Nets and before CopperPours.
+The Shapes section is required even if it is empty. Omitting it, or placing
+Groups before Nets, can cause PCB Layout to drop copper pours and leave
+design checks that refer to them without targets. Compare imports of boards
+with pours while varying only the position of Groups or the presence of
+an empty Shapes section.
+PCB ASC places Tables and Dimensions between CopperPours and Settings and
+emits both sections even when there are no tables or dimensions. Omitting
+them or emitting Settings too early can cause the editor to replace saved
+library-cache definitions during import. Compare re-exports of a board with
+a populated design cache while changing only these sections and their order.
 
 SCHEMATIC_VERSION
 Net.HiddenId requires output schema >=47; footprint Shape.PadId requires 48.
@@ -2485,6 +2515,21 @@ initialization. Repeat with schema-40 inputs containing distinct forward/back
 values to distinguish initialization from overwriting existing data. Portable
 tests cover every supported earlier binary schema and the first later schema,
 including stream alignment and preservation of explicit later values.
+
+PCB_SEPARATE_TRACE_ENDPOINTS
+----------------------------
+
+DIP and PCB ASC select a separate trace endpoint by position within the
+positive or negative route list. The endpoint's point index is local to that
+trace. In DIPXML, the selector uses the separate trace's declared Id.
+The separate trace's NetTrace link continues to select its ordinary net trace.
+All three readers bind the resulting point identity to the route.
+
+Compare canonical ASC and DIPXML exports of a native board with a separate
+trace endpoint where the separate trace's ASC OldNumber differs from its list
+position. The ASC selector follows that position. The XML export supplies the
+corresponding PosTrace or NegTrace Id. Save the ASC in PCB Layout and re-export
+both formats to inspect the selection after reopening.
 
 PCB_TRACE_POINT_ROUTING_DEFAULTS
 --------------------------------

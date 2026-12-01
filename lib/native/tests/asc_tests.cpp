@@ -48,7 +48,9 @@ void stream_and_layout() {
     writer.end(); writer.number(25, true); writer.symbol(u"Top.Cu"); writer.end();
     writer.begin(u"Next"); writer.end();
     writer.begin(u"Items"); writer.integer(0); writer.end_section();
-    check(writer.finish() == u"(Root 12\n  (Child \"a\\b\n(c)\" \"Y\" \"N\")\n  25%\n  Top.Cu\n)\n(Next\n)\n(Items 0\n)\n");
+    writer.begin_text_block("ModelBody", "cl_"); writer.text(u".model A"); writer.text(u"+ params"); writer.end();
+    check(writer.finish() == u"(Root 12\n  (Child \"a\\b\n(c)\" \"Y\" \"N\")\n  25%\n  Top.Cu\n)\n"
+        u"(Next\n)\n(Items 0\n)\n(cl_ModelBody\n  \".model A\"\n  \"+ params\"\n)\n");
     const std::u16string unusual{u'\0', char16_t(0xd800), char16_t(0xd83d), char16_t(0xde00)};
     Writer strings; strings.begin(u"Text"); strings.text(unusual); strings.end();
     Reader unicode(strings.finish()); unicode.begin(u"Text");

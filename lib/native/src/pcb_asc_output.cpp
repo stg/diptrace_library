@@ -90,8 +90,10 @@ private:
     void resources(const Record&);
     void library_cache(const Record&);
     void layout(const Record&);
+    void groups(const Record&);
     void panel(const Record&);
     void markings(const Record&);
+    void sheet_and_layer_fields(const Record&);
     void document_settings(const Record&, const Record&, const PcbOutputOrder&, LengthUnit);
     void design_rules(const Record&, const PcbOutputOrder&);
     void classes(const Record&, const PcbOutputOrder&);
@@ -177,15 +179,18 @@ std::u16string Output::encode(const Document& document, int version) {
     const PcbOutputOrder order(board);
     classes(board, order);
     matrix(board, order);
-    document_settings(root, board, order, units);
+    sheet_and_layer_fields(board);
     placements(board);
     // PCB Layout reads Connections before Nets.
     ratlines(board);
     nets(board, order);
     drawings(board);
+    // PCB Layout uses this section order to read copper pours.
+    groups(board);
     pours(board);
-    dimensions(board);
     tables(board);
+    dimensions(board);
+    document_settings(root, board, order, units);
     length_rules(board, order);
     pairs(board, order, false);
     pairs(board, order, true);
@@ -353,10 +358,8 @@ void Output::length_rules(const Record& board, const PcbOutputOrder& order) {
 }
 
 void Output::drawings(const Record& board) {
-    const auto drawings = pcb_children(board, "Shapes", "Shape");
-    if (drawings.empty()) return;
     begin("Shapes");
-    for (const auto& drawing : drawings) {
+    for (const auto& drawing : pcb_children(board, "Shapes", "Shape")) {
         const auto layer = optional_integer(drawing, "Layer", 0);
         const auto kind = optional_integer(drawing, "Type", 0);
         if ((layer == copper_drawing_layer || layer == custom_drawing_layer) && !drawing.target("LayerTarget"))
@@ -505,7 +508,6 @@ void Output::pours(const Record& board) {
 
 void Output::dimensions(const Record& board) {
     const auto rows = pcb_children(board, "Dimensions", "Dimension");
-    if (rows.empty()) return;
     const auto layers = board.child_count("NonSignals") ? board.child("NonSignals").child_count("NonSignal") : 0;
     begin("Dimensions");
     for (const auto& row : rows) {
@@ -620,7 +622,6 @@ void Output::table_rows(const Record& table, std::size_t component_count) {
 
 void Output::tables(const Record& board) {
     const auto tables = pcb_children(board, "Tables", "Table");
-    if (tables.empty()) return;
     const auto children = [&](std::string_view owner, std::string_view kind) {
         return board.child_count(owner) ? board.child(owner).child_count(kind) : 0;
     };
@@ -697,11 +698,19 @@ void Output::markings(const Record& board) {
     }
 }
 
+void Output::sheet_and_layer_fields(const Record& board) {
+    if (board.child_count("SheetSettings")) mapped(board.child("SheetSettings"), settings::sheet_size);
+    if (board.child_count("Settings")) {
+        const auto display = board.child("Settings");
+        if (display.child_count("LayerPanel")) mapped(display.child("LayerPanel"), settings::layer_panel);
+    }
+}
+
 void Output::document_settings(const Record& root, const Record& board, const PcbOutputOrder& order, LengthUnit units) {
     const auto child = [](const Record& row, std::string_view name) {
         return row.valid() && row.child_count(name) ? row.child(name) : Record{};
     };
-    const auto sheet = child(board, "SheetSettings"), display = child(board, "Settings"), layer_panel = child(display, "LayerPanel");
+    const auto sheet = child(board, "SheetSettings"), display = child(board, "Settings");
     const auto routing = child(display, "Routing"), connectivity = child(board, "ConnectivityCheck"), drc = child(board, "DRC");
     if (sheet.valid()) {
         check_sections(sheet, {"BorderZones", "TitleBlocks"});
@@ -717,8 +726,6 @@ void Output::document_settings(const Record& root, const Record& board, const Pc
                 "The sheet dimensions and visibility remain.", authored ? Severity::warning : Severity::info);
         }
     }
-    mapped(sheet, settings::sheet_size);
-    mapped(layer_panel, settings::layer_panel);
     const bool sheet_display = sheet.valid() && std::ranges::any_of(settings::sheet_display,
         [&](const auto& name) { return sheet.has(name.model); });
     if (!sheet_display && !display.valid() && !connectivity.valid() && !drc.valid()) return;
@@ -777,6 +784,9 @@ void Output::layout(const Record& board) {
         begin("pt"); real(point.number("X")); real(point.number("Y")); scalar(point.get("Arc", false), point); out.end();
     }
     out.end();
+}
+
+void Output::groups(const Record& board) {
     begin("Groups");
     for (const auto& group : pcb_children(board, "Groups", "Group")) {
         begin("Group"); count(group.ordinal()); real(optional_number(group, "X", 0.)); real(optional_number(group, "Y", 0.));

@@ -100,7 +100,7 @@ void AscFieldOutput::pad_terminals(const Record& owner) {
         for (const auto& point : points) {
             begin("pt"); real(point.number("X")); real(point.number("Y")); out.end();
         }
-        out.end();
+        out.end_section();
         out.end();
     }
     out.end_section();
@@ -150,9 +150,9 @@ void AscFieldOutput::categories(const Record& library) {
                 begin("SubType"); text_value(subtype.text("Name"), subtype);
                 out.integer(subtype.integer("Index")); out.end();
             }
-            out.end();
+            out.end_section();
         }
-        out.end();
+        out.end_section();
     }
     out.end_section();
 }

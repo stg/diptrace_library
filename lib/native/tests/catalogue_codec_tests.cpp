@@ -58,7 +58,7 @@ void model_and_conversion() {
 
     wire::Writer binary; write_categories(binary, categories);
     auto restored = read_binary(binary.data()); restored.validate();
-    const auto expected = u"(Categories 2\n  (Category \"\" -1 0)\n  (Category \"Edited\" 80 1\n    (Type \"Resistor\" 200 2\n      (SubType \"Array\" 500)\n      (SubType \"Thin film\" 700)\n    )\n  )\n)\n";
+    const auto expected = u"(Categories 2\n  (Category \"\" -1 0\n  )\n  (Category \"Edited\" 80 1\n    (Type \"Resistor\" 200 2\n      (SubType \"Array\" 500)\n      (SubType \"Thin film\" 700)\n    )\n  )\n)\n";
     check(asc_text(restored) == expected && asc_text(document) == expected);
     for (int i = 0; i != 3; ++i) {
         auto from_asc = read_asc(asc_text(restored));
@@ -71,7 +71,7 @@ void model_and_conversion() {
     check(clone.root().child("Choice").target("Category") == clone.root().child("Categories").child("Category", 1));
 
     const std::vector<std::uint8_t> empty{0x0f, 0x42, 0x40};
-    auto no_rows = read_binary(empty); check(asc_text(no_rows) == u"(Categories 0)\n");
+    auto no_rows = read_binary(empty); check(asc_text(no_rows) == u"(Categories 0\n)\n");
     wire::Writer output; write_categories(output, no_rows.root().child("Categories")); check(output.data() == empty);
     auto sparse = read_asc(u"(Categories 2 (Category \"A\" 55 0) (Category \"B\" 55 0))");
     check(sparse.root().child("Categories").child_count() == 2); // Input keys are facts, never object identity.
