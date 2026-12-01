@@ -38,8 +38,8 @@ public:
     Value(Value&&) noexcept = default;
     Value& operator=(Value&&) noexcept = default;
     Value& operator=(const Value& other);
-    Value(const char16_t* text) : ValueStorage(std::u16string(text)) {}
-    Value(std::u16string_view text) : ValueStorage(std::u16string(text)) {}
+    Value(const char16_t* text);
+    Value(std::u16string_view text);
     // Prevent a narrow string literal from silently selecting bool. Text
     // encoding conversion is explicit; UTF16 code units are preserved here.
     Value(const char*) = delete;
@@ -53,6 +53,11 @@ struct NamedValue {
     Value value;
     friend bool operator==(const NamedValue&, const NamedValue&);
 };
+
+// Constructing the variant can instantiate destruction of a reference selector.
+// NamedValue must be complete by then.
+inline Value::Value(const char16_t* text) : ValueStorage(std::u16string(text)) {}
+inline Value::Value(std::u16string_view text) : ValueStorage(std::u16string(text)) {}
 
 namespace detail {
 // Conservative owned capacity estimates; inline string space may be included

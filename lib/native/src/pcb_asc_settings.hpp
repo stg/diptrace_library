@@ -24,8 +24,6 @@ inline constexpr FieldName board[]{
     {"RailShow", u"RailShow"}, {"RailLeft", u"RailLeft"}, {"RailRight", u"RailRight"},
     {"RailTop", u"RailTop"}, {"RailBottom", u"RailBottom"},
     {"ProjectDir", u"ProjectDir"}, {"RelSchem", u"RelSchem"}, {"RelSchem_Variable", u"RelSchem_Variable"},
-    {"ProjectLibs_Name", u"ProjectLibs_Name"}, {"ProjectLibs_Type", u"ProjectLibs_Type"},
-    {"ProjectLibs_Content", u"ProjectLibs_Content"}, {"ProjectLibs_Sorted", u"ProjectLibs_Sorted"},
     {"OriginX", u"OriginX"}, {"OriginY", u"OriginY"}, {"LockNetStructure", u"LockNetStructure"},
     {"CompFontSize", u"CompFontSize"}, {"CompFontName", u"CompFontName"}, {"CompRotate", u"RotateMarkings"},
     {"PatternFontVector", u"PatternFontVector"}, {"PatternFontWidth", u"PatternFontWidth"},
@@ -33,6 +31,12 @@ inline constexpr FieldName board[]{
     {"AssyObjSilk", u"AssyObjSilk"}, {"AssyObjBorders", u"AssyObjBorders"}, {"AssyObjMarking", u"AssyObjMarking"},
     {"AssyObjBoard", u"AssyObjBoard"}, {"AssyObjPads", u"AssyObjPads"},
 };
+
+inline constexpr FieldName project_library_header[]{
+    {"ProjectLibs_Name", u"ProjectLibs_Name"}, {"ProjectLibs_Type", u"ProjectLibs_Type"},
+    {"ProjectLibs_Content", u"ProjectLibs_Content"},
+};
+inline constexpr FieldName project_library_sort[]{{"ProjectLibs_Sorted", u"ProjectLibs_Sorted"}};
 
 inline constexpr FieldName panel[]{
     {"PanelizeSingle", u"Panelize_Single"}, {"Type", u"Panelize_Type"}, {"TabWidth", u"Panelize_TabWidth"},

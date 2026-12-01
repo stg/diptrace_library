@@ -113,6 +113,8 @@ Document Input::decode(Reader source) {
     board_input.end();
     Values values;
     mapped(board_fields, "Board", settings::board, values);
+    mapped(board_fields, "Board", settings::project_library_header, values);
+    mapped(board_fields, "Board", settings::project_library_sort, values);
     for (const auto label : pcb_marking_labels) for (const auto side : pcb_marking_sides) {
         const auto prefix = pcb_marking_prefix(label, "_Global_", side);
         for (const auto suffix : {"Show", "Align"}) {
@@ -998,7 +1000,7 @@ void Input::length_rules(Node board, std::optional<Reader> main, std::optional<R
         PlacedPads& pads, const GraphicKeys& nets, std::vector<PcbImportLengthScope>* check_scopes) {
     if (!main && !input) return;
     struct Policy {
-        std::u16string_view name;
+        std::u16string name;
         double fixed, delta;
         std::optional<std::size_t> net_class;
     };
@@ -1018,7 +1020,7 @@ void Input::length_rules(Node board, std::optional<Reader> main, std::optional<R
     };
     const auto append_policy = [&](Node parent, std::string_view kind, const Policy& rule) {
         return rows_.append("PcbLengthRule", parent, kind,
-            {{"Name", std::u16string(rule.name)}, {"FixedLength", rule.fixed}, {"Delta", rule.delta}});
+            {{"Name", rule.name}, {"FixedLength", rule.fixed}, {"Delta", rule.delta}});
     };
     PcbLengthCleanup cleanup;
     const auto connections = [&](Reader& saved, std::optional<Node> owner, std::optional<std::size_t> net_class,

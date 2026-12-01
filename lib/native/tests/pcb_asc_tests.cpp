@@ -826,7 +826,7 @@ void length_policies() {
           (Pads (Pad 0 "" "" 0 0 (Number -1))
             (Pad 1 "1" "" 0 0 (Number 1) (NetNumber 17) (PadWidth 1) (PadHeight 1))
             (Pad 2 "" "" 0 0 (Number -1)))))
-      (MainLengthRule "Working" 26 1.25 "N" "N" 1 1
+      (MainLengthRule "Working differential length policy" 26 1.25 "N" "N" 1 1
         (pt 7 227 2 -1 -1 18 "Y"))
       (LengthRules
         (LengthRule "Old snapshot" 99 9 "Y" "Y" 1 1 (pt 17 227 1 310 1 70 "Y"))
@@ -852,7 +852,7 @@ void length_policies() {
     auto first = pads.child("Pad");
     const auto result = sense.child("LengthResults"), class_rules = result.child("Rules");
     auto measured = class_rules.child("Rule");
-    require(main.target("Class") == sense && main.text("Name") == u"Working" && main.number("Delta") == 1.25
+    require(main.target("Class") == sense && main.text("Name") == u"Working differential length policy" && main.number("Delta") == 1.25
         && main.boolean("AnyError") && main.child("Rules").child("Rule").target("Pad1") == pads.child("Pad", 1),
         "working policy retains its own selection, limits and measurements");
     require(class_rules.child_count("Rule") == 1 && measured.target("Net") == net && measured.target("Pad1") == first
@@ -890,6 +890,7 @@ void length_policies() {
 
 void cache_directory() {
     const auto source = change(u"(Components)", uR"asc(
+      (Settings (UnitsMIL "Y") (GridEnabled "Y"))
       (ProjectLibs_Name "Project Libraries") (ProjectLibs_Type 2)
       (ProjectLibs_Content 0) (ProjectLibs_Sorted "Y")
       (ProjectLibs_Folders 1 (Folder "parts") (Folder_Variable "$PARTS"))
@@ -923,6 +924,15 @@ void cache_directory() {
     auto edited_board = board;
     edited_board.set("ProjectLibs_Name", u"Board Libraries");
     const auto output = pcb::write_asc(design);
+    require(output.find(u"\n  (CopperPours\n  )\n  (Tables") != std::u16string::npos,
+        "the empty copper-pour section preserves the following project library settings in PCB Layout");
+    std::size_t next = 0;
+    for (const auto tag : {u"(Settings", u"(ProjectLibs_Name ", u"(ProjectLibs_Type ", u"(ProjectLibs_Content ",
+            u"(ProjectLibs_Folders ", u"(ProjectLibs_Libs ", u"(ProjectLibs_Sorted ", u"(DesignCache_Count "}) {
+        const auto position = output.find(tag, next);
+        require(position != std::u16string::npos, "project-library settings surround their path lists after board settings");
+        next = position + 1;
+    }
     const auto reopened = pcb::read_asc(output);
     const auto saved_board = reopened.root().child("Board");
     const auto saved = saved_board.child("DesignCache_Links").child("Link");

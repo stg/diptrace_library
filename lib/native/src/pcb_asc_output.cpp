@@ -153,6 +153,8 @@ std::u16string Output::encode(const Document& document, int version) {
         };
         if (std::ranges::find(handled, name) == std::end(handled) &&
             std::ranges::find(settings::board, name, &settings::FieldName::model) == std::end(settings::board) &&
+            std::ranges::find(settings::project_library_header, name, &settings::FieldName::model) == std::end(settings::project_library_header) &&
+            std::ranges::find(settings::project_library_sort, name, &settings::FieldName::model) == std::end(settings::project_library_sort) &&
             !is_marking() && !std::holds_alternative<Null>(board.get(name)))
             throw std::invalid_argument("PCB ASC board field needs a mapping: " + std::string(name));
     }
@@ -201,6 +203,8 @@ std::u16string Output::encode(const Document& document, int version) {
 }
 
 void Output::library_cache(const Record& board) {
+    // PCB Layout reads the project-library header and sort flag around the path lists.
+    mapped(board, settings::project_library_header);
     for (const auto& [collection, name, variable] : {std::tuple{"ProjectLibs_Folders", "Folder", "Folder_Variable"},
             {"ProjectLibs_Libs", "Lib", "Lib_Variable"}}) {
         if (!board.child_count(collection)) continue;
@@ -212,6 +216,7 @@ void Output::library_cache(const Record& board) {
         }
         out.end_section();
     }
+    mapped(board, settings::project_library_sort);
     const auto cache = board.child_count("CacheLib") ? board.child("CacheLib") : Record{};
     const auto slots = pcb_children(cache, "Slots", "Slot");
     if (board.child_count("DesignCache_Links")) {
@@ -451,8 +456,9 @@ void Output::fill_lines(const Record& fill, std::string_view name, bool spokes) 
 }
 
 void Output::pours(const Record& board) {
+    // PCB Layout also needs this section on boards that have project
+    // libraries and no copper pours.
     const auto pours = pcb_children(board, "CopperPours", "CopperPour");
-    if (pours.empty()) return;
     begin("CopperPours");
     for (const auto& pour : pours) {
         if (!pour.target("Layer")) throw ReferenceError("PCB ASC requires a layer for each copper pour at " + pour.path());
@@ -503,7 +509,7 @@ void Output::pours(const Record& board) {
             notices.add("copper-pour-options", "PCB ASC omits some copper pour options.", pour,
                 "Non-default ratline or shielding choices remain on the source pour.");
     }
-    out.end();
+    out.end_section();
 }
 
 void Output::dimensions(const Record& board) {

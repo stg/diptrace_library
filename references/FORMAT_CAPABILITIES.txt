@@ -321,6 +321,21 @@ emits both sections even when there are no tables or dimensions. Omitting
 them or emitting Settings too early can cause the editor to replace saved
 library-cache definitions during import. Compare re-exports of a board with
 a populated design cache while changing only these sections and their order.
+The project-library name, type and content settings follow board settings and
+precede the folder and library lists. The sort setting follows both lists.
+Moving the header or sort setting earlier can cause DipTrace to reset its value
+on import. This is observable by moving each set of fields separately in a
+PCB ASC with a project library and a sort setting, then re-exporting.
+CopperPours also closes on its own line when empty. Removing this empty
+section from a PCB ASC can discard the project library entries and their
+sort setting. Compare re-exports with and without the empty section to see
+the difference.
+PCB ASC stores literal and variable spellings for linked schematics and
+project libraries. The library retains both. In the tested PCB Layout
+imports the linked schematic uses its literal path. Project library links
+resolve their variable path against the import directory. DipTrace can save
+the resolved spelling in both fields. Use different paths in the two fields
+and re-export to see which target the editor saves.
 
 SCHEMATIC_VERSION
 Net.HiddenId requires output schema >=47; footprint Shape.PadId requires 48.
