@@ -1,0 +1,67 @@
+name: C++ SDK archives
+
+on:
+  workflow_call:
+  workflow_dispatch:
+    inputs:
+      source_tag:
+        description: Existing release tag to package (leave blank for the current commit)
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  sdk:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            platform: ubuntu24.04-x86_64-gnu
+            compiler: g++
+            shell: bash
+          - os: windows-latest
+            platform: windows-x64-ucrt64-gnu
+            compiler: g++
+            shell: msys2 {0}
+          - os: macos-26
+            platform: macos26-arm64-appleclang
+            compiler: clang++
+            shell: bash
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        if: inputs.source_tag != ''
+        with:
+          ref: refs/tags/${{ inputs.source_tag }}
+          path: tagged-source
+          persist-credentials: false
+      - uses: msys2/setup-msys2@v2
+        if: runner.os == 'Windows'
+        with:
+          msystem: UCRT64
+          update: true
+          pacboy: gcc:p cmake:p ninja:p zlib:p
+      - name: Set macOS deployment target
+        if: runner.os == 'macOS'
+        run: echo 'MACOSX_DEPLOYMENT_TARGET=26.0' >> "$GITHUB_ENV"
+      - name: Build, archive and test the C++ SDK
+        env:
+          SOURCE_TAG: ${{ inputs.source_tag }}
+          SDK_TAG: ${{ inputs.source_tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
+        run: |
+          source=.
+          if [[ -n "$SOURCE_TAG" ]]; then source=tagged-source; fi
+          bash .github/scripts/build-cpp-sdk.sh "$source" '${{ matrix.platform }}' '${{ matrix.compiler }}'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cpp-sdk-${{ matrix.platform }}
+          path: dist/diptrace-cpp-sdk-*.zip
+          if-no-files-found: error
