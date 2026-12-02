@@ -243,13 +243,18 @@ you produce with it. The library is provided without warranty; see the
 
 ## Install
 
-The Python package and its import name are both `diptracelib`. Once the first
-release is published, install it into your project with
-`python -m pip install diptracelib`. If you just want the command-line tools,
+Install the Python package from [PyPI](https://pypi.org/project/diptracelib/).
+
+```sh
+python -m pip install diptracelib
+```
+
+Use `import diptracelib` in Python. If you just want the command-line tools,
 use `pipx install diptracelib`. The Git companion also needs Git on `PATH`.
 
-The [build guide](doc/BUILDING.md) covers the wheel platforms, installing a
-downloaded wheel, building from a checkout and using the standalone C++ library.
+For C++, download the static SDK or source from [GitHub Releases](https://github.com/stg/diptrace_library/releases).
+The [build guide](doc/BUILDING.md) lists the supported wheel and SDK platforms
+and shows how to link the library with CMake or build it from source.
 
 Builds with system-font support are based in part on the work of the FreeType Team.
 

@@ -2,8 +2,9 @@
 
 The C++20 API reads, edits and writes schematics, PCB layouts, component
 libraries and pattern libraries. The native Python bindings use the same
-records and editing operations. This API is currently experimental. See the
-[build guide](BUILDING.md#build-the-c-library) to install the SDK and
+records and editing operations. This API is currently experimental.
+[Download the SDK](BUILDING.md#use-a-c-sdk-archive) or
+[build from source](BUILDING.md#build-the-c-library), then
 [link a standalone project](BUILDING.md#link-your-c-application) with `diptrace::core`.
 
 ## Open, edit and save

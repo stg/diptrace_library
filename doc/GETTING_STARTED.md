@@ -13,9 +13,15 @@ If you want a command-line converter rather than a Python API, use the
 
 ## Before you begin
 
-Install the [native Python wheel](BUILDING.md#install-a-python-wheel) into your
-Python environment. Start Python from a project folder where you can save a
-few output files. The snippets build on one another in a single session.
+Install the library in your Python environment.
+
+```sh
+python -m pip install diptracelib
+```
+
+See the [install guide](BUILDING.md#install-a-python-wheel) for supported
+platforms. Start Python from a project folder where you can save a few output
+files. The snippets build on one another in a single session.
 
 Use your own schematic, or create a small `design.dch` with a connector and a
 named net.

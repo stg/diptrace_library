@@ -5,9 +5,9 @@ companions in Git, convert formats, find prior component usage and build bills
 of materials. You can also check how the library handles your own designs.
 These tools show a few uses of the library rather than its full API.
 
-[Install the Python wheel](../doc/BUILDING.md#install-a-python-wheel) to use
-`diptrace-convert`, `diptrace-check`, `diptrace-bom`, `diptrace-db` and
-`git-diptrace`.
+Run `pipx install diptracelib` to get `diptrace-convert`, `diptrace-check`,
+`diptrace-bom`, `diptrace-db` and `git-diptrace`. For a project that also uses the
+Python API, follow the [Python install guide](../doc/BUILDING.md#install-a-python-wheel).
 
 ## Designs in Git
 

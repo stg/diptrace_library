@@ -1,22 +1,18 @@
 # Install and build
 
-Use a Python wheel for scripts and command-line apps. For a standalone C++
-application, [build and install the C++ library](#build-the-c-library) and link
-to it through CMake. The C++ build runs without Python.
+Use the Python package for scripts and command-line apps. For a standalone C++
+application, [download an SDK](#use-a-c-sdk-archive) or
+[build the library from source](#build-the-c-library), then link to it through
+CMake. The C++ library works without Python.
 
 ## Install a Python wheel
 
-Once the first release is published, install the package in your Python
-environment with `python -m pip install diptracelib`. The Python import name is
-`diptracelib`. For the command-line tools alone, use `pipx install diptracelib`.
+Install `diptracelib` from PyPI. The same package provides the Python API and
+the command-line tools. For the tools alone, use `pipx install diptracelib`.
+[PyPI project](https://pypi.org/project/diptracelib/)
 
-The release matrix targets CPython 3.12–3.14 on Windows x64, Linux x86-64
-with glibc 2.28 or newer, and macOS 26 on Apple Silicon.
-[GitHub Releases](https://github.com/stg/diptrace_library/releases)
-
-Use CPython 3.12 or later and a `.whl` file that matches your Python version,
-operating system and CPU architecture if you are installing a downloaded wheel.
-To build a wheel from a source checkout, follow the [wheel build steps](#build-a-python-wheel).
+Wheels are available for CPython 3.12–3.14 on Windows x64, Linux x86-64
+(tested with glibc 2.28), and macOS 26 or newer on Apple Silicon.
 
 From a project directory outside the source checkout, create a virtual
 environment with the interpreter that will run your scripts. Substitute
@@ -26,25 +22,29 @@ environment with the interpreter that will run your scripts. Substitute
 python -m venv .venv
 ```
 
-Replace `your-wheel.whl` with the path to the wheel you built or received.
 On Linux or macOS, run these commands.
 
 ```sh
-.venv/bin/python -m pip install "/path/to/your-wheel.whl"
-.venv/bin/python -c "import diptracelib; print(diptracelib.Document.__module__)"
+.venv/bin/python -m pip install diptracelib
+.venv/bin/python -c "import diptracelib"
 .venv/bin/diptrace-convert --help
 ```
 
 On Windows, use PowerShell.
 
 ```powershell
-.\.venv\Scripts\python.exe -m pip install "C:\path\to\your-wheel.whl"
-.\.venv\Scripts\python.exe -c "import diptracelib; print(diptracelib.Document.__module__)"
+.\.venv\Scripts\python.exe -m pip install diptracelib
+.\.venv\Scripts\python.exe -c "import diptracelib"
 .\.venv\Scripts\diptrace-convert.exe --help
 ```
 
-The import prints `diptracelib._diptrace_native`. Continue with
-[Getting Started](GETTING_STARTED.md) or the [command-line apps](../apps/README.md).
+For an offline install, download the `.whl` for your Python version, operating
+system and architecture, and pass its path to `python -m pip install`.
+[GitHub Releases](https://github.com/stg/diptrace_library/releases)
+
+Continue with [Getting Started](GETTING_STARTED.md) or the
+[command-line apps](../apps/README.md). For other platforms, see
+[how to build a wheel](#build-a-python-wheel).
 
 ## Build a Python wheel
 
@@ -119,6 +119,24 @@ Keep the notices for the code and data included in a redistributed wheel.
 When bundling GNU runtime DLLs, check the source-distribution terms for the
 exact runtime you ship. [GNU runtime license FAQ](https://www.gnu.org/licenses/gcc-exception-3.1-faq.html)
 
+## Use a C++ SDK archive
+
+Download the `diptrace-cpp-sdk-*.zip` for your platform and extract it.
+[GitHub Releases](https://github.com/stg/diptrace_library/releases)
+
+| SDK | Toolchain |
+| --- | --- |
+| Windows x64 | MSYS2 UCRT64 GNU |
+| Ubuntu 24.04 x86-64 | GCC and libstdc++ |
+| macOS 26 on Apple Silicon | Xcode 26 and Apple Clang |
+
+Each archive contains the public headers, the static `diptrace::core` library,
+Expat and the CMake package files. Use CMake 3.20 or later, the toolchain listed
+in `build-info.txt` and its zlib development files (`zlib1g-dev` on Ubuntu).
+Then [link your application](#link-your-c-application) using the extracted
+folder as `CMAKE_PREFIX_PATH`. Use the source build for other toolchains or for
+the optional `diptrace::fonts` system-font measurement library.
+
 ## Build the C++ library
 
 Use CMake 3.20 or later, Ninja, a C++20 compiler and zlib development files. On Windows, run these
@@ -127,8 +145,9 @@ CMake uses an installed Expat 2.10 or later or fetches the pinned release
 during configuration. For an offline build, set `FETCHCONTENT_SOURCE_DIR_EXPAT`
 to an unpacked copy of Expat 2.10.0 when configuring CMake.
 
-From the repository root, build and test the standalone library and install
-the headers, static library and CMake package into `build/sdk`.
+Download the tagged source from [GitHub Releases](https://github.com/stg/diptrace_library/releases)
+or use a checkout. From the source root, build and test the standalone library
+and install the headers, static library and CMake package into `build/sdk`.
 
 ```sh
 cmake -S . -B build/cpp -G Ninja -DCMAKE_BUILD_TYPE=Release \
@@ -153,11 +172,11 @@ add_executable(diptrace_example main.cpp)
 target_link_libraries(diptrace_example PRIVATE diptrace::core)
 ```
 
-Configure from your project folder with the same toolchain used to build the
-SDK. Point `CMAKE_PREFIX_PATH` at the installed prefix from the preceding step.
+Configure from your project folder with a compatible toolchain. Point
+`CMAKE_PREFIX_PATH` at the extracted SDK folder or your `build/sdk` install.
 
 ```sh
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PREFIX_PATH=/path/to/diptrace/build/sdk"
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PREFIX_PATH=/path/to/sdk"
 cmake --build build
 ./build/diptrace_example example-output
 ```
