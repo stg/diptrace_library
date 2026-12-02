@@ -2,6 +2,7 @@
 set -euo pipefail
 
 source_dir=$(cd "$1" && pwd -P)
+commit=$(git -C "$source_dir" rev-parse --verify HEAD)
 platform=$2
 compiler=$3
 build_dir="$PWD/build/cpp-sdk"
@@ -26,7 +27,7 @@ prefix="$build_dir/stage/$name"
 cmake --install "$build_dir" --prefix "$prefix"
 {
   printf 'DipTrace C++ SDK %s\nPlatform: %s\nCommit: %s\n' \
-    "$version" "$platform" "$(git -C "$source_dir" rev-parse HEAD)"
+    "$version" "$platform" "$commit"
   "$compiler" --version
 } > "$prefix/build-info.txt"
 

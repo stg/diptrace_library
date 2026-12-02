@@ -47,6 +47,7 @@ jobs:
         if: runner.os == 'Windows'
         with:
           msystem: UCRT64
+          path-type: inherit
           update: true
           pacboy: gcc:p cmake:p ninja:p zlib:p
       - name: Set macOS deployment target

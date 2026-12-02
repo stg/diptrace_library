@@ -6,7 +6,8 @@ on:
     branches: [master]
     paths:
       - .github/workflows/release.yml
-      - .github/scripts/**
+      - .github/scripts/build-fonts.sh
+      - .github/scripts/verify-wheel.py
       - pyproject.toml
       - lib/bindings/**
       - lib/python/**
