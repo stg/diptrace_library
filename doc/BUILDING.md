@@ -127,15 +127,22 @@ Download the `diptrace-cpp-sdk-*.zip` for your platform and extract it.
 | SDK | Toolchain |
 | --- | --- |
 | Windows x64 | MSYS2 UCRT64 GNU |
-| Ubuntu 24.04 x86-64 | GCC and libstdc++ |
+| Linux x86-64 with glibc 2.28 or newer | GNU C++20 toolchain and compatible libstdc++ |
 | macOS 26 on Apple Silicon | Xcode 26 and Apple Clang |
 
 Each archive contains the public headers, the static `diptrace::core` library,
-Expat and the CMake package files. Use CMake 3.20 or later, the toolchain listed
-in `build-info.txt` and its zlib development files (`zlib1g-dev` on Ubuntu).
+Expat and the CMake package files. Use CMake 3.20 or later, a toolchain compatible
+with the one in `build-info.txt`, and its zlib development files (`zlib1g-dev`
+on Ubuntu and Debian, `zlib-devel` on RHEL and Fedora).
 Then [link your application](#link-your-c-application) using the extracted
 folder as `CMAKE_PREFIX_PATH`. Use the source build for other toolchains or for
 the optional `diptrace::fonts` system-font measurement library.
+
+The Linux archive whose name includes `linux-x86_64-glibc2.28-gnu` is built
+with GCC Toolset 12 on an AlmaLinux 8-based image. The release workflow also
+links and runs a consumer using the Ubuntu 22.04 and Debian 12 toolchains. On an
+older distribution you may need to install a newer GCC to build a C++20 application.
+The original `v0.1.0` Linux archive is the `ubuntu24.04-x86_64-gnu` build.
 
 ## Build the C++ library
 

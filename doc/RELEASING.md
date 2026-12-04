@@ -3,8 +3,10 @@
 Run the Release wheels workflow on the candidate branch. Each job installs
 and tests its repaired wheel before uploading it as an Actions artifact. Run
 the C++ SDK archives workflow on the same commit to check that an independent
-CMake project can link and run against each extracted SDK. Promote the tested
-commit to `master` for release.
+CMake project can link and run against each extracted SDK. For Linux, the
+workflow builds and tests on glibc 2.28 and checks the archive again with the
+Ubuntu 22.04 and Debian 12 toolchains. Promote the tested commit to `master`
+for release.
 
 The PyPI project uses GitHub Trusted Publishing for `stg/diptrace_library`,
 workflow `release.yml` and environment `pypi`.
