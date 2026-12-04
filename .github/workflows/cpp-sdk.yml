@@ -73,10 +73,10 @@ jobs:
             --env SOURCE_TAG --env SDK_TAG --env SDK_PLATFORM quay.io/pypa/manylinux_2_28_x86_64 bash -c '
               set -euo pipefail
               [[ $(getconf GNU_LIBC_VERSION) == "glibc 2.28" ]]
-              dnf install -y gcc-toolset-11-gcc-c++ zlib-devel
+              dnf install -y gcc-toolset-12-gcc-c++ zlib-devel
               # Match the C++ standard library available to Ubuntu 22.04 consumers.
-              export PATH="/opt/rh/gcc-toolset-11/root/usr/bin:/opt/python/cp312-cp312/bin:$PATH"
-              [[ $(g++ -dumpversion) == 11 ]]
+              export PATH="/opt/rh/gcc-toolset-12/root/usr/bin:/opt/python/cp312-cp312/bin:$PATH"
+              [[ $(g++ -dumpversion) == 12 ]]
               python -m pip install --no-cache-dir cmake ninja
               source=/project
               if [[ -n "$SOURCE_TAG" ]]; then source=/project/tagged-source; fi
