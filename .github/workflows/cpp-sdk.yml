@@ -18,7 +18,7 @@ jobs:
       matrix:
         include:
           - os: ubuntu-24.04
-            platform: ubuntu24.04-x86_64-gnu
+            platform: linux-x86_64-glibc2.28-gnu
             compiler: g++
             shell: bash
           - os: windows-latest
@@ -54,6 +54,7 @@ jobs:
         if: runner.os == 'macOS'
         run: echo 'MACOSX_DEPLOYMENT_TARGET=26.0' >> "$GITHUB_ENV"
       - name: Build, archive and test the C++ SDK
+        if: runner.os != 'Linux'
         env:
           SOURCE_TAG: ${{ inputs.source_tag }}
           SDK_TAG: ${{ inputs.source_tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
@@ -61,6 +62,47 @@ jobs:
           source=.
           if [[ -n "$SOURCE_TAG" ]]; then source=tagged-source; fi
           bash .github/scripts/build-cpp-sdk.sh "$source" '${{ matrix.platform }}' '${{ matrix.compiler }}'
+      - name: Build and verify the Linux SDK on glibc 2.28
+        if: runner.os == 'Linux'
+        env:
+          SOURCE_TAG: ${{ inputs.source_tag }}
+          SDK_TAG: ${{ inputs.source_tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
+          SDK_PLATFORM: ${{ matrix.platform }}
+        run: |
+          docker run --rm --volume "$PWD:/project" --workdir /project \
+            --env SOURCE_TAG --env SDK_TAG --env SDK_PLATFORM quay.io/pypa/manylinux_2_28_x86_64 bash -c '
+              set -euo pipefail
+              [[ $(getconf GNU_LIBC_VERSION) == "glibc 2.28" ]]
+              export PATH="/opt/python/cp312-cp312/bin:$PATH"
+              dnf install -y zlib-devel
+              python -m pip install --no-cache-dir cmake ninja
+              source=/project
+              if [[ -n "$SOURCE_TAG" ]]; then source=/project/tagged-source; fi
+              export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="$source"
+              bash .github/scripts/build-cpp-sdk.sh "$source" "$SDK_PLATFORM" g++
+            '
+      - name: Test the extracted Linux SDK on Ubuntu 22.04 and Debian 12
+        if: runner.os == 'Linux'
+        env:
+          SOURCE_TAG: ${{ inputs.source_tag }}
+        run: |
+          set -euo pipefail
+          for image in ubuntu:22.04 debian:12-slim; do
+            docker run --rm --volume "$PWD:/project:ro" --workdir /project --env SOURCE_TAG "$image" bash -c '
+              set -euo pipefail
+              export DEBIAN_FRONTEND=noninteractive
+              apt-get update -qq
+              apt-get install -y --no-install-recommends g++ cmake ninja-build zlib1g-dev
+              getconf GNU_LIBC_VERSION
+              g++ --version
+              source=/project
+              if [[ -n "$SOURCE_TAG" ]]; then source=/project/tagged-source; fi
+              shopt -s nullglob
+              archives=(dist/diptrace-cpp-sdk-*-linux-x86_64-glibc2.28-gnu.zip)
+              [[ ${#archives[@]} -eq 1 ]]
+              bash .github/scripts/verify-cpp-sdk.sh "$source" "${archives[0]}" /tmp/diptrace-consumer g++
+            '
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: cpp-sdk-${{ matrix.platform }}

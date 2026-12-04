@@ -28,20 +28,11 @@ cmake --install "$build_dir" --prefix "$prefix"
 {
   printf 'DipTrace C++ SDK %s\nPlatform: %s\nCommit: %s\n' \
     "$version" "$platform" "$commit"
+  if [[ $platform == linux-* ]]; then getconf GNU_LIBC_VERSION; fi
   "$compiler" --version
 } > "$prefix/build-info.txt"
 
-mkdir -p "$dist_dir" "$build_dir/extracted"
+mkdir -p "$dist_dir"
 archive="$dist_dir/$name.zip"
 (cd "$build_dir/stage" && cmake -E tar cf "$archive" --format=zip -- "$name")
-(cd "$build_dir/extracted" && cmake -E tar xf "$archive")
-
-# Link from a different prefix so the test exercises the archive itself.
-extracted="$build_dir/extracted/$name"
-test -f "$extracted/share/diptrace/LICENSE"
-test -f "$extracted/share/diptrace/Expat.txt"
-cmake -S "$source_dir/lib/native/tests/installed" -B "$build_dir/consumer" -G Ninja \
-  "-DCMAKE_CXX_COMPILER=$compiler" -DCMAKE_BUILD_TYPE=Release \
-  "-DCMAKE_PREFIX_PATH=$extracted"
-cmake --build "$build_dir/consumer" --parallel 2
-ctest --test-dir "$build_dir/consumer" --output-on-failure --no-tests=error
+bash "$(dirname "$0")/verify-cpp-sdk.sh" "$source_dir" "$archive" "$build_dir/verify" "$compiler"
