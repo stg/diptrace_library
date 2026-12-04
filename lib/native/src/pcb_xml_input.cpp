@@ -23,7 +23,8 @@ struct Child {
     std::initializer_list<std::string_view> required{};
 };
 
-constexpr Child children[]{
+// GCC 12 cannot constant-evaluate the nested initializer lists in this table.
+const Child children[]{
     {Tag::source, "Board", Tag::board},
     {Tag::board, "Settings", Tag::settings, "PcbSettings", "Settings"},
     {Tag::settings, "Grid", Tag::grid}, {Tag::settings, "Origin", Tag::origin},
