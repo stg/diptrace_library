@@ -157,9 +157,12 @@ The old `git diptrace commit` command remains as a compatibility wrapper; it is
 not required for everyday commits.
 
 `sync`, `export`, `rebuild` and `check` accept selected native or artifact paths
-relative to the repository root. `check` previews without writing designs;
-`--verify` checks content even if cached file metadata matches. `--stage` stages
-only generated artifacts and refuses to replace an existing staged snapshot.
+relative to the repository root. Use `git diptrace check --report-level info`
+to see which actions would run without writing designs. Git commands and hooks
+report warnings and errors by default. `--report-level info` also shows progress
+and routine conversion details. `--verify` checks content even if cached file
+metadata matches. `--stage` stages only generated artifacts and refuses to
+replace an existing staged snapshot.
 
 ## How synchronization works
 

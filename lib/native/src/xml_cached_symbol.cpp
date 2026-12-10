@@ -1,4 +1,5 @@
 #include "xml_cached_symbol.hpp"
+#include "pcb_cached_group.hpp"
 
 #include <diptrace/component.hpp>
 #include <diptrace/unicode.hpp>
@@ -151,7 +152,9 @@ void XmlCachedSymbol::finish_part(XMLFields& f) {
         const auto found = group_keys_.find(use.key);
         if (found == group_keys_.end()) {
             rows_.update(use.type, use.source, {{std::string(group_field_), UnresolvedReference{{{"Index", use.key}}}}});
-            notice("unresolved-local-reference", "A symbol group is unavailable.", Severity::warning);
+            if (empty_cached_symbol_group(pcb_, group_count_, use.key))
+                notice("empty-cached-symbol-group", "Retained group zero for a symbol with no groups.", Severity::info);
+            else notice("unresolved-local-reference", "A symbol group is unavailable.", Severity::warning);
         } else if (found->second) rows_.resolve(use.source, group_field_, *found->second);
     }
 }

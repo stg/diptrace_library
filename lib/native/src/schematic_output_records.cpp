@@ -1,5 +1,6 @@
 #include "schematic_output_records.hpp"
 #include "schematic_output_keys.hpp"
+#include "xml_catalog_output.hpp"
 
 #include <diptrace/detail/library_output.hpp>
 #include <diptrace/model.hpp>
@@ -46,7 +47,8 @@ void check_footprint_replacement(const Record& old, const Record& part, const Re
 
 } // namespace
 
-void report_omitted_schematic_resources(const Record& cache, const ExportNotices& notices) {
+void report_omitted_schematic_resources(const Record& cache, const ExportNotices& notices,
+                                       std::span<const Record> retained_footprints) {
     for (const auto& [collection, entry] : {std::pair{"Patterns", "Pattern"}, {"PadStyles", "PadStyle"}}) {
         if (!cache.child_count(collection)) continue;
         const auto resources = cache.child(collection);
@@ -56,7 +58,11 @@ void report_omitted_schematic_resources(const Record& cache, const ExportNotices
     }
     if (cache.child_count("PatternCategories")) {
         const auto catalogue = cache.child("PatternCategories");
-        if (catalogue.child_count("Category"))
+        if (!catalogue.child_count("Category")) return;
+        if (reconstructs_pattern_catalogue(catalogue, retained_footprints))
+            notices.add("reconstructed-pattern-catalogue", "The pattern catalogue can be rebuilt from footprint classifications.",
+                        catalogue, "The category names, keys and order are retained.", Severity::info);
+        else
             notices.add("unused-pattern-catalog", "The destination has no standalone pattern catalogue.",
                         catalogue, "Cached definitions retain their classifications.");
     }

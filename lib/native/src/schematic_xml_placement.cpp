@@ -239,7 +239,8 @@ void SchematicXmlPlacement::bind(SchematicXmlLibrary* library, const KeyMap& she
             if (group == groups.end()) throw xml::Error(entry.at, "unresolved XML component group");
             rows_.resolve(entry.node, "GroupRef", group->second);
         }
-        instantiate(entry, *definition);
+        instantiate(entry, definition->definition);
+        library->record_placement(*definition, entry.node);
     }
     const auto lookup = [this](std::int64_t key) { return part(key); };
     for (const auto& entry : entries_) bind_imported_hierarchy_block(rows_, entry.node, false, pages, lookup);

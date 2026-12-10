@@ -121,6 +121,13 @@ Each entry carries its own local pin assignments. The shared slot remains in
 the editable source, and reopening the XML gives the entries independent
 identities. Compare the selectors of a repeated active DCH link with its
 DesignCache and Component entries after XML conversion to observe the limit.
+Placed parts can also use styles outside the active cache. Older DCHXML
+revisions carry a placed datasheet in that style. When every placement using
+such a style resolves to the same link, the model keeps the link on the
+placements. XML output can then supply it through a compatible inactive style.
+An active cache datasheet or a distinct style value remains independent and
+warns when DCH cannot store it. Compare DesignCache Count, ComponentStyle and
+the placed datasheet before and after repeated DCHXML and DCH conversions.
 For agreeing resolved pin/net occurrences, ordered Net.Parts members own the
 pin identity. Pin.Net is the derived/editable reverse view; NetNumber and member
 indices are calculated compatibility values. No duplicate numeric membership
@@ -1449,6 +1456,16 @@ classification even when the DIP cache has no corresponding catalogue.
 Converting a board containing multiple classifications to DIPXML makes the
 labels and the generated links observable. Use a declared resource and an
 unnamed, unavailable selection to distinguish their keys from generated keys.
+PCB binary and ASC assign local pad keys by position, retaining the physical
+pads and their resolved associations. Those diagnostics are informational.
+XML keys may be renumbered, including after an explicit edit to a pad key.
+For example, change a pad Id and the references to it, convert through DIP
+and compare the referenced pad, net and cache pin in the resulting DIPXML.
+
+An embedded PCB symbol can carry group 0 with an empty Groups table. DIP and
+DIPXML preserve that selector and report it as information. An unavailable
+selector in a populated symbol group table still warns. Compare the group
+table and pin/drawing Group selectors across a canonical DIP and DIPXML pair.
 
 STANDALONE_LIBRARY_RESOURCES
 CacheLib/Patterns, CacheLib/PadStyles and PatternCategories retain unused resources
@@ -1457,6 +1474,9 @@ that their embedded schematic representation cannot carry. The component
 catalogue and each cached footprint's own classification are separate and
 remain available in DCH. Reports use standalone-library-resources for standalone
 patterns or pad styles and unused-pattern-catalog for the separate registry.
+For DCH and DIP export, a pattern catalogue is informational when the retained
+footprints' classifications regenerate exactly the same ordered names and keys.
+An independent category, type or subtype still triggers a warning.
 To see the boundary, save DCHXML with distinct component and physical catalogues,
 an unreferenced pad style, and a classified embedded footprint. Compare the two
 catalogues and the footprint classification with the reopened DCH. An unresolved

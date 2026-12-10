@@ -228,6 +228,9 @@ class InstallationTests(unittest.TestCase):
         original = lib.serialize
         def with_notice(document, **options):
             options['report'].notices.append(ConversionNotice(
+                rule='test-info', destination=options['format'],
+                message='completed conversion information', severity='info'))
+            options['report'].notices.append(ConversionNotice(
                 rule='test-warning', destination=options['format'],
                 message='completed conversion warning', severity='warning'))
             return original(document, **options)
@@ -236,7 +239,8 @@ class InstallationTests(unittest.TestCase):
             self.assertEqual(main(['--repo', str(self.root), 'sync']), 1)
         self.assertIn('completed conversion warning', errors.getvalue())
         self.assertIn('Error:', errors.getvalue())
-        self.assertIn('export design.dch', output.getvalue())
+        self.assertNotIn('completed conversion information', errors.getvalue())
+        self.assertEqual(output.getvalue(), '')
         self.assertTrue(self.text.exists())
 
     def test_unavailable_component_and_pattern_families_report_library_identity(self):

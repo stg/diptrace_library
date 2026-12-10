@@ -434,6 +434,65 @@ void library_rejects_invalid_input() {
     }
 }
 
+void cached_conversion_diagnostics() {
+    auto resources = std::string(library);
+    constexpr std::string_view groups = R"(<Groups><Item Number="81" X="1" Y="2"/></Groups>)";
+    resources.erase(resources.find(groups), groups.size());
+    for (auto position = resources.find(R"(Group="81")"); position != std::string::npos;
+         position = resources.find(R"(Group="81")"))
+        resources.replace(position, std::string_view{R"(Group="81")"}.size(), R"(Group="0")");
+    for (const auto key : {R"(Number="23")", R"(Index="23")"})
+        resources.replace(resources.find(key), std::string_view{key}.size(), std::string_view{key}.starts_with("Number")
+            ? R"(Number="0")" : R"(Index="0")");
+    const auto source = change("<Board>", resources + "<Board>");
+    ConversionReport report;
+    const auto design = read(source, {&report});
+    const auto has = [&](std::string_view rule, Severity severity) {
+        return std::ranges::any_of(report.notices, [&](const auto& notice) {
+            return notice.rule == rule && notice.severity == severity;
+        });
+    };
+    require(has("empty-cached-symbol-group", Severity::info)
+        && !has("unresolved-local-reference", Severity::warning), "empty symbol group zero is expected on XML import");
+    const auto binary = pcb::write_dip(design, {.diagnostics = {&report}});
+    const auto reopened = pcb::read_dip(binary, {.diagnostics = {&report}});
+    const auto xml = read(pcb::write_dipxml(reopened, {.diagnostics = {&report}}));
+    const auto cache = xml.root().child("Board").child("CacheLib");
+    const auto definition = cache.child("Slots").child("Slot").child("Definition");
+    const auto pin = definition.child("Part").child("Pins").child("Pin");
+    require(pin.integer("UnresolvedGroupId") == 0 && std::holds_alternative<UnresolvedReference>(pin.get("Group"))
+        && pin.target("Pad") == definition.child("Pattern").child("Pads").child("Pad"),
+        "group zero stays unbound when binary rekeys the connected pad");
+    require(has("cached-pad-persistent-key", Severity::info)
+        && !has("cached-pad-persistent-key", Severity::warning)
+        && !has("unresolved-local-group", Severity::warning), "lossless position and group handling is informational");
+    const auto category = cache.child("PatternCategories").child("Category");
+    require(has("reconstructed-pattern-catalogue", Severity::info)
+        && category.integer("Index") == 0 && category.text("Name") == u"Packages",
+        "the classified footprint regenerates the same pattern category");
+    require(has("independent-library-definitions", Severity::warning),
+        "independent pad styles and footprints still warn");
+
+    auto invalid_group = resources;
+    invalid_group.insert(invalid_group.find("<Pins>"), groups);
+    report.notices.clear();
+    const auto unavailable = read(change("<Board>", invalid_group + "<Board>"), {&report});
+    require(has("unresolved-local-reference", Severity::warning)
+        && !has("empty-cached-symbol-group", Severity::info), "zero remains unavailable in a nonempty group table");
+    require(unavailable.root().child("Board").child("CacheLib").child("Slots").child_count("Slot") == 1,
+        "missing group selectors remain editable");
+
+    auto categories = design.root().child("Board").child("CacheLib").child("PatternCategories");
+    (void)categories.add("Category", {"CatalogCategory", {{"Index", std::int64_t{1}}, {"Name", u"Standalone"}}, {}});
+    report.notices.clear();
+    (void)pcb::write_dip(design, {.diagnostics = {&report}});
+    require(!has("reconstructed-pattern-catalogue", Severity::info)
+        && std::ranges::any_of(report.notices, [&](const auto& notice) {
+            return notice.rule == "independent-library-definitions" && notice.severity == Severity::warning
+                && notice.paths == std::vector{categories.path()};
+        }), "an independent category still warns");
+}
+
 void placed_components() {
     auto source = change("<Board>", std::string(library) + "<Board>");
     constexpr std::string_view old_pad = "Id=\"17\" Style=\"S\" X=\"10\"";
@@ -523,6 +582,12 @@ void placed_components() {
         && reopened.child("Components").child("Component").text("RefDes") == u"J1",
         "DIP reports loss of independent template text and writes the placed designator");
     const auto saved_pad = saved.child("Pads").child("Pad", 1);
+    require(std::ranges::any_of(report.notices, [&](const auto& item) {
+            return item.rule == "pad-persistent-key" && item.severity == Severity::info
+                && item.paths == std::vector{top_pad.path()};
+        }) && std::ranges::none_of(report.notices, [](const auto& item) {
+            return item.rule == "pad-persistent-key" && item.severity == Severity::warning;
+        }), "DIP reports positional keys as informational");
     require(saved_pad.target("Net") == reopened.child("Nets").child("Net") && near(saved_pad.number("X"), 1.25)
         && saved.child("Dimensions").child("Dimension").target("Attachment1") == saved_pad && near(bottom_pad.number("X"), -1.143),
         "DIP output projects the edited pad and its live attachment without affecting other placements");
@@ -2532,6 +2597,7 @@ int main() {
         board_drawings();
         compressed_pour_fills();
         embedded_library();
+        cached_conversion_diagnostics();
         library_rejects_invalid_input();
         placed_components();
         placed_pad_options();

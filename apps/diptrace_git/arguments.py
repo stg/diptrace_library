@@ -12,10 +12,10 @@ def build_parser():
     parser = argparse.ArgumentParser(
         prog='git diptrace', description=DESCRIPTION,
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog="Examples:\n  git diptrace init\n  git diptrace enable '*.dch'\n  git diptrace check",
+        epilog="Examples:\n  git diptrace init\n  git diptrace enable '*.dch'\n  git diptrace check --report-level info",
     )
     parser.add_argument('--repo', type=Path, default=Path('.'), help='target Git working directory')
-    add_report_argument(parser)
+    add_report_argument(parser, show_progress=False)
     commands = parser.add_subparsers(dest='command', required=True)
     public = {}
 
@@ -63,5 +63,5 @@ def build_parser():
     filter_cmd.add_argument('mode', choices=('clean', 'smudge'))
     filter_cmd.add_argument('path')
     for cmd in (*public.values(), hook, monitor, filter_cmd):
-        add_report_argument(cmd, default=argparse.SUPPRESS)
+        add_report_argument(cmd, default=argparse.SUPPRESS, show_progress=False)
     return parser, public

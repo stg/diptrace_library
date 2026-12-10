@@ -91,7 +91,14 @@ public:
 
 private:
     struct Physical { Record pattern; XmlFootprintKeys keys; std::size_t style = 0; };
-    struct Variant { Record symbol; std::size_t pattern; bool placed = false; std::int64_t turns = 0; };
+    struct Variant {
+        Record symbol;
+        std::size_t pattern;
+        bool placed = false;
+        std::int64_t turns = 0;
+        Record placement_datasheet{};
+        bool used_by_instance = false;
+    };
     struct Style { std::size_t slot, variant; };
     struct Instance { Variant definition; Style style{}; };
     enum class SymbolProjection { complete, placement_match };
@@ -191,9 +198,10 @@ private:
         if (instances_.empty()) return;
         std::unordered_map<std::size_t, std::vector<Style>> candidates;
         std::unordered_map<std::size_t, std::vector<Style>> grouped;
-        const auto variant_at = [&](Style style) -> const Variant& { return slots_[style.slot][style.variant]; };
-        const auto signature = [&](const Variant& v, SymbolProjection mode = SymbolProjection::complete) {
-            return capture([&] { write_symbol(v, nullptr, {}, mode); });
+        const auto variant_at = [&](Style style) -> Variant& { return slots_[style.slot][style.variant]; };
+        const auto signature = [&](const Variant& v, SymbolProjection mode = SymbolProjection::complete,
+                                   bool include_datasheet = true) {
+            return capture([&] { write_symbol(v, nullptr, {}, mode, include_datasheet); });
         };
         const auto hash = std::hash<std::string_view>{};
         const bool needs_groups = std::ranges::any_of(instances_, [&](const Instance& instance) {
@@ -207,6 +215,36 @@ private:
                 if (needs_groups && has_grouped_pins(variant))
                     grouped[hash(signature(variant, SymbolProjection::placement_match))].push_back(style);
             }
+        std::optional<std::unordered_map<std::size_t, std::vector<Style>>> blank_datasheets;
+        const auto share_placement_datasheet = [&](const Variant& placement) -> std::optional<Style> {
+            const auto link = std::get<std::u16string>(placement.symbol.get("Datasheet", u""));
+            if (link.empty()) return std::nullopt;
+            if (!blank_datasheets) {
+                blank_datasheets.emplace();
+                for (auto slot = active_slots_; slot < slots_.size(); ++slot)
+                    for (std::size_t index = 0; index < slots_[slot].size(); ++index) {
+                        const auto& variant = slots_[slot][index];
+                        if (!variant.placed && variant.symbol.get("Datasheet", u"") == Value{u""})
+                            (*blank_datasheets)[hash(signature(variant, SymbolProjection::complete, false))]
+                                .push_back({slot, index});
+                    }
+            }
+            // Older XML revisions carry the placed datasheet in its style.
+            // Reuse a compatible style outside the active cache when its
+            // other placements can still resolve their original values.
+            const auto projected = signature(placement, SymbolProjection::complete, false);
+            const auto bucket = blank_datasheets->find(hash(projected));
+            if (bucket == blank_datasheets->end()) return std::nullopt;
+            for (const auto style : bucket->second) {
+                auto& variant = variant_at(style);
+                if (variant.used_by_instance &&
+                    (!variant.placement_datasheet.valid() || variant.placement_datasheet.text("Datasheet") != link)) continue;
+                if (signature(variant, SymbolProjection::complete, false) != projected) continue;
+                variant.placement_datasheet = placement.symbol;
+                return style;
+            }
+            return std::nullopt;
+        };
         for (auto& instance : instances_) {
             if (has_grouped_pins(instance.definition)) {
                 // Cached group geometry and drawing assignments belong to the
@@ -227,6 +265,7 @@ private:
                 }
                 if (selected) {
                     instance.style = *selected;
+                    variant_at(*selected).used_by_instance = true;
                     continue;
                 }
                 notices.add("placed-symbol-group", "DCHXML has no compatible cached group definition for this placement.",
@@ -240,11 +279,13 @@ private:
                 return signature(slots_[style.slot][style.variant]) == contents;
             });
             if (match != bucket.end()) instance.style = *match;
+            else if (const auto shared = share_placement_datasheet(instance.definition)) instance.style = *shared;
             else {
                 instance.style = {slots_.size(), 0};
                 slots_.push_back({instance.definition});
                 bucket.push_back(instance.style);
             }
+            variant_at(instance.style).used_by_instance = true;
         }
     }
 
@@ -271,6 +312,7 @@ private:
                     link, "The same definitions and pin assignments remain available in both entries.");
             append_slot(*slot);
         }
+        active_slots_ = slots_.size();
         for (const auto& slot : schematic_children(cache, "Slots", "Slot"))
             if (!included.contains(slot)) append_slot(slot);
         for (const auto& part : records_.children(design, "Components", "Part")) {
@@ -474,7 +516,8 @@ private:
     }
 
     void write_symbol(const Variant& variant, const SchematicXmlOutputOptions* options = nullptr,
-            std::u16string_view project_dir = {}, SymbolProjection projection = SymbolProjection::complete) {
+            std::u16string_view project_dir = {}, SymbolProjection projection = SymbolProjection::complete,
+            bool include_datasheet = true) {
         const auto& symbol = variant.symbol;
         const auto& physical = patterns_[variant.pattern];
         const auto type = symbol.integer("PartType");
@@ -508,7 +551,7 @@ private:
         out.begin("Origin");
         point(definition_point({symbol.number("Origin_X"), symbol.number("Origin_Y")}, variant.turns));
         out.end();
-        optional_text(symbol, "Datasheet");
+        if (include_datasheet) optional_text(variant.placement_datasheet.valid() ? variant.placement_datasheet : symbol, "Datasheet");
         spice(symbol);
         optional_text(symbol, "Manufacturer");
         component_catalogue_.reference(out, symbol);
@@ -595,6 +638,7 @@ private:
     std::vector<Physical> patterns_;
     XmlCatalogueOutput component_catalogue_{false}, pattern_catalogue_{true};
     std::vector<std::vector<Variant>> slots_;
+    std::size_t active_slots_ = 0;
     std::vector<std::size_t> unique_patterns_;
     std::vector<Instance> instances_;
 };

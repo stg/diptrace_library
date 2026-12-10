@@ -721,6 +721,55 @@ void check_grouped_placement_reuses_cached_symbol() {
     check(schematic::write_dchxml(reopened, {.version = 52}) == output, "the next save keeps the same cached definition");
 }
 
+void check_placement_datasheet_stability() {
+    std::string source(input);
+    constexpr std::string_view empty = "<Components/>";
+    source.replace(source.find(empty), empty.size(), R"xml(
+    <Components><Part Id="71" ComponentStyle="Placed" Sheet="3">
+      <RefDes>U1</RefDes><Pins><Pin/></Pins>
+    </Part></Components>)xml");
+    source.replace(source.rfind(empty), empty.size(), R"xml(
+    <Components><Component ComponentStyle="Placed"><Part RefDes="U">
+      <Name>Sensor</Name><Datasheet>sensor.pdf</Datasheet><Pins><Pin X="0" Y="0"/></Pins>
+    </Part></Component></Components>)xml");
+    const auto design = [](const Document& doc) { return doc.root().child("Schematic"); };
+    const auto slots = [&](const Document& doc) { return design(doc).child("CacheLib").child("Slots"); };
+    for (const int version : {schematic::xml_default_write_version(), 52}) {
+        auto current = read(source);
+        for (int pass = 0; pass < 3; ++pass) {
+            check(slots(current).child_count("Slot") == 1
+                && slots(current).child("Slot").child("Definition").child("Part").text("Datasheet").empty()
+                && design(current).child("Components").child("Part").text("Datasheet") == u"sensor.pdf",
+                "placement link stays editable without gaining cached copies");
+            ConversionReport report;
+            const auto saved = schematic::read_dch(schematic::write_dch(current, {.diagnostics = {&report}}));
+            check(std::ranges::none_of(report.notices, [](const auto& notice) {
+                return notice.rule == "cached-symbol-datasheet";
+            }), "no independent datasheet is lost");
+            current = read(schematic::write_dchxml(saved, {.version = version}));
+        }
+    }
+
+    auto active_source = source;
+    active_source.insert(active_source.find("<SheetSettings>"), "<DesignCache Count=\"1\"/>");
+    const auto active = read(active_source);
+    ConversionReport report;
+    (void)schematic::write_dch(active, {.diagnostics = {&report}});
+    check(slots(active).child("Slot").child("Definition").child("Part").text("Datasheet") == u"sensor.pdf"
+        && std::ranges::any_of(report.notices, [](const auto& notice) {
+            return notice.rule == "cached-symbol-datasheet" && notice.severity == Severity::warning;
+        }), "an independently cached datasheet remains editable and warns on binary export");
+
+    source.insert(source.find("</Part></Components>") + std::string_view{"</Part>"}.size(), R"xml(
+    <Part Id="72" ComponentStyle="Placed" Sheet="3">
+      <RefDes>U2</RefDes><Datasheet>replacement.pdf</Datasheet><Pins><Pin/></Pins>
+    </Part>)xml");
+    const auto distinct = read(source);
+    check(slots(distinct).child("Slot").child("Definition").child("Part").text("Datasheet") == u"sensor.pdf"
+        && design(distinct).child("Components").child("Part", 1).text("Datasheet") == u"replacement.pdf",
+        "overridden placements leave the style's own datasheet independent");
+}
+
 void check_placed_symbols() {
     auto source = embedded_symbol_source();
     constexpr std::string_view empty = "<Components/>";
@@ -1073,6 +1122,7 @@ int main() {
         check_cached_slot_path_omissions();
         check_inactive_pad_geometry();
         check_grouped_placement_reuses_cached_symbol();
+        check_placement_datasheet_stability();
         check_placed_symbols();
         check_schematic_xml_output();
         check_sheet_fill_color();

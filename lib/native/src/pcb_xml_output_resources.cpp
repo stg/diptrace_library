@@ -1,4 +1,5 @@
 #include "pcb_xml_encoder.hpp"
+#include "pcb_cached_group.hpp"
 #include "pcb_static_via.hpp"
 #include "pcb_import_placement.hpp"
 #include "xml_catalog_output.hpp"
@@ -49,9 +50,13 @@ bool LibraryOutput::active_symbol_record(const Record& row) {
 }
 
 std::int64_t LibraryOutput::group_key(const Record& row, std::span<const std::int64_t> keys) {
-    if (xml_missing_key(row.get("Group")))
-        notices.add("unresolved-local-reference", "DIPXML retains an unavailable symbol group.", row,
+    if (const auto key = xml_missing_key(row.get("Group"))) {
+        if (empty_cached_symbol_group(true, keys.size(), *key))
+            notices.add("empty-cached-symbol-group", "Retained group zero for a symbol with no groups.", row,
+                "No group assignment is required.", Severity::info);
+        else notices.add("unresolved-local-reference", "DIPXML retains an unavailable symbol group.", row,
             "Generated group keys avoid the unavailable selection.");
+    }
     return xml_selection(row, "Group", keys);
 }
 

@@ -431,6 +431,7 @@ private:
         row.require("Schematic");
         bind_cache_prefix(row.position);
         placement_->bind(library_ ? &*library_ : nullptr, sheet_keys_, group_keys_, pages_);
+        if (library_) library_->consolidate_placement_datasheets(static_cast<std::size_t>(cache_count_));
         topology_->bind(*placement_, diagnostics_);
         bind_simulation_ground(rows_, *simulator_, ground_key_, topology_->net(ground_key_));
         for (const auto& signal : signals_)

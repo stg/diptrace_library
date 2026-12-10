@@ -1,4 +1,5 @@
 #include "pcb_dip_input.hpp"
+#include "pcb_cached_group.hpp"
 #include "pcb_markings.hpp"
 #include "pcb_import_placement.hpp"
 
@@ -25,7 +26,7 @@ struct LocalGroupChoice {
     std::int64_t key;
 };
 
-struct LocalGroupChanges { std::size_t compacted = 0, unavailable = 0; };
+struct LocalGroupChanges { std::size_t compacted = 0, unavailable = 0, empty_symbol_groups = 0; };
 
 void import_notice(const Diagnostics& diagnostics, const char* rule, const char* text, const char* recovery,
                    Severity severity = Severity::info) {
@@ -54,7 +55,8 @@ void bind_local_groups(wire::Reader& input, LibraryImport& rows, Node owner, std
         if (key < saved.size() && saved[key]) rows.resolve(choice.node, "Group", *saved[key]);
         else if (!compacted) {
             rows.update(choice.type, choice.node, {{"Group", UnresolvedReference{{{"Index", choice.key}}}}});
-            ++changes.unavailable;
+            if (empty_cached_symbol_group(kind == "Groups", count, choice.key)) ++changes.empty_symbol_groups;
+            else ++changes.unavailable;
         }
     }
     if (compacted) ++changes.compacted;
@@ -290,6 +292,8 @@ void DipInput::cached_geometry(std::span<const DipCachedDefinition> definitions,
     }
     if (changes.compacted) import_notice(diagnostics, "local-group-normalization",
         "Removed inactive cached groups and cleared unavailable selections.", "Current local group identities are retained.");
+    if (changes.empty_symbol_groups) import_notice(diagnostics, "empty-cached-symbol-group",
+        "Retained group zero for symbols with no groups.", "No group assignment is required.");
     if (changes.unavailable) import_notice(diagnostics, "unresolved-local-group", "Cached drawing group selections are unavailable.",
         "Assign a current local group to repair the selection.", Severity::warning);
 }

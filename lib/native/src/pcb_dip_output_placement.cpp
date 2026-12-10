@@ -423,7 +423,7 @@ void DipEncoder::placed_components() {
         footprint_slots(pattern, "Pads", "Pad", [&](const Record& pad) {
             if (pad.valid() && pad.has("Id"))
                 notices_.add("pad-persistent-key", "DIP generates positional pad keys.", pad,
-                    "Pad data and relationships are retained.");
+                    "Pad data and relationships are retained.", Severity::info);
             placed_pad(pad, placed.shift, via_layers);
         });
         const auto authored_shapes = optional_child(pattern, "Shapes");

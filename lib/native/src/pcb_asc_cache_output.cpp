@@ -1,4 +1,5 @@
 #include "pcb_asc_placement.hpp"
+#include "pcb_cached_group.hpp"
 #include "pcb_dip_encoder.hpp"
 
 #include <diptrace/detail/numeric.hpp>
@@ -113,7 +114,12 @@ std::int64_t PlacementOutput::cached_group_key(const Record& row, const CacheRow
     const auto key = row.integer("UnresolvedGroupId");
     if (key < 0 || static_cast<std::uint64_t>(key) < groups.records.size())
         throw ReferenceError("PCB ASC might bind an unavailable local group to an unrelated record at " + row.path());
-    notices.add("unresolved-local-reference", "PCB ASC retains an unavailable local group selection.", row,
+    const auto collection = row.parent();
+    const auto owner = collection ? collection->parent() : std::nullopt;
+    if (empty_cached_symbol_group(owner && owner->kind() == "Part", groups.positions.size(), key))
+        notices.add("empty-cached-symbol-group", "Retained group zero for a symbol with no groups.", row,
+            "No group assignment is required.", Severity::info);
+    else notices.add("unresolved-local-reference", "PCB ASC retains an unavailable local group selection.", row,
         "Assign a current group to resolve the selection.");
     return key;
 }
@@ -221,7 +227,8 @@ void PlacementOutput::cached_pad(const Record& pad, const Record& pattern, std::
         paste(pad, "PadMask_TopSegments");
         paste(pad, "PadMask_BotSegments");
         if (pad.has("Id"))
-            notices.add("pad-persistent-key", "PCB ASC generates positional pad keys.", pad, "Current pad relationships are retained.");
+            notices.add("pad-persistent-key", "PCB ASC generates positional pad keys.", pad,
+                "Current pad relationships are retained.", Severity::info);
     } else {
         // Generate a neutral boundary using the current pad construction defaults.
         out.text(u""); out.text(u""); real(0.); real(0.);

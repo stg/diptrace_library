@@ -107,7 +107,15 @@ void DchEncoder::library_cache(const Record& schematic, const SchematicKeyPlan& 
         return;
     }
     const auto cache = schematic.child("CacheLib");
-    if (options_.diagnostics.report) report_omitted_schematic_resources(cache, notices_);
+    if (options_.diagnostics.report) {
+        std::vector<Record> patterns;
+        if (cache.child_count("PatternCategories")) {
+            for (const auto& slot : slots)
+                for (const auto& definition : slot.children("Definition")) patterns.push_back(definition.child("Pattern"));
+            for (const auto& part : records_.children(schematic, "Components", "Part")) patterns.push_back(records_.footprint(part));
+        }
+        report_omitted_schematic_resources(cache, notices_, patterns);
+    }
     if (cache.child_count("Categories")) write_categories(out_, cache.child("Categories"));
     else count(0);
     text_rows(cache, "Subfolders", "Folder", "Name");

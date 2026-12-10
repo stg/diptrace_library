@@ -4,6 +4,7 @@
 #include <diptrace/detail/record_hash.hpp>
 #include <diptrace/record.hpp>
 
+#include <span>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -12,7 +13,8 @@ namespace diptrace::detail {
 class ExportNotices;
 enum class SchematicOutputProfile { all, compact, xml };
 
-void report_omitted_schematic_resources(const Record& cache, const ExportNotices& notices);
+void report_omitted_schematic_resources(const Record& cache, const ExportNotices& notices,
+                                       std::span<const Record> retained_footprints = {});
 
 // Save-time membership and ordinals for collections with omitted records.
 // All retained values and relationships still belong to the source document.

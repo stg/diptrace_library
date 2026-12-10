@@ -28,9 +28,9 @@ def diagnostics(result, console, *, include_errors=True):
 def show(result, console):
     diagnostics(result, console)
     for message in (*result.actions, *result.pending):
-        console.info(message)
+        console.diagnostic('info', message)
     if not result.actions and not result.pending:
-        console.info('No conversion needed.')
+        console.diagnostic('info', 'No conversion needed.')
 
 
 def monitor_reply():
@@ -56,7 +56,7 @@ def main(argv=None):
     config_action = False
     try:
         if args.command == 'install-help':
-            console.info(f'Git help page installed at {install_html(find_git(), args.repo.resolve())}')
+            console.diagnostic('info', f'Git help page installed at {install_html(find_git(), args.repo.resolve())}')
             return 0
         with internal_commands():
             repo = Repository(args.repo)
@@ -66,7 +66,7 @@ def main(argv=None):
                                   migrate_legacy=args.migrate)
                 config_action = False
                 if message:
-                    console.info(message)
+                    console.diagnostic('info', message)
                 show(synchronize(repo), console)
                 if os.name == 'nt' and HTML_MANUAL.is_file():
                     try:
@@ -74,14 +74,14 @@ def main(argv=None):
                     except (OSError, ValueError, subprocess.SubprocessError) as error:
                         console.diagnostic('warning', f'Could not install Git help: {error}. '
                                            'Use git diptrace -h for terminal help.')
-                console.info('Installed local integration. Commit settings, .gitignore, .gitattributes and generated artifacts.')
+                console.diagnostic('info', 'Installed local integration. Commit settings, .gitignore, .gitattributes and generated artifacts.')
             elif args.command in ('enable', 'disable'):
                 config_action = True
                 change_selection(repo, args.pathspecs, enabled=args.command == 'enable')
                 config_action = False
                 if args.command == 'enable':
                     show(synchronize(repo, untrack=args.untrack), console)
-                console.info(args.command + ': ' + ' '.join(args.pathspecs))
+                console.diagnostic('info', args.command + ': ' + ' '.join(args.pathspecs))
             elif args.command == 'selection':
                 for rule in load_config(repo)['rules']:
                     print(('enable ' if rule['enabled'] else 'disable ') + shlex.join(rule['pathspecs']))
@@ -89,7 +89,7 @@ def main(argv=None):
                 config_action = True
                 uninstall(repo)
                 config_action = False
-                console.info('Restored previous Git settings. Designs, artifacts and portable settings were kept.')
+                console.diagnostic('info', 'Restored previous Git settings. Designs, artifacts and portable settings were kept.')
             elif args.command == 'filter':
                 if args.mode == 'clean' and repo.path(CONFIG).is_file():
                     binary, separator, extension = args.path.rpartition('.git.')
@@ -131,7 +131,7 @@ def main(argv=None):
                 diagnostics(partial, console, include_errors=False)
             if args.command not in ('monitor', 'filter', 'hook'):
                 for action in partial.actions:
-                    console.info(action)
+                    console.diagnostic('info', action)
         console.failure('diptrace-git failed', error_message(error))
         if args.command == 'monitor':
             monitor_reply()  # Required clean filtering/pre-commit handles the recorded failure.

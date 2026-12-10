@@ -1,4 +1,6 @@
 #include "pcb_dip_encoder.hpp"
+#include "pcb_cached_group.hpp"
+#include "xml_catalog_output.hpp"
 
 #include <diptrace/detail/catalogue_codec.hpp>
 #include <algorithm>
@@ -147,11 +149,27 @@ void DipEncoder::library_cache() {
     const auto categories = child(cache, "Categories");
     if (categories.valid()) write_categories(out_, categories); else count(0);
     named_text_rows(cache, "Subfolders", "Folder", "Name");
-    if (cache.valid()) for (const auto name : {"Patterns", "PadStyles", "PatternCategories"}) {
-        const auto collection = child(cache, name);
-        if (collection.valid() && collection.child_count())
-            notices_.add("independent-library-definitions", "DIP omits independent library catalogue entries.", collection,
-                "Placed and cached definitions are retained.");
+    if (options_.diagnostics.report && cache.valid()) {
+        for (const auto name : {"Patterns", "PadStyles"}) {
+            const auto collection = child(cache, name);
+            if (collection.valid() && collection.child_count())
+                notices_.add("independent-library-definitions", "DIP omits independent library catalogue entries.", collection,
+                    "Placed and cached definitions are retained.");
+        }
+        const auto catalogue = child(cache, "PatternCategories");
+        if (catalogue.valid() && catalogue.child_count("Category")) {
+            std::vector<Record> patterns;
+            for (const auto& slot : slots)
+                for (const auto& definition : slot.definitions)
+                    if (const auto pattern = child(definition, "Pattern"); pattern.valid()) patterns.push_back(pattern);
+            for (const auto& placed : placements())
+                if (placed.pattern.valid()) patterns.push_back(placed.pattern);
+            if (reconstructs_pattern_catalogue(catalogue, patterns))
+                notices_.add("reconstructed-pattern-catalogue", "The pattern catalogue can be rebuilt from footprint classifications.",
+                    catalogue, "The category names, keys and order are retained.", Severity::info);
+            else notices_.add("independent-library-definitions", "DIP omits independent library catalogue entries.", catalogue,
+                "Placed and cached definitions retain their classifications.");
+        }
     }
     count(slots.size());
     for (const auto& slot : slots) {
@@ -198,7 +216,7 @@ void DipEncoder::cached_footprint(const Record& pattern, const PcbCachePadLayout
         numbers(pad, {"CustomSwell_New", "CustomShrink_New"}, -1000.);
         if (active && pad.has("Id"))
             notices_.add("cached-pad-persistent-key", "DIP generates positional cache pad keys.", pad,
-                "Pad data and relationships are retained.");
+                "Pad data and relationships are retained.", Severity::info);
     });
     const geometry::Point size = pattern.valid()
         ? geometry::Point{optional_number(pattern, "Width", 0.), optional_number(pattern, "Height", 0.)} : geometry::Point{};
@@ -343,10 +361,15 @@ std::int64_t DipEncoder::cached_group(const Record& record) const {
     } else if (std::holds_alternative<UnresolvedReference>(selected)) {
         const auto collection = record.parent();
         const auto owner = collection ? collection->parent() : std::nullopt;
-        const auto groups = owner ? child(*owner, owner->kind() == "Part" ? "Groups" : "Pattern_Groups") : Record{};
-        if (groups.valid() && key >= 0 && static_cast<std::uint64_t>(key) < groups.child_count("pt"))
+        const bool symbol = owner && owner->kind() == "Part";
+        const auto groups = owner ? child(*owner, symbol ? "Groups" : "Pattern_Groups") : Record{};
+        const auto count = groups.valid() ? groups.child_count("pt") : 0;
+        if (key >= 0 && static_cast<std::uint64_t>(key) < count)
             throw ReferenceError("DIP unavailable group selection would land in an occupied group slot");
-        notices_.add("unresolved-local-group", "Retained an unavailable cached group index.", record,
+        if (empty_cached_symbol_group(symbol, count, key))
+            notices_.add("empty-cached-symbol-group", "Retained group zero for a symbol with no groups.", record,
+                "No group assignment is required.", Severity::info);
+        else notices_.add("unresolved-local-group", "Retained an unavailable cached group index.", record,
             "Assign a current group to repair the selection.");
     }
     return key;

@@ -228,7 +228,8 @@ void PlacementOutput::pad(const Record& row, const Record& pattern, std::size_t 
     }
     out.end();
     teardrops(row);
-    if (row.has("Id")) notices.add("pad-persistent-key", "PCB ASC generates positional pad keys.", row, "Current pad relationships remain.");
+    if (row.has("Id")) notices.add("pad-persistent-key", "PCB ASC generates positional pad keys.", row,
+        "Current pad relationships remain.", Severity::info);
     if (optional_integer(row, "ShieldGroup", -1) != -1)
         notices.add("pad-shield-group", "PCB ASC omits pad shield-group membership.", row, "Other pad settings remain.");
     out.end();

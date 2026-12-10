@@ -64,6 +64,7 @@ void SchematicXmlLibrary::finish_pattern(xml::Position at) {
 
 void SchematicXmlLibrary::open_component() {
     first_variant_ = variants_.size();
+    slot_starts_.push_back(first_variant_);
     slot_ = rows_.append("LibrarySlot", rows_.child(cache_, "Slots").value(), "Slot", {{"LibPath", u""}, {"VariablePath", u""}});
 }
 
@@ -88,13 +89,34 @@ void SchematicXmlLibrary::open_symbol(xml::Position at) {
 
 void SchematicXmlLibrary::finish_symbol() {
     variants_.push_back(symbol_->take());
+    datasheet_uses_.push_back(DatasheetUse::unused);
     symbol_.reset();
 }
 
-std::optional<SchematicXmlLibrary::Node> SchematicXmlLibrary::definition(std::u16string_view style, std::int64_t variant) const {
+std::optional<SchematicXmlLibrary::Selection> SchematicXmlLibrary::definition(std::u16string_view style, std::int64_t variant) const {
     const auto found = component_keys_.find(style);
     if (found == component_keys_.end() || variant < 0 || static_cast<std::uint64_t>(variant) >= found->second.count) return {};
-    return variants_[found->second.first_variant + static_cast<std::size_t>(variant)].definition;
+    const auto index = found->second.first_variant + static_cast<std::size_t>(variant);
+    return Selection{variants_[index].definition, index};
+}
+
+void SchematicXmlLibrary::record_placement(Selection definition, Node part) {
+    auto& use = datasheet_uses_[definition.index];
+    if (use == DatasheetUse::different) return;
+    const auto link = rows_.get("CachedPart", variants_[definition.index].part, "Datasheet");
+    use = link == rows_.get("Part", part, "Datasheet") ? DatasheetUse::matching : DatasheetUse::different;
+}
+
+void SchematicXmlLibrary::consolidate_placement_datasheets(std::size_t cache_count) {
+    if (cache_count >= slot_starts_.size()) return;
+    // Styles after the active cache can carry links on behalf of placed
+    // parts. Keep the link on the placements when every use agrees.
+    for (auto index = slot_starts_[cache_count]; index < variants_.size(); ++index) {
+        if (datasheet_uses_[index] != DatasheetUse::matching) continue;
+        const auto part = variants_[index].part;
+        if (rows_.get("CachedPart", part, "Datasheet") != Value{u""})
+            rows_.update("CachedPart", part, {{"Datasheet", u""}});
+    }
 }
 
 void SchematicXmlLibrary::bind_hierarchy(std::span<const Node> pages, const PlacedPartLookup& lookup) {

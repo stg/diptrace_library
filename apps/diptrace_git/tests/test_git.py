@@ -202,17 +202,21 @@ class GitTests(unittest.TestCase):
         self.assertIn('earlier schema 52', result.warnings[0])
         self.assertEqual(input_identity(self.binary.read_bytes()).version, 52)
 
-    def test_report_level_is_accepted_before_and_after_subcommand(self):
-        for arguments in (['--report-level', 'error', 'check'],
-                          ['check', '--report-level', 'info']):
-            output, errors = io.StringIO(), io.StringIO()
-            with redirect_stdout(output), redirect_stderr(errors):
-                status = main(['--repo', str(self.root), *arguments])
-            self.assertEqual(status, 0, errors.getvalue())
-            self.assertIn('Info: export', output.getvalue(),
-                          f'{arguments!r}; text exists={self.text.exists()}; '
-                          f'metadata exists={self.metadata.exists()}; fixture={self.root}')
-            self.assertFalse(self.text.exists())  # check remains read-only.
+    def test_progress_requires_info_report_level(self):
+        for arguments, verbose in ((['check'], False),
+                                   (['--report-level', 'error', 'check'], False),
+                                   (['--report-level', 'info', 'check'], True),
+                                   (['check', '--report-level', 'info'], True)):
+            with self.subTest(arguments=arguments):
+                output, errors = io.StringIO(), io.StringIO()
+                with redirect_stdout(output), redirect_stderr(errors):
+                    status = main(['--repo', str(self.root), *arguments])
+                self.assertEqual(status, 0, errors.getvalue())
+                if verbose:
+                    self.assertIn('Info: export', output.getvalue())
+                else:
+                    self.assertEqual(output.getvalue(), '')
+                self.assertFalse(self.text.exists())
 
     def test_asc_is_an_alternative_not_a_second_companion(self):
         install(self.repo, text_format='asc')

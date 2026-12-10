@@ -22,13 +22,17 @@ public:
     void finish_symbol();
     void folder(std::u16string name);
     void finish();
-    [[nodiscard]] std::optional<Node> definition(std::u16string_view style, std::int64_t variant) const;
+    struct Selection { Node definition; std::size_t index; };
+    [[nodiscard]] std::optional<Selection> definition(std::u16string_view style, std::int64_t variant) const;
+    void record_placement(Selection, Node part);
+    void consolidate_placement_datasheets(std::size_t cache_count);
     void bind_hierarchy(std::span<const Node> pages, const PlacedPartLookup& lookup);
 
 private:
     struct Resources { LibraryXMLResources components, patterns; };
     struct Pattern { Node node; bool used = false; };
     struct Component { std::size_t first_variant, count; };
+    enum class DatasheetUse { unused, matching, different };
     static Resources read_resources(XmlSource, LibraryImport&, Node, LengthUnit, const Diagnostics&);
     void attach_footprint(const XmlCachedVariant& variant);
 
@@ -42,7 +46,9 @@ private:
     std::map<std::u16string, Pattern, std::less<>> pattern_keys_;
     std::map<std::u16string, Component, std::less<>> component_keys_;
     std::size_t first_variant_ = 0;
+    std::vector<std::size_t> slot_starts_;
     std::vector<XmlCachedVariant> variants_;
+    std::vector<DatasheetUse> datasheet_uses_;
     std::unique_ptr<XmlFootprintInput> current_;
     std::optional<XmlCachedSymbol> symbol_;
 };

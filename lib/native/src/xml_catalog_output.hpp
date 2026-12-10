@@ -4,6 +4,7 @@
 #include <diptrace/xml.hpp>
 
 #include <memory>
+#include <span>
 
 namespace diptrace::detail {
 
@@ -21,9 +22,12 @@ public:
     void reference(xml::Writer&, const Record& owner) const;
 
 private:
+    friend bool reconstructs_pattern_catalogue(const Record&, std::span<const Record>);
     struct Scope;
     std::unique_ptr<Scope> root_;
     const bool pattern_;
 };
+
+bool reconstructs_pattern_catalogue(const Record& catalogue, std::span<const Record> footprints);
 
 } // namespace diptrace::detail

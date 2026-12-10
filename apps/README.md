@@ -86,8 +86,9 @@ python -m apps.diptrace_bom input.dch output.csv
 Every command accepts `--help`. Progress and completion use `Info:` on stdout;
 diagnostics use `Info:`, `Warning:` or `Error:`, with warnings and errors on
 stderr. `--report-level info|warning|error` selects the minimum diagnostic level
-(default: warning). Progress stays visible at every level. Normalization details
-are available at `info`; warnings alone do not make a command fail.
+(default: warning). Progress stays visible in the standalone tools. DipTrace Git
+shows progress and routine conversion details at `info`. Warnings alone do not
+make a command fail.
 
 | Exit code | Meaning |
 | --- | --- |

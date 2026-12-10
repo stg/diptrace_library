@@ -15,11 +15,11 @@ def version_argument(value):
     return int(value) if value.isascii() and value.isdecimal() else value
 
 
-def add_report_argument(parser, *, default="warning"):
-    parser.add_argument(
-        "--report-level", choices=LEVELS, default=default,
-        help="minimum diagnostic level (default: warning); progress remains visible",
-    )
+def add_report_argument(parser, *, default="warning", show_progress=True):
+    help_text = "minimum reporting level (default: warning)"
+    if show_progress:
+        help_text += "; progress remains visible"
+    parser.add_argument("--report-level", choices=LEVELS, default=default, help=help_text)
 
 
 class Console:

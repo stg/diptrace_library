@@ -105,6 +105,21 @@ struct XmlCatalogueOutput::Scope {
         out.end();
     }
 
+    bool matches(const Record& owner, std::size_t level) const {
+        const auto rows = owner.children(model_rows[level]);
+        if (rows.size() != ordered_.size()) return false;
+        for (std::size_t i = 0; i < rows.size(); ++i) {
+            const auto& row = rows[i];
+            const auto& entry = entries_[ordered_[i]];
+            if (row.text("Name") != entry.name || row.integer("Index") != entry.index) return false;
+            if (level + 1 == model_rows.size()) continue;
+            if (entry.children) {
+                if (!entry.children->matches(row, level + 1)) return false;
+            } else if (row.child_count(model_rows[level + 1])) return false;
+        }
+        return true;
+    }
+
 private:
     std::size_t append(std::u16string name) {
         entries_.push_back({std::move(name), {}, {}});
@@ -145,6 +160,13 @@ void XmlCatalogueOutput::include(const Record& owner) {
 }
 
 void XmlCatalogueOutput::write(xml::Writer& out) const { root_->write(out, 0, pattern_ ? "Number" : "Index"); }
+
+bool reconstructs_pattern_catalogue(const Record& catalogue, std::span<const Record> footprints) {
+    XmlCatalogueOutput generated(true);
+    for (const auto& pattern : footprints) generated.reserve(pattern);
+    for (const auto& pattern : footprints) generated.include(pattern);
+    return generated.root_->matches(catalogue, 0);
+}
 
 void XmlCatalogueOutput::reference(xml::Writer& out, const Record& owner) const {
     const auto value = selection(owner, pattern_);
