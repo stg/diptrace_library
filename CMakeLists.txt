@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(diptrace_core VERSION 0.1.0 LANGUAGES CXX)
+project(diptrace_core VERSION 0.2.0 LANGUAGES CXX)
 
 # The native core has no Python or operating-system dependency. Python bindings
 # are a separate target as the model and adapters migrate to this backend.

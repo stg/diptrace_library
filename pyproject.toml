@@ -4,7 +4,7 @@ build-backend = "scikit_build_core.build"
 
 [project]
 name = "diptracelib"
-version = "0.1.0"
+version = "0.2.0"
 description = "A library for reading, editing, and converting DipTrace designs"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -16,10 +16,6 @@ classifiers = [
 ]
 
 [project.scripts]
-diptrace-convert = "diptracelib.apps.diptrace_convert.convert:main"
-diptrace-check = "diptracelib.apps.diptrace_check.check:main"
-diptrace-bom = "diptracelib.apps.diptrace_bom.build_bom:main"
-diptrace-db = "diptracelib.apps.diptrace_db.build_db:main"
 git-diptrace = "diptracelib.apps.diptrace_git.__main__:main"
 
 [tool.scikit-build]

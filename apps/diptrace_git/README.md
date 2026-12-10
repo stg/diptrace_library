@@ -41,6 +41,9 @@ Run this once after installing the wheel, supplying your project's Git directory
 git-diptrace --repo /path/to/project init
 ```
 
+On Windows, the companion supports Git for Windows and MSYS2 Git. If Git
+returns POSIX paths, it converts them using that installation's `cygpath`.
+
 Then, from that project:
 
 ```sh
@@ -50,8 +53,8 @@ git commit -m "Track schematics as text"
 ```
 
 XML is the default. Use `init --text-format asc` for new ASC companions. Existing
-pairs retain the format recorded by their artifact filenames. Keep the library
-checkout and its Python environment available; rerun `init` if they move.
+pairs retain the format recorded by their artifact filenames. Keep the Python
+environment that installed the integration available. Rerun `init` if it moves.
 
 When verifying or regenerating component and pattern XML companions, the tool
 allows a fresh XML header save token. A change to that value alone does not
@@ -294,4 +297,12 @@ Git references: [hooks](https://git-scm.com/docs/githooks),
 [pathspec syntax](https://git-scm.com/docs/gitglossary#Documentation/gitglossary.txt-aiddefpathspecapathspec).
 
 Commands and diagnostic levels follow the [application conventions](../README.md#command-output).
-Run any command with `--help` for its options.
+Use `git diptrace -h` for terminal help or `git diptrace enable --help` for a
+specific command. `git diptrace --help` opens the manual through Git.
+
+On Windows, `init` installs the browser manual when Git's HTML help directory
+is writable. For an existing setup or a protected directory, run
+`git-diptrace install-help` from a shell with write access to that directory.
+Use the same Git installation on `PATH`. Git can also use the section 1 man
+page provided by the wheel. Pipx exposes it to the man-page search path on
+Unix-like systems.

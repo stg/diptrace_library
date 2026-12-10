@@ -1,9 +1,10 @@
 # Schematic BOM
 
-Build a component list for purchasing or further processing:
+Build a component list for purchasing or further processing. Follow the
+[source setup instructions](../README.md#run-the-apps-from-source), then run from the source root.
 
 ```sh
-diptrace-bom input.dch output.csv
+python -m apps.diptrace_bom input.dch output.csv
 ```
 
 DCH, ASC and DCHXML inputs use the same component selection as the usage database:
@@ -15,5 +16,5 @@ CSV columns are RefDes, Name, Value and Pattern, with UTF-8 text, semicolon
 separators and quoted fields. Import and grouping finish before the output is
 opened, so a failed import leaves an existing BOM untouched.
 
-Run from the repository root; `--help` lists options. Diagnostic filtering and
-exit codes follow [the application conventions](../README.md#command-output).
+`--help` lists options. Diagnostic filtering and exit codes follow
+[the application conventions](../README.md#command-output).

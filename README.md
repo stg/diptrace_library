@@ -249,8 +249,9 @@ Install the Python package from [PyPI](https://pypi.org/project/diptracelib/).
 python -m pip install diptracelib
 ```
 
-Use `import diptracelib` in Python. If you just want the command-line tools,
-use `pipx install diptracelib`. The Git companion also needs Git on `PATH`.
+Use `import diptracelib` in Python. The wheel also installs `git-diptrace`.
+Use `pipx install diptracelib` if you just want the Git companion, and make
+sure Git is on `PATH`. The other [apps run from source](apps/README.md#run-the-apps-from-source).
 
 For C++, download the static SDK or source from [GitHub Releases](https://github.com/stg/diptrace_library/releases).
 The [build guide](doc/BUILDING.md) lists the supported wheel and SDK platforms

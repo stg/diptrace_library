@@ -3,12 +3,13 @@
 Use `diptrace_check` to see how the library handles your own designs before
 relying on its conversions, and to find cases that need better support. It saves
 and reopens one design several times, comparing named model data and reference
-targets after each pass. DipTrace is not required.
+targets after each pass. DipTrace is not required. Follow the
+[source setup instructions](../README.md#run-the-apps-from-source), then run from the source root.
 
 ```sh
-diptrace-check design.dch
-diptrace-check design.dch --format dchxml --json check.json
-diptrace-check design.dch --format dch --format asc --format dchxml
+python -m apps.diptrace_check design.dch
+python -m apps.diptrace_check design.dch --format dchxml --json check.json
+python -m apps.diptrace_check design.dch --format dch --format asc --format dchxml
 ```
 
 The input is detected from its content and is never overwritten. By default the
@@ -24,7 +25,7 @@ the [library's capability tables](../../README.md), with no separate app limits.
 An unavailable family or version produces the library's normal error.
 
 ```sh
-diptrace-check parts.eli --format elixml --version 5.3.5.1
+python -m apps.diptrace_check parts.eli --format elixml --version 5.3.5.1
 ```
 
 ## Compare with DipTrace exports
@@ -33,7 +34,7 @@ Supply the original design and ASC/XML files exported from that **same saved
 revision** in DipTrace:
 
 ```sh
-diptrace-check board.dip --reference board.asc --reference board.dipxml --json check.json
+python -m apps.diptrace_check board.dip --reference board.asc --reference board.dipxml --json check.json
 ```
 
 `--reference` can be repeated. Contents identify each reference's family and

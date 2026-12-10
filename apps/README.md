@@ -5,15 +5,23 @@ companions in Git, convert formats, find prior component usage and build bills
 of materials. You can also check how the library handles your own designs.
 These tools show a few uses of the library rather than its full API.
 
-Run `pipx install diptracelib` to get `diptrace-convert`, `diptrace-check`,
-`diptrace-bom`, `diptrace-db` and `git-diptrace`. For a project that also uses the
-Python API, follow the [Python install guide](../doc/BUILDING.md#install-a-python-wheel).
+## Run the apps from source
+
+For the converter, checker, component usage database or BOM generator, get a
+source checkout or extract a source archive. Install `diptracelib` into the
+Python environment you want to use, then run the examples below from the
+source root. Use full paths for any designs in another folder.
+[Release archives](https://github.com/stg/diptrace_library/releases) ·
+[Python install guide](../doc/BUILDING.md#install-a-python-wheel)
 
 ## Designs in Git
 
 `diptrace_git` maintains generated ASC/XML artifacts for ordinary Git commands
 and rebuilds native working files from checked-out revisions. Unchanged text
 leaves the original binary untouched.
+
+The library wheel includes this companion. Install it with
+`pipx install diptracelib` and make sure Git is on `PATH`.
 
 ```sh
 git-diptrace --repo /path/to/project init
@@ -30,8 +38,8 @@ four document families. See
 [conversion options](diptrace_convert/README.md).
 
 ```sh
-diptrace-convert input.dch output.dchxml
-diptrace-convert input.dchxml output.dch --version 52
+python -m apps.diptrace_convert input.dch output.dchxml
+python -m apps.diptrace_convert input.dchxml output.dch --version 52
 ```
 
 ## Check the library with your designs
@@ -43,7 +51,7 @@ too. Your originals stay untouched; the app does not run DipTrace. Use it to
 assess the library with your own designs and find cases that need better support.
 
 ```sh
-diptrace-check design.dip --json check.json
+python -m apps.diptrace_check design.dip --json check.json
 ```
 
 If a check fails or something looks wrong, please
@@ -57,8 +65,8 @@ explains the different checks and how to read the results.
 a scan directory; subsequent runs reuse it and skip unchanged files.
 
 ```sh
-diptrace-db --root inputs
-diptrace-db
+python -m apps.diptrace_db --root inputs
+python -m apps.diptrace_db
 ```
 
 The default output is in your Documents folder. See [database options and saved
@@ -70,7 +78,7 @@ data](diptrace_db/README.md).
 CSV, accepting the library's supported schematic inputs. See [BOM details](diptrace_bom/README.md).
 
 ```sh
-diptrace-bom input.dch output.csv
+python -m apps.diptrace_bom input.dch output.csv
 ```
 
 ## Command output

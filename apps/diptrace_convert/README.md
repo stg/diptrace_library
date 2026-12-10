@@ -1,11 +1,12 @@
 # Format and version conversion
 
 Convert a design by recognizing its input content and selecting the output format
-from its extension:
+from its extension. Follow the [source setup instructions](../README.md#run-the-apps-from-source),
+then run from the source root.
 
 ```sh
-diptrace-convert input.dch output.dchxml
-diptrace-convert input.dchxml output.dch --version 52
+python -m apps.diptrace_convert input.dch output.dchxml
+python -m apps.diptrace_convert input.dchxml output.dch --version 52
 ```
 
 Inputs need no particular extension: a DipTrace XML export named `input.xml`
@@ -20,7 +21,7 @@ pattern libraries. Conversion stays within the input document's family.
 For example, convert a component library to XML for an older supported release:
 
 ```sh
-diptrace-convert parts.eli parts.elixml --version 4.3.0.5
+python -m apps.diptrace_convert parts.eli parts.elixml --version 4.3.0.5
 ```
 
 `--version` selects the destination version using the adapter's own selector:

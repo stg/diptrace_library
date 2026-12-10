@@ -7,8 +7,8 @@ CMake. The C++ library works without Python.
 
 ## Install a Python wheel
 
-Install `diptracelib` from PyPI. The same package provides the Python API and
-the command-line tools. For the tools alone, use `pipx install diptracelib`.
+Install `diptracelib` from PyPI for the Python API and the Git companion.
+For the Git companion alone, use `pipx install diptracelib`.
 [PyPI project](https://pypi.org/project/diptracelib/)
 
 Wheels are available for CPython 3.12–3.14 on Windows x64, Linux x86-64
@@ -27,7 +27,7 @@ On Linux or macOS, run these commands.
 ```sh
 .venv/bin/python -m pip install diptracelib
 .venv/bin/python -c "import diptracelib"
-.venv/bin/diptrace-convert --help
+.venv/bin/git-diptrace --help
 ```
 
 On Windows, use PowerShell.
@@ -35,7 +35,7 @@ On Windows, use PowerShell.
 ```powershell
 .\.venv\Scripts\python.exe -m pip install diptracelib
 .\.venv\Scripts\python.exe -c "import diptracelib"
-.\.venv\Scripts\diptrace-convert.exe --help
+.\.venv\Scripts\git-diptrace.exe --help
 ```
 
 For an offline install, download the `.whl` for your Python version, operating
@@ -43,7 +43,7 @@ system and architecture, and pass its path to `python -m pip install`.
 [GitHub Releases](https://github.com/stg/diptrace_library/releases)
 
 Continue with [Getting Started](GETTING_STARTED.md) or the
-[command-line apps](../apps/README.md). For other platforms, see
+[app setup instructions](../apps/README.md). For other platforms, see
 [how to build a wheel](#build-a-python-wheel).
 
 ## Build a Python wheel

@@ -166,6 +166,4 @@ jobs:
           "$python_in_wheel" -I -B "$GITHUB_WORKSPACE/lib/bindings/tests/installed.py" "$site" "$PWD"
           "$python_in_wheel" -I -B -m unittest discover -s . -p test_native_api.py -v
           "$python_in_wheel" -I -B -m unittest discover -s "$GITHUB_WORKSPACE/lib/tests" -p test_examples.py -v
-          for command in diptrace-convert diptrace-check diptrace-bom diptrace-db git-diptrace; do
-            "$command" --help
-          done
+          git-diptrace --help

@@ -1,5 +1,4 @@
 """Track generated DipTrace artifacts with ordinary Git commands."""
-import argparse
 from contextlib import redirect_stdout
 import os
 from pathlib import Path
@@ -9,11 +8,13 @@ import sys
 import time
 
 from diptracelib import ConversionReport
-from ..common.cli import Console, PROCESSING_ERRORS, add_report_argument
+from ..common.cli import Console, PROCESSING_ERRORS
+from .arguments import build_parser
 from .config import CONFIG, FAMILIES, ConfigurationError, load_config
 from .files import read_json
-from .git import Repository
+from .git import Repository, find_git
 from .locking import ACTIVE, internal_commands
+from .manual import HTML_MANUAL, install_html
 from .setup import change_selection, install, uninstall
 from .sync import error_message, synchronize
 
@@ -38,44 +39,7 @@ def monitor_reply():
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(prog='diptrace_git', description=__doc__)
-    parser.add_argument('--repo', type=Path, default=Path('.'), help='target Git working directory')
-    add_report_argument(parser)
-    commands = parser.add_subparsers(dest='command', required=True,
-        metavar='{init,enable,disable,selection,sync,export,rebuild,check,uninstall,commit}')
-    init = commands.add_parser('init', help='install local integration and bootstrap existing companions')
-    init.add_argument('--text-format', choices=('xml', 'asc'))
-    init.add_argument('--fallback-earlier', action='store_const', const=True, default=None)
-    init.add_argument('--migrate', action='store_true', help='migrate legacy artifacts and existing selection')
-    for name in ('enable', 'disable'):
-        cmd = commands.add_parser(name, help=name + ' designs matched by Git pathspecs')
-        cmd.add_argument('pathspecs', nargs='+', help='quoted Git pathspecs relative to the repository root')
-        if name == 'enable':
-            cmd.add_argument('--untrack', action='store_true', help='migrate already tracked native files, keeping local files')
-    commands.add_parser('selection', help='show ordered enable/disable pathspecs')
-    for name in ('sync', 'export', 'rebuild', 'check'):
-        cmd = commands.add_parser(name, help={'sync': 'synchronize selected designs',
-            'export': 'regenerate artifacts from native designs', 'rebuild': 'rebuild native designs',
-            'check': 'preview synchronization'}[name])
-        cmd.add_argument('--verify', action='store_true')
-        cmd.add_argument('files', nargs='*', help='selected native or artifact paths relative to the repository')
-        if name != 'check':
-            cmd.add_argument('--stage', action='store_true')
-            cmd.add_argument('--untrack', action='store_true', help='remove selected native files from the index, keeping local files')
-        if name in ('export', 'rebuild'):
-            cmd.add_argument('--force', action='store_true')
-    commands.add_parser('uninstall', help='restore prior Git settings; keep designs and artifacts')
-    commands.add_parser('commit', help='compatibility wrapper: sync/stage, then git commit')
-    hook = commands.add_parser('hook')
-    hook.add_argument('name', choices=('pre-commit', 'post-checkout', 'post-merge', 'post-rewrite', 'post-index-change'))
-    hook.add_argument('arguments', nargs=argparse.REMAINDER)
-    monitor = commands.add_parser('monitor')
-    monitor.add_argument('arguments', nargs=argparse.REMAINDER)
-    filter_cmd = commands.add_parser('filter')
-    filter_cmd.add_argument('mode', choices=('clean', 'smudge'))
-    filter_cmd.add_argument('path')
-    for cmd in commands.choices.values():
-        add_report_argument(cmd, default=argparse.SUPPRESS)
+    parser, _ = build_parser()
     args, remaining = parser.parse_known_args(argv)
     if args.command != 'commit' and remaining:
         parser.error('unrecognized arguments: ' + ' '.join(remaining))
@@ -91,6 +55,9 @@ def main(argv=None):
     console = Console(args.report_level)
     config_action = False
     try:
+        if args.command == 'install-help':
+            console.info(f'Git help page installed at {install_html(find_git(), args.repo.resolve())}')
+            return 0
         with internal_commands():
             repo = Repository(args.repo)
             if args.command == 'init':
@@ -101,6 +68,12 @@ def main(argv=None):
                 if message:
                     console.info(message)
                 show(synchronize(repo), console)
+                if os.name == 'nt' and HTML_MANUAL.is_file():
+                    try:
+                        install_html(repo.executable, repo.root)
+                    except (OSError, ValueError, subprocess.SubprocessError) as error:
+                        console.diagnostic('warning', f'Could not install Git help: {error}. '
+                                           'Use git diptrace -h for terminal help.')
                 console.info('Installed local integration. Commit settings, .gitignore, .gitattributes and generated artifacts.')
             elif args.command in ('enable', 'disable'):
                 config_action = True
@@ -144,7 +117,7 @@ def main(argv=None):
                     remaining = remaining[1:]
                 env = dict(os.environ)
                 env.pop(ACTIVE, None)
-                return subprocess.call(['git', '-C', str(repo.root), 'commit', *remaining], env=env)
+                return subprocess.call([repo.executable, '-C', str(repo.root), 'commit', *remaining], env=env)
             else:
                 show(synchronize(repo, direction={'export': 'binary', 'rebuild': 'text'}.get(args.command, 'auto'),
                     force=getattr(args, 'force', False), stage=getattr(args, 'stage', False),

@@ -2,11 +2,12 @@
 
 Find which schematics use a component, identified by its name, value and pattern.
 Only enabled physical components with a reference designator are included.
-Authored names are preserved.
+Authored names are preserved. Follow the
+[source setup instructions](../README.md#run-the-apps-from-source), then run from the source root.
 
 ```sh
-diptrace-db --root path/to/designs
-diptrace-db
+python -m apps.diptrace_db --root path/to/designs
+python -m apps.diptrace_db
 ```
 
 The first run requires `--root`. Later runs reuse the directory saved in the
@@ -43,5 +44,5 @@ one reader is the default.
 
 Bad files are reported, omitted and retried on the next run. Scan counts appear
 at completion; diagnostics and run statistics are not saved in the database.
-Run from the repository root; `--help` lists options. Diagnostic filtering and
-exit codes follow [the application conventions](../README.md#command-output).
+`--help` lists options. Diagnostic filtering and exit codes follow
+[the application conventions](../README.md#command-output).

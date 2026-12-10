@@ -1,22 +1,49 @@
 """Small Git commands; Git itself owns matching, staging and repository state."""
 import os
 from pathlib import Path
+import shutil
 import subprocess
 
 from .files import atomic_write, digest, json_bytes
 from .locking import ACTIVE
 
 
+def find_git():
+    executable = shutil.which('git')
+    if executable is None:
+        raise FileNotFoundError('Git was not found on PATH')
+    return str(Path(executable).absolute())
+
+
+def native_git_path(output, executable, directory):
+    value = output.decode().rstrip('\r\n')
+    if os.name != 'nt' or not value.startswith('/') or value.startswith('//'):
+        return Path(value)
+
+    # Git launches its own shell. Use that shell's standard utility path so a
+    # cygpath from another MSYS2 or Cygwin installation cannot supply the mounts.
+    alias = 'alias.diptrace-native-path=!convert() { command -p cygpath -w -C UTF8 -- "$1"; }; convert'
+    result = subprocess.run([executable, '-c', alias, 'diptrace-native-path', value],
+                            cwd=directory, capture_output=True)
+    path = Path(result.stdout.decode().rstrip('\r\n'))
+    if result.returncode or not path.is_absolute():
+        detail = result.stderr.decode('utf-8', errors='replace').strip()
+        raise ValueError(f'{executable} could not convert POSIX path {value!r} to Windows'
+                         + (f': {detail}' if detail else ''))
+    return path
+
+
 class Repository:
     def __init__(self, path='.'):
+        self.executable = find_git()
         self.root = Path(path).resolve()
-        self.root = Path(self.run('rev-parse', '--show-toplevel').decode().strip()).resolve()
+        self.root = self._git_output_path('--show-toplevel').resolve()
         self.state_dir = self.git_path('diptrace-git')
-        common = Path(self.run('rev-parse', '--git-common-dir').decode().strip())
+        common = self._git_output_path('--git-common-dir')
         self.common_dir = common if common.is_absolute() else self.root / common
 
     def run(self, *args, data=None, check=True):
-        prefix = ['git', '-C', str(self.root)]
+        prefix = [self.executable, '-C', str(self.root)]
         env = None
         if os.environ.get(ACTIVE):
             # An outer `git --literal-pathspecs ...` must not change the
@@ -33,8 +60,11 @@ class Repository:
                              or f'git {args[0]} failed')
         return result.stdout
 
+    def _git_output_path(self, *args):
+        return native_git_path(self.run('rev-parse', *args), self.executable, self.root)
+
     def git_path(self, name):
-        path = Path(self.run('rev-parse', '--git-path', name).decode().strip())
+        path = self._git_output_path('--git-path', name)
         return path if path.is_absolute() else self.root / path
 
     def path(self, relative):
@@ -72,10 +102,12 @@ class Repository:
         worktree.mkdir(parents=True, exist_ok=True)
         env = {key: value for key, value in os.environ.items() if not key.startswith('GIT_')}
         if not (git_dir / 'HEAD').exists():
-            subprocess.run(['git', '-c', 'core.longpaths=true', 'init', '--bare', '-q', str(git_dir)], env=env, check=True)
+            subprocess.run([self.executable, '-c', 'core.longpaths=true', 'init', '--bare', '-q', str(git_dir)],
+                           env=env, check=True)
         rule_file = matcher / 'rules'
         atomic_write(rule_file, ('\n'.join(rules) + '\n').encode('utf-8'))
-        command = ['git', '-c', 'core.longpaths=true', '--git-dir=' + str(git_dir), '--work-tree=' + str(worktree),
+        command = [self.executable, '-c', 'core.longpaths=true', '--git-dir=' + str(git_dir),
+                   '--work-tree=' + str(worktree),
                    '-c', 'core.excludesFile=' + str(rule_file),
                    '-c', 'core.ignorecase=' + (self.config('core.ignorecase') or 'false'),
                    'check-ignore', '--no-index', '-z', '--stdin']
@@ -101,7 +133,7 @@ class Repository:
         env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}
         index = matcher / 'index'
         env['GIT_INDEX_FILE'] = str(index.resolve())
-        prefix = ['git', '--git-dir=' + str(git_dir.resolve()), '--work-tree=' + str(worktree.resolve()),
+        prefix = [self.executable, '--git-dir=' + str(git_dir.resolve()), '--work-tree=' + str(worktree.resolve()),
                   '-c', 'core.longpaths=true', '-c', 'core.fsmonitor=',
                   '-c', 'core.hooksPath=' + str((matcher / 'no-hooks').resolve())]
         def run(*args, data=None):
@@ -111,7 +143,8 @@ class Repository:
                 raise ValueError(result.stderr.decode('utf-8', 'replace').strip())
             return result.stdout
         if not (git_dir / 'HEAD').exists():
-            subprocess.run(['git', '-c', 'core.longpaths=true', 'init', '--bare', '-q', str(git_dir)], env=env, check=True)
+            subprocess.run([self.executable, '-c', 'core.longpaths=true', 'init', '--bare', '-q', str(git_dir)],
+                           env=env, check=True)
         def index_digest():
             try:
                 return digest(index.read_bytes())
