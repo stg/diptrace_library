@@ -1,6 +1,8 @@
 #include <diptrace/model.hpp>
 #include <diptrace/detail/record_pool.hpp>
 #include <diptrace/detail/assembly.hpp>
+#include <diptrace/detail/comparison_projection.hpp>
+#include <diptrace/query.hpp>
 #include <diptrace/validation.hpp>
 
 #include "model_leaf_detach.hpp"
@@ -12,6 +14,7 @@
 #include <limits>
 #include <stdexcept>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 
 namespace diptrace {
@@ -362,7 +365,7 @@ std::vector<ComputedFieldDefinition> Schema::computed_fields(std::string_view ty
     fields.reserve(declared.size());
     for (const auto& field : declared) {
         const auto calculation = field.calculation;
-        const bool writable = forwards_property(calculation) || calculation == Calculation::indexed_choice
+        const bool writable = (forwards_property(calculation) && !field.read_only) || calculation == Calculation::indexed_choice
             || calculation == Calculation::reference_selector || calculation == Calculation::selection_property;
         fields.push_back({field.name, writable});
     }
@@ -909,6 +912,16 @@ public:
     std::size_t ordinal(std::uint32_t slot) const noexcept {
         return nodes[slot].ordinal;
     }
+    std::string path(std::uint32_t slot) const {
+        std::vector<std::string> parts;
+        for (auto current = slot; nodes[current].parent != none; current = nodes[current].parent) {
+            const auto& kind = definitions().names[nodes[current].kind];
+            parts.push_back(std::string(kind) + "[" + std::to_string(ordinal(current) + 1) + "]");
+        }
+        std::string result;
+        for (auto i = parts.rbegin(); i != parts.rend(); ++i) { result.push_back('/'); result += *i; }
+        return result.empty() ? "/" : result;
+    }
     static std::int64_t offset(std::size_t value, std::int64_t addition) {
         const auto maximum = std::numeric_limits<std::int64_t>::max();
         if (value > static_cast<std::uint64_t>(maximum) || (addition > 0 && value > static_cast<std::uint64_t>(maximum - addition)))
@@ -1363,6 +1376,7 @@ public:
                 if (found == declared.computed_names.end()) break;
                 const auto& property = declared.computed[found->second];
                 if (!forwards_property(property.calculation)) break;
+                if (property.read_only) throw std::invalid_argument("computed property is read-only");
                 destination = property_owner(destination, property);
                 if (destination == none) throw ReferenceError("attach the record before editing owner properties");
                 name = property.property;
@@ -1853,9 +1867,10 @@ public:
     }
     void check_links_after_move(std::uint32_t slot, std::uint32_t parent, bool deleting = false,
                                 std::uint16_t kind = no_kind, bool copied_attachment = false,
-                                std::optional<std::size_t> ordinal = {}, const Preview* proposal = nullptr) {
+                                std::optional<std::size_t> ordinal = {}, const Preview* proposal = nullptr,
+                                bool check_selection_scopes = true) {
         const auto view = proposal ? *proposal : Preview{none, {}, slot, parent, kind, {}, ordinal, deleting};
-        check_selections(view, deleting, copied_attachment);
+        if (check_selection_scopes) check_selections(view, deleting, copied_attachment);
         std::vector<std::uint32_t> pending{slot};
         while (!pending.empty()) {
             const auto item = pending.back(); pending.pop_back();
@@ -1882,6 +1897,23 @@ public:
             }
             for (const auto child : children(item)) pending.push_back(child);
         }
+    }
+    void erase(const Record& record, bool check_selection_scopes = true) {
+        (void)check(record);
+        const auto slot = record.slot_;
+        mutable_operation();
+        check_removal(slot);
+        Preview view{none, {}, slot};
+        view.deleting = true;
+        std::vector<detail::RecordEdit> choices;
+        append_prefix_sibling_choices(view, choices);
+        view.related = choices;
+        check_links_after_move(slot, none, true, no_kind, false, {}, &view, check_selection_scopes);
+        if (nodes[slot].parent != none) check_record(nodes[slot].parent, view);
+        auto prepared = prepare_edit(choices, view);
+        apply_edit(prepared);
+        unlink(slot);
+        collect(slot);
     }
     void remove_child_slot(std::uint32_t slot) noexcept {
         const auto& node = nodes[slot];
@@ -2154,15 +2186,7 @@ std::size_t Record::ordinal() const {
 }
 std::string Record::path() const {
     (void)store(store_).check(*this);
-    std::vector<std::string> parts;
-    auto current = *this;
-    while (const auto parent = current.parent()) {
-        parts.push_back(std::string(current.kind()) + "[" + std::to_string(current.ordinal() + 1) + "]");
-        current = *parent;
-    }
-    std::string result;
-    for (auto i = parts.rbegin(); i != parts.rend(); ++i) { result.push_back('/'); result += *i; }
-    return result.empty() ? "/" : result;
+    return store_->path(slot_);
 }
 RecordWalk Record::walk(bool include_self) const {
     (void)store(store_).check(*this);
@@ -2347,6 +2371,7 @@ void Record::remove(std::string_view name) {
             return;
         }
         if (forwards_property(property.calculation)) {
+            if (property.read_only) throw std::invalid_argument("computed property is read-only");
             const auto owner = store_->property_owner(slot_, property);
             if (owner == none) throw ReferenceError("attach the record before editing owner properties");
             Record{store_, owner}.remove(property.property);
@@ -2496,16 +2521,7 @@ void detail::LeafDetach::apply(std::span<const Record> leaves) {
     ++owner.ownership_revision;
 }
 void Record::erase() {
-    (void)store(store_).check(*this); store_->mutable_operation(); store_->check_removal(slot_);
-    Preview view{none, {}, slot_}; view.deleting = true;
-    std::vector<detail::RecordEdit> choices;
-    store_->append_prefix_sibling_choices(view, choices);
-    view.related = choices;
-    store_->check_links_after_move(slot_, none, true, no_kind, false, {}, &view);
-    if (store_->nodes[slot_].parent != none) store_->check_record(store_->nodes[slot_].parent, view);
-    auto prepared = store_->prepare_edit(choices, view);
-    store_->apply_edit(prepared);
-    store_->unlink(slot_); store_->collect(slot_);
+    store(store_).erase(*this);
 }
 Record Record::clone() const {
     (void)store(store_).check(*this);
@@ -2537,6 +2553,38 @@ Document Document::clone() const {
     copied->nodes[copied->root].kind = 0;
     copied->remap_copy(*store_, store_->root, copied->root);
     return Document{std::move(copied)};
+}
+
+Document detail::ComparisonProjection::without_disabled(const Document& source, std::span<const std::string> paths) {
+    auto projected = source.clone();
+    auto& owner = *projected.store_;
+    std::unordered_set<std::string_view> selection_kinds;
+    for (const auto& record : owner.definitions().records)
+        for (const auto& reference : record.references) if (const auto& selection = reference.selection) {
+            selection_kinds.insert(selection->kind);
+            selection_kinds.insert(selection->path.begin(), selection->path.end());
+        }
+
+    std::vector<Record> members;
+    members.reserve(paths.size());
+    for (const auto& path : paths) {
+        auto member = one(projected.root(), path);
+        if (!member.has("Enabled") || member.boolean("Enabled"))
+            throw std::invalid_argument("comparison omissions require disabled records");
+        members.push_back(std::move(member));
+    }
+    // An unreferenced subtree cannot change a surviving lookup through a
+    // reference. Removing another child kind also leaves lookup path steps
+    // and candidate lists intact. The ordinary erase still checks incoming
+    // relationships, parent constraints and each affected target.
+    for (const auto& member : members) {
+        const auto& node = owner.check(member);
+        const auto& definition = owner.definitions().records[node.type];
+        const bool changes_scope = definition.has_prefix_choices || selection_kinds.contains(member.kind());
+        owner.erase(member, changes_scope);
+    }
+    projected.validate();
+    return projected;
 }
 ModelMemory Document::memory() const noexcept {
     if (!store_) return {};
@@ -2824,6 +2872,10 @@ bool detail::Assembler::unresolved(Node token, Field field) const {
     return rows.has(node.row, field) && !rows.reference(node.row, field)
         && std::holds_alternative<UnresolvedReference>(rows.get(node.row, field));
 }
+std::string detail::Assembler::path(Node node) const {
+    return impl_->live().path(impl_->check(node));
+}
+
 std::vector<detail::Assembler::Node> detail::Assembler::children(Node token, std::string_view name) const {
     const auto& store = impl_->live();
     const auto slot = impl_->check(token);
@@ -2862,6 +2914,55 @@ void detail::Assembler::erase_leaf(Node token) {
         store.unlink(slot);
         store.destroy_one(slot, false);
     } catch (...) { impl_->store.reset(); throw; }
+}
+void detail::Assembler::reorder_children(Node parent, std::span<const Node> order) {
+    auto& store = impl_->live();
+    const auto slot = impl_->check(parent);
+    const auto& original = store.children(slot);
+    if (store.definition(slot).children.size() != 1 || original.size() != order.size())
+        throw std::invalid_argument("assembly reordering requires the full homogeneous collection");
+    if (order.empty()) return;
+    std::vector<std::uint32_t> sorted;
+    sorted.reserve(order.size());
+    std::vector<bool> used(order.size());
+    for (const auto token : order) {
+        const auto child = impl_->check(token);
+        const auto& node = store.nodes[child];
+        if (node.parent != slot || used[node.ordinal])
+            throw std::invalid_argument("assembly child order must contain each child once");
+        used[node.ordinal] = true;
+        sorted.push_back(child);
+    }
+    std::ranges::copy(sorted, store.lists[store.nodes[slot].children].slots.begin());
+    for (std::size_t i = 0; i < sorted.size(); ++i)
+        store.nodes[sorted[i]].ordinal = static_cast<std::uint32_t>(i);
+}
+void detail::Assembler::move_collection_suffix(Node source, Node destination, std::size_t first) {
+    auto& store = impl_->live();
+    const auto from = impl_->check(source), to = impl_->check(destination);
+    const auto size = store.children(from).size();
+    if (from == to || store.nodes[from].parent == none || store.nodes[from].parent != store.nodes[to].parent ||
+        store.nodes[from].type != store.nodes[to].type || !store.children(to).empty() || first > size)
+        throw std::invalid_argument("assembly collection split requires an empty matching sibling");
+    const auto& children = store.definition(from).children;
+    if (children.size() != 1 || first < children.front().minimum)
+        throw std::invalid_argument("cannot split this assembly collection");
+    if (first == size) return;
+    store.ensure_children(to, size - first);
+    const auto from_list = store.nodes[from].children;
+    auto& original = store.lists[from_list].slots;
+    auto& moved = store.lists[store.nodes[to].children].slots;
+    moved.assign(original.begin() + static_cast<std::ptrdiff_t>(first), original.end());
+    original.resize(first);
+    for (std::size_t i = 0; i != moved.size(); ++i) {
+        auto& child = store.nodes[moved[i]];
+        child.parent = to;
+        child.ordinal = static_cast<std::uint32_t>(i);
+    }
+    if (original.empty()) {
+        store.release_list(from_list);
+        store.nodes[from].children = none;
+    }
 }
 void detail::Assembler::erase_closed_subtrees(std::span<const Node> roots) {
     if (roots.empty()) return;

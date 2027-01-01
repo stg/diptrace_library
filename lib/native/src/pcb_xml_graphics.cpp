@@ -169,13 +169,14 @@ void PcbXmlInput::finish_graphics(std::span<const Node> layers, std::span<const 
         removed.push_back(item.second);
         return true;
     });
-    std::size_t degenerate = 0, cleared_nets = 0;
+    std::size_t degenerate = 0, cleared_nets = 0, empty_lines = 0, inactive_strokes = 0;
     for (const auto& drawing : drawings_) {
         const auto node = drawing.node;
         std::optional<Node> layer;
         if (drawing.family == copper_drawing_layer) layer = drawing_layer(drawing, layers, layer_keys_, "PcbCopperLayer");
         if (drawing.family == custom_drawing_layer) layer = drawing_layer(drawing, non_signals, non_signal_keys_, "PcbNonSignalLayer");
-        const bool invalid_shape = drawing.enabled && degenerate_drawing(rows_, rows_.integer(drawing_type, node, "Type"), node);
+        const auto kind = rows_.integer(drawing_type, node, "Type");
+        const bool invalid_shape = drawing.enabled && degenerate_drawing(rows_, kind, node);
         if (!drawing.enabled || invalid_shape) {
             if (invalid_shape) ++degenerate;
             drawing_keys_.erase(drawing.key);
@@ -184,6 +185,17 @@ void PcbXmlInput::finish_graphics(std::span<const Node> layers, std::span<const 
         }
         if (layer) rows_.resolve(node, "LayerTarget", *layer);
         if (!bind_graphic_links(node, drawing.group, drawing.net, drawing.position)) ++cleared_nets;
+        if (pcb_board_filled_drawing(kind) && rows_.number(drawing_type, node, "PenWidth") != -1.) {
+            rows_.update(drawing_type, node, {{"PenWidth", -1.}});
+            ++inactive_strokes;
+        }
+        if (pcb_board_geometric_drawing(kind)) {
+            const auto lines = rows_.children(*rows_.child(node, "TextLine"), "pt");
+            if (lines.size() == 1 && rows_.get("TextLine", lines.front(), "Text") == Value{u""}) {
+                removed.push_back(lines.front());
+                ++empty_lines;
+            }
+        }
         if (const auto vector = rows_.child(node, "PictureVector"); vector && rows_.number(vector_type, *vector, "Width") == 0.
                 && rows_.number(vector_type, *vector, "Height") == 0.
                 && rows_.children(*rows_.child(*vector, "Polygons"), "Polygon").empty()) removed.push_back(*vector);
@@ -207,6 +219,12 @@ void PcbXmlInput::finish_graphics(std::span<const Node> layers, std::span<const 
     }
     if (!removed.empty()) rows_.assembler().erase_closed_subtrees(removed);
     if (auto* report = diagnostics_.report) {
+        if (empty_lines) report->notices.push_back({"pcb-geometric-empty-line", "dipxml", "Omitted " + std::to_string(empty_lines)
+            + " empty PCB drawing compatibility lines.", {}, "Drawing geometry remains.", Severity::info,
+            Operation::import_, diagnostics_.file, diagnostics_.label});
+        if (inactive_strokes) report->notices.push_back({"pcb-filled-drawing-stroke", "dipxml", "Cleared unused stroke widths on "
+            + std::to_string(inactive_strokes) + " filled board drawings.", {}, "Drawing geometry remains.", Severity::info,
+            Operation::import_, diagnostics_.file, diagnostics_.label});
         if (degenerate) report->notices.push_back({"degenerate-board-drawing", "dipxml", "Removed " + std::to_string(degenerate)
             + " degenerate filled board drawings.", {}, "Usable drawing geometry remains.", Severity::info, Operation::import_, diagnostics_.file, diagnostics_.label});
         if (cleared_nets) report->notices.push_back({"graphic-net-normalization", "dipxml", "Cleared unavailable net assignments on "

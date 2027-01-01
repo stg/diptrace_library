@@ -14,6 +14,7 @@ void append_schematic_library(std::vector<RecordDefinition>& records, [[maybe_un
         row.children.push_back({"Slots",{"Slots"},0,1});
         row.children.push_back({"Patterns",{"Patterns"},0,1});
         row.children.push_back({"PadStyles",{"PadStyles"},0,1});
+        row.children.push_back({"ComponentStyles",{"Slots"},0,1});
         records.push_back(std::move(row));
     }
     {
@@ -37,7 +38,6 @@ void append_schematic_library(std::vector<RecordDefinition>& records, [[maybe_un
         row.fields.push_back(FieldDefinition{"Manufacturer",FieldKind::text,false,false,{},std::nullopt,std::nullopt,{},Value{std::u16string{}},"",{},UnitCondition::always,""});
         row.fields.push_back(FieldDefinition{"Component_CategoryName",FieldKind::text,true,false,{},std::nullopt,std::nullopt,{},std::nullopt,"",{},UnitCondition::always,""});
         row.fields.push_back(FieldDefinition{"Component_CategoryIndex",FieldKind::integer,true,false,{},std::nullopt,std::nullopt,{},std::nullopt,"",{},UnitCondition::always,""});
-        row.fields.push_back(FieldDefinition{"ModelNote",FieldKind::text,true,false,{},std::nullopt,std::nullopt,{},std::nullopt,"",{},UnitCondition::always,""});
         row.fields.push_back(FieldDefinition{"Datasheet",FieldKind::text,false,false,{},std::nullopt,std::nullopt,{},std::nullopt,"",{},UnitCondition::always,""});
         row.fields.push_back(FieldDefinition{"Name",FieldKind::text,true,false,{},std::nullopt,std::nullopt,{},Value{std::u16string{}},"",{},UnitCondition::always,""});
         row.fields.push_back(FieldDefinition{"RefDes",FieldKind::text,true,false,{},std::nullopt,std::nullopt,{},Value{std::u16string{}},"",{},UnitCondition::always,""});
@@ -49,6 +49,8 @@ void append_schematic_library(std::vector<RecordDefinition>& records, [[maybe_un
         row.children.push_back({"Groups",{"LocalGroups"},0,1});
         row.children.push_back({"ModelBody",{"ModelBody"},0,1});
         row.children.push_back({"Suppliers",{"Suppliers"},0,1});
+        row.computed.push_back({"ModelNote", Calculation::related_property, "CachedPart", "Datasheet", 0, u"", nullptr,
+            [](const ValidationView&, const Record& part) -> std::optional<Record> { return part; }});
         row.reference_inputs = {"Enabled", "PartType"};
         declare_hierarchy_page(row);
         records.push_back(std::move(row));

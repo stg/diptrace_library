@@ -71,6 +71,8 @@ public:
     void add(const PcbImportPair&);
     std::optional<LibraryImport::Node> target(LibraryImport&, const PcbImportRouteEnd&, std::int64_t net,
         std::optional<Side>);
+    std::optional<LibraryImport::Node> recover_separate_endpoint(LibraryImport&, const PcbImportTrace&,
+        std::size_t endpoint, Side, const PcbImportTrace* peer);
 
 private:
     using SeparateKeys = std::unordered_map<std::int64_t, const PcbImportTrace*>;
@@ -80,6 +82,7 @@ private:
     std::unordered_map<const PcbImportTrace*, std::vector<LibraryImport::Node>> points_;
 };
 
+void report_recovered_separate_endpoints(std::size_t count, std::string_view format, const Diagnostics&);
 void clear_removed_pcb_pair_traces(PcbImportPair&, std::span<const PcbImportKey> removed);
 
 template<class Choices>

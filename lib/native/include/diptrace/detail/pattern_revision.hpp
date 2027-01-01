@@ -18,10 +18,13 @@ struct XMLApplication {
     std::array<std::string, 4> parts;
     [[nodiscard]] int compare(const std::array<int, 4>& threshold) const;
 };
+struct LibraryXMLProfile { bool physical_font_width; bool catalogue_by_name; };
 XMLApplication xml_application(std::string_view declaration, std::span<const std::array<int, 2>> families,
     const std::array<int, 4>& defaults, std::string_view family, std::string_view format);
-// Validate an XML input family and return its physical-font-width feature.
-bool pattern_xml_physical_width(std::string_view declaration);
+LibraryXMLProfile pattern_xml_profile(std::string_view declaration);
+LibraryXMLProfile library_xml_profile(std::string_view declaration, std::span<const std::array<int, 2>> families,
+    const std::array<int, 4>& defaults, const std::array<int, 4>& physical_width_since,
+    std::string_view family, std::string_view format);
 bool library_xml_physical_width(std::string_view declaration, std::span<const std::array<int, 2>> families,
     const std::array<int, 4>& defaults, const std::array<int, 4>& since, std::string_view family, std::string_view format);
 } // namespace diptrace::detail

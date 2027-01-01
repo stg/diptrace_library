@@ -22,7 +22,8 @@ public:
 
     XmlFootprintInput(LibraryImport& build, Node pattern, const LibraryXMLResources& resources,
         bool physical_width, Diagnostics diagnostics, std::string_view format, std::set<std::u16string>& used,
-        LibraryImport* physical_catalogue = nullptr, XmlFootprintTarget target = XmlFootprintTarget::library);
+        LibraryImport* physical_catalogue = nullptr, XmlFootprintTarget target = XmlFootprintTarget::library,
+        bool legacy_group_positions = false);
     ~XmlFootprintInput() override;
 
     void start(std::string_view name, std::span<const xml::Attribute> attributes, xml::Position at) override;

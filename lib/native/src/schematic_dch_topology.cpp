@@ -85,13 +85,19 @@ DchTopology DchInput::topology(const DchPreamble& head, std::span<const DchPlace
         const auto class_key = input_.integer();
         const auto net = rows_.append("Net", nets, "Net", {{"Enabled", enabled}, {"UniteByName", unite},
             {"ConnectPinByName", connect_by_name},
-            {"Name", std::move(name)}, {"Width", width}, {"Clearance", clearance},
-            {"Global", input_.boolean()}});
-        if (class_key >= 0 && static_cast<std::size_t>(class_key) < head.net_classes.size())
+            {"Name", std::move(name)}, {"Global", input_.boolean()}});
+        const auto has_class = class_key >= 0 && static_cast<std::size_t>(class_key) < head.net_classes.size();
+        if (has_class)
             rows_.resolve(net, "Class", head.net_classes[static_cast<std::size_t>(class_key)]);
-        else
+        else if (class_key != -1)
             rows_.update("Net", net, {{"Class", unresolved_index(class_key)}});
         const auto net_index = result.nets.size();
+        if (normalize && normalize->report) {
+            for (const auto& [field, stored] : {std::pair{"Width", width}, {"Clearance", clearance}}) {
+                const auto current = has_class ? rows_.number("NetClass", head.net_classes[static_cast<std::size_t>(class_key)], field) : -1.;
+                report_net_routing_copy(*normalize, "dch", net_index, field, stored, current, !has_class && class_key != -1);
+            }
+        }
         saved_nets.remember(key, net_index);
         result.nets.push_back({net, key});
 

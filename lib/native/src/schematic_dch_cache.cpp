@@ -128,20 +128,20 @@ void DchInput::cached_pins(Node symbol) {
     }
 }
 
-DchCachedDefinition DchInput::cached_definition(Node slot) {
+DchCachedDefinition DchInput::cached_definition(Node slot, DchFootprintOffsets* layout) {
     const auto definition = rows_.append("LibraryDefinition", slot, "Definition");
     const auto symbol = rows_.append("CachedPart", definition, "Part", {
         {"Enabled", input_.boolean()}, {"PartType", integer()}, {"PartName", text()}, {"ShowNumbers", integer()},
         {"Type", integer()}, {"HierarchyPage", integer()}, {"Number2", integer()}, {"Width", input_.number()}, {"Height", input_.number()},
         {"Name", text()}, {"RefDes", text()}, {"Value", text()}, {"LockProperties", input_.boolean()},
         {"Origin_X", 0.}, {"Origin_Y", 0.}, {"ModelType", std::int64_t{0}}, {"ModelString", u""},
-        {"SubfolderIndex", std::int64_t{-1}}, {"ModelNote", u""}, {"Component_CategoryName", u""},
+        {"SubfolderIndex", std::int64_t{-1}}, {"Component_CategoryName", u""},
         {"Component_CategoryIndex", std::int64_t{-1}}, {"Verification", Tuple(verification_size, Value{false})}});
-    auto footprint = footprint_parameters(definition);
+    auto footprint = footprint_parameters(definition, layout);
     rows_.update("CachedPart", symbol, {{"Origin_X", input_.number()}, {"Origin_Y", input_.number()}});
     default_pad_points(footprint.pattern);
     footprint_pads(footprint.pattern);
-    footprint_graphics(footprint);
+    footprint_graphics(footprint, layout);
     discard_obsolete_groups(3); // Pads, drawings and holes.
     footprint_user_fields(footprint.pattern);
     footprint_model(footprint.pattern);
@@ -149,7 +149,7 @@ DchCachedDefinition DchInput::cached_definition(Node slot) {
     footprint_classification(footprint.pattern);
 
     cached_pins(symbol);
-    bind_schematic_pin_pads(rows_, symbol, footprint.pattern, false);
+    bind_schematic_pin_pads(rows_, symbol, footprint.pattern, false, &recovered_pin_pads_, &unavailable_pin_pads_);
     symbol_drawings(symbol, false);
     discard_obsolete_groups(2); // Pins and drawings.
     const auto user_fields = rows_.append("ComponentUserFields", symbol, "UserFields");
@@ -169,7 +169,7 @@ DchCachedDefinition DchInput::cached_definition(Node slot) {
         if (i < verification.size()) verification[i] = flag;
     }
     rows_.update("CachedPart", symbol, {{"SubfolderIndex", folder}, {"Verification", std::move(verification)},
-        {"ModelNote", text()}});
+        {"Datasheet", text()}});
     component_classification("CachedPart", symbol);
     return {definition, symbol, std::move(footprint)};
 }
@@ -197,7 +197,11 @@ std::vector<DchCachedDefinition> DchInput::library_cache(const DchPreamble& head
             throw wire::ReadError(offset, "cache slot requires at least one definition");
         const auto slot = rows_.append("LibrarySlot", slots, "Slot", {{"LibPath", u""}});
         paths.push_back({slot, variants != 0});
-        for (auto remaining = variants; remaining; --remaining) definitions.push_back(cached_definition(slot));
+        if (footprint_layouts_) footprint_layouts_->cache_slot_starts.push_back(footprint_layouts_->cached.size());
+        for (auto remaining = variants; remaining; --remaining) {
+            auto* layout = footprint_layouts_ ? &footprint_layouts_->cached.emplace_back() : nullptr;
+            definitions.push_back(cached_definition(slot, layout));
+        }
     }
     std::size_t unused_paths = 0;
     for (const auto slot : paths) {
@@ -220,7 +224,7 @@ void DchInput::synthesize_definition(Node slot, Node part) {
     const auto [x, y] = library_coordinates(rows_.number("Part", part, "Origin_X"), rows_.number("Part", part, "Origin_Y"), quarter);
     std::vector<NamedValue> fields{{"Origin_X", x}, {"Origin_Y", y}, {"Width", 0.}, {"Height", 0.},
         {"RefDes", library_refdes_prefix(std::get<std::u16string>(rows_.get("Part", part, "RefDes")))},
-        {"SubfolderIndex", std::int64_t{-1}}, {"ModelNote", u""},
+        {"SubfolderIndex", std::int64_t{-1}}, {"Datasheet", u""},
         {"Verification", Tuple(verification_size, Value{false})}};
     copy_fields(rows_, fields, "Part", part, {"Name", "Enabled", "PartType", "PartName", "ShowNumbers", "Type",
         "HierarchyPage", "Number2", "Value", "LockProperties", "ModelType", "ModelString", "Manufacturer",
@@ -297,6 +301,9 @@ void DchInput::modernize_cache(const DchPreamble& head, std::span<const DchPlace
         }
         if (!rows_.boolean("Part", part, "Enabled")) continue;
         auto refdes = std::get<std::u16string>(rows_.get("Part", part, "RefDes"));
+        // A later unassigned reference can contribute to an existing anonymous group,
+        // but cannot seed a new cache entry after reference groups have been formed.
+        if (refdes.empty() && !by_reference.empty() && !by_reference.contains(refdes)) continue;
         const auto [group, inserted] = by_reference.try_emplace(std::move(refdes));
         auto& slot = group->second;
         if (inserted && names.insert(std::get<std::u16string>(rows_.get("Part", part, "Name"))).second) {

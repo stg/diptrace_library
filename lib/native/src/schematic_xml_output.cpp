@@ -26,6 +26,35 @@ LengthUnit display_units(const Record& settings) {
 constexpr std::string_view show[]{"Common", "Show", "Hide"};
 constexpr std::string_view align[]{"Common", "Center", "Top", "Bottom", "Left", "Right", "Corner", "Auto", "Position"};
 
+void report_omitted_marking_attributes(const Record& design, const ExportNotices& notices,
+        std::u16string_view family, std::int64_t color) {
+    for (const auto& part : schematic_children(design, "Components", "Part")) {
+        if (!part.boolean("Enabled")) continue;
+        for (const auto& shape : schematic_children(part, "Shapes", "Shape")) {
+            if (!shape.boolean("Enabled") || shape.integer("Type") != 10 || !shape.boolean("MarkingGenerated")) continue;
+            const std::pair<bool, std::string_view> differences[]{
+                {shape.has("FontName") && shape.text("FontName") != family, "FontName"},
+                {optional_integer(shape, "FontColor", color) != color, "FontColor"},
+                {optional_number(shape, "PenWidth", 1.) != 1., "PenWidth"},
+                {optional_number(shape, "LineSpacing", 1.) != 1., "LineSpacing"},
+                {optional_integer(shape, "TextAlign", -1) != -1, "TextAlign"},
+                {optional_boolean(shape, "Locked", false), "Locked"},
+                {!std::holds_alternative<Null>(shape.get("GroupRef")) || optional_integer(shape, "Group", -1) != -1, "Group"}
+            };
+            std::string fields;
+            for (const auto& [differs, name] : differences) {
+                if (!differs) continue;
+                if (!fields.empty()) fields.append(", ");
+                fields.append(name);
+            }
+            if (!fields.empty()) {
+                notices.add("generated-marking-attributes", "DCHXML omits individual automatic marking settings.",
+                    shape, "The marking definition remains available. The omitted settings are " + fields + ".");
+            }
+        }
+    }
+}
+
 } // namespace
 
 SchematicXmlEncoder::SchematicXmlEncoder(xml::Writer& output, const Record& schematic, const SchematicXmlOutputOptions& options,
@@ -34,7 +63,7 @@ SchematicXmlEncoder::SchematicXmlEncoder(xml::Writer& output, const Record& sche
       units_(options.units.value_or(display_units(schematic.child("Settings")))),
       project_dir_(options.project_dir.value_or(schematic.text("ProjectDir"))),
       out_(output), notices_(options.diagnostics, "dchxml"), records_(schematic, SchematicOutputProfile::xml, &notices_),
-      keys_(schematic, &records_, &notices_) {}
+      keys_(schematic, &records_, &notices_, true) {}
 
 void SchematicXmlEncoder::attr(std::string_view name, const Value& value) {
     std::visit([&](const auto& item) {
@@ -138,15 +167,18 @@ void SchematicXmlEncoder::markings(const Record& settings) {
         .font_size = optional_number(settings, "PartFontSize", 2.), .font_width = design_.number("PartFontWidth"),
         .font_scale = design_.number("PartFontScale"), .vector = design_.boolean("PartFontVector"),
         .font_color = optional_integer(settings, "PartFontColor", 0),
-        .font_name = schematic_marking_family(design_),
         .monospaced = optional_boolean(settings, "PartFontMono", false)};
+    const auto family = options_.marking_style ? std::optional{style.font_name} : schematic_marking_family(design_);
+    const auto use_color = options_.use_part_font_color.value_or(optional_boolean(settings, "UsePartFontColor", false));
+    if (notices_.enabled())
+        report_omitted_marking_attributes(design_, notices_, family.value_or(std::u16string{}), use_color ? style.font_color : 0);
     out_.begin("Markings");
     field("FontVector", style.vector);
-    if (!style.vector || !style.font_name.empty()) field("FontName", style.font_name);
+    if (family) field("FontName", *family);
     font_size(settings, style.font_size, style.monospaced, "FontSize", false);
     field("FontWidth", style.font_width < 0. ? style.font_width : units_.from_shared(style.font_width));
     field("FontScale", style.font_scale);
-    field("UsePartFontColor", options_.use_part_font_color.value_or(optional_boolean(settings, "UsePartFontColor", false)));
+    field("UsePartFontColor", use_color);
     field("FontColor", style.font_color);
     for (const std::string_view name : {"RefDes", "Name", "Value", "Manufacturer", "Datasheet"}) {
         const auto tag = std::string(name) + "Global";

@@ -478,6 +478,9 @@ For relationship ownership, scope, lifecycle and validation see the
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
 | Enabled | boolean | yes | no | `True` | — | stored |
+| Position | tuple | no | no | — | — | stored. Explicit X/Y position of a footprint group |
+| ↳ X | number | no | yes | — | shared length |  |
+| ↳ Y | number | no | yes | — | shared length |  |
 
 | Calculated or forwarded field | Access |
 | --- | --- |

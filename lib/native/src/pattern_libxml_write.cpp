@@ -17,8 +17,8 @@ public:
         const auto library = document.root().child("Library");
         for (const auto& pattern : library.child("Patterns").children("Pattern")) include(pattern);
         header("DipTrace-PatternLibrary", library);
-        catalog(library.child("Categories"));
         pad_styles();
+        catalog(library.child("Categories"));
         standalone_patterns();
         out.end();
     }

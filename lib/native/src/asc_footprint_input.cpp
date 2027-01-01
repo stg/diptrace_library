@@ -1,10 +1,85 @@
 #include "asc_footprint_input.hpp"
+#include "component_input.hpp"
 
 #include <algorithm>
 #include <array>
 
 namespace diptrace::detail {
 namespace {
+FootprintModel3DFields read_footprint_model(asc::Reader& input) {
+    FootprintModel3DFields model;
+    std::set<std::u16string_view, std::less<>> seen;
+    const auto real = [&] {
+        const auto value = input.number();
+        if (value.percent) throw asc::Error(input.position(), "standalone library numbers cannot be percentages");
+        return value.value;
+    };
+    const auto vector = [&] { return FootprintModel3DFields::Vector{real(), real(), real()}; };
+    while (input.next_kind() != asc::Kind::close) {
+        const auto field = input.begin();
+        if (!field || !seen.insert(*field).second) throw asc::Error(input.position(), "invalid 3D model field");
+        if (field == u"pt") {
+            model.rotation = vector();
+            model.offset = vector();
+            model.scale = vector();
+            model.mirror = input.boolean();
+            model.no_search = input.boolean();
+            model.units = input.integer();
+            model.ipc_offset = {real(), real()};
+            model.height = real();
+            model.color = input.integer();
+            model.type = input.integer();
+            model.keep_pins = input.boolean();
+        } else if (field == u"Model3DFile") model.file = input.text();
+        else if (field == u"Model3DFile_Variable") model.variable_file = input.text();
+        else throw asc::Error(input.position(), "unknown 3D model field");
+        input.end();
+    }
+    input.end();
+    if (!seen.contains(u"pt")) throw asc::Error(input.position(), "missing ASC field: pt");
+    return model;
+}
+
+// Derived extents, legacy pad copies and bare classification indices are
+// outside the authored settings of an otherwise empty attachment.
+bool customized_attachment_setting(std::u16string_view name, asc::Reader& probe) {
+    constexpr std::u16string_view settings[]{
+        u"Type", u"VariableParameter1", u"VariableParameter2", u"VariableParameter3",
+        u"VariableParameter4", u"VariableParameter5", u"Number1", u"Number2", u"Spacing1", u"Spacing2", u"Spacing3",
+        u"PatternOrientation", u"LockProperties", u"SurfacePad", u"PadHole", u"PadHoleH", u"PadHoleType",
+        u"PadCorner", u"PadShape_X", u"PadShape_Y", u"OriginX", u"OriginY", u"Origin_Cross", u"Origin_Circle",
+        u"Origin_Common", u"Origin_Courtyard", u"TopMask_State", u"BotMask_State", u"TopPaste_State", u"BotPaste_State",
+        u"CustomSwell_New", u"CustomShrink_New", u"PadMask_Percent", u"PadMask_EdgeGap", u"PadMask_SegmentGap",
+        u"PadMask_SegmentSide"
+    };
+    if (std::ranges::find(settings, name) == std::ranges::end(settings)) return false;
+    std::string field(name.begin(), name.end());
+    if (name.starts_with(u"Origin_")) field.erase(6, 1);
+    const auto& blank = blank_component_footprint();
+    if (const auto value = blank.get(field); std::holds_alternative<bool>(value))
+        return probe.boolean() != std::get<bool>(value);
+    const auto value = probe.number().value;
+    return (name == u"Origin_Common" && value == 2 ? 1 : value) != blank.number(field);
+}
+
+bool populated_inactive_drawing(asc::Reader probe) {
+    while (probe.next_kind() != asc::Kind::close) {
+        const auto field = probe.begin();
+        if (field == u"Shape") return false;
+        if (field == u"Points_New") {
+            while (probe.next_kind() != asc::Kind::close) {
+                probe.begin(u"pt");
+                const geometry::Point point{probe.number().value, probe.number().value};
+                probe.end();
+                if (point != geometry::Point{}) return true;
+            }
+            return false;
+        }
+        probe.discard_record_body();
+    }
+    return false;
+}
+
 // An unnamed attachment can still own a model, pads or other authored
 // records. Probe the borrowed input before allocating an attachment.
 bool occupied_attachment(asc::Reader probe) {
@@ -28,22 +103,44 @@ bool occupied_attachment(asc::Reader probe) {
                 if (slot > 0 && occupied && more()) return true;
             }
             probe.end();
-        } else if (name == u"Shapes" || name == u"Holes") {
+        } else if (name == u"Shapes" || name == u"Holes" || name == u"Pattern_Groups") {
             while (more()) {
                 const auto row = probe.begin();
-                if ((name == u"Shapes" && row == u"Shape" && probe.integer() > 0)
-                    || (name == u"Holes" && row == u"Hole" && probe.boolean())) return true;
+                if (name == u"Holes" && row == u"Hole") {
+                    const auto enabled = probe.boolean(), locked = probe.boolean();
+                    const geometry::Point position{probe.number().value, probe.number().value};
+                    const auto diameter = probe.number().value, drill = probe.number().value;
+                    if (has_library_hole_data(enabled, locked, position, diameter, drill)) return true;
+                }
+                if (name == u"Shapes" && row == u"Shape") {
+                    const auto kind = probe.integer();
+                    probe.discard_record_body();
+                    if (kind > 0 || (kind == 0 && populated_inactive_drawing(probe))) return true;
+                    continue;
+                }
+                if (name == u"Pattern_Groups" && row == u"pt" && probe.boolean()) return true;
                 probe.discard_record_body();
             }
             probe.end();
         } else if (name == u"Model3D") {
-            while (more()) {
-                if (probe.begin() == u"Model3DFile" && !probe.text().empty()) return true;
-                probe.discard_record_body();
-            }
+            if (read_footprint_model(probe).configured()) return true;
+        } else if (name == u"PossibleNames") {
+            if (probe.count() != 0) return true;
+            probe.end();
+        } else if (name == u"Name_Description" || name == u"Name_Unique" || name == u"RecoveryCode"
+                || name == u"Manufacturer" || name == u"Pattern_Manufacturer"
+                || name == u"CategoryName" || name == u"Pattern_CategoryName") {
+            if (!probe.text().empty()) return true;
+            probe.end();
+        } else if (name == u"RecoveryCode_Generator" || name == u"RecoveryCode_Model") {
+            if (!probe.boolean()) return true;
+            probe.end();
+        } else if (name == u"PadWidth_New" || name == u"PadHeight_New" || name == u"PadShape_New") {
+            if (probe.number().value != 0) return true;
             probe.end();
         } else {
             if ((name == u"Dimensions" || name == u"UserFields" || name == u"InternalConnections") && more()) return true;
+            if (name && customized_attachment_setting(*name, probe)) return true;
             probe.discard_record_body();
         }
     }
@@ -52,8 +149,9 @@ bool occupied_attachment(asc::Reader probe) {
 }
 
 AscFootprintInput::AscFootprintInput(asc::Reader reader, std::shared_ptr<const Schema> schema,
-                                    Prototype prototype, bool attached)
-    : LibraryImport(std::move(schema), prototype), input(reader.with_dialect(asc::Dialect::library)), attached_(attached) {}
+                                    Prototype prototype, bool attached, const Diagnostics& diagnostics)
+    : LibraryImport(std::move(schema), prototype), input(reader.with_dialect(asc::Dialect::library)),
+      diagnostics_(diagnostics), attached_(attached) {}
 
 [[noreturn]] void AscFootprintInput::error(std::string message) const { throw asc::Error(input.position(), std::move(message)); }
 std::string AscFootprintInput::ascii(std::u16string_view name) {
@@ -199,13 +297,13 @@ void AscFootprintInput::read_pads(std::optional<Node> pattern) {
             if (std::none_of(draft.children.begin(), draft.children.end(), [&](const auto& c) { return c.name == name; })) draft.children.push_back({name, {"PasteSegments", {}, {}}});
         if (collection && *active == index && (!attached_ || (index > 0 && more()))) {
             const auto node = append_tree(draft, *collection, "Pad"); pads.push_back(node);
-            pending.push_back({node, group, -1}); include_pad(node);
+            pending.push_back({node, group, -1, "LibraryPad"}); include_pad(node);
         } else pads.push_back(std::nullopt);
     }
     input.end();
     if (!attached_) pads.push_back(std::nullopt);
 }
-void AscFootprintInput::shape(std::optional<Node> collection) {
+void AscFootprintInput::shape(std::optional<Node> collection, std::optional<geometry::Point> extent) {
     const auto kind = input.integer(); const auto locked = input.boolean(); const auto layer = input.integer();
     for (int i = 0; i < 6; ++i) (void)real();
     const auto old_line = std::u16string(input.text()), family = std::u16string(input.text());
@@ -213,7 +311,7 @@ void AscFootprintInput::shape(std::optional<Node> collection) {
     const auto show = input.integer(); input.end();
     const bool text = kind == 7;
     std::optional<Node> node;
-    if (collection && kind > 0) {
+    if (collection && (kind > 0 || (kind == 0 && populated_inactive_drawing(input)))) {
         const std::array<NamedValue, 3> initial{{{"Type", kind}, {"Locked", locked}, {"Layer", layer}}};
         node = append(text ? "TextDrawing" : "LibraryPatternDrawing", collection, "Shape", initial);
     }
@@ -222,14 +320,25 @@ void AscFootprintInput::shape(std::optional<Node> collection) {
             {"FontWidth", width}, {"TextAngle", angle}, {"TextShow", show}});
         else update("LibraryPatternDrawing", *node, {{"Width", pen}});
     }
+    const bool outline = kind == 8 || kind == 9;
+    std::optional<asc::Reader> normalized_outline;
+    std::optional<RecordInit> outline_points;
     Seen seen; std::int64_t group = -1;
     while (more()) {
         auto lookahead = input;
         const auto next = lookahead.begin();
         if (next == u"Shape") break;
         const auto name = open(&seen); const auto key = ascii(name);
-        if (name == (attached_ ? u"Point" : u"Points")) discard_points();
-        else if (name == u"Points_New") { if (node) points(*node, "Points_New"); else discard_points(); }
+        if (name == (attached_ ? u"Point" : u"Points")) {
+            if (node && outline) normalized_outline = input;
+            discard_points();
+        } else if (name == u"Points_New") {
+            if (!node) discard_points();
+            else if (outline) {
+                normalized_outline.reset();
+                outline_points = point_rows(false);
+            } else points(*node, "Points_New");
+        }
         else if (name == u"TextLines") {
             const auto count = input.count(); const auto lines = node ? std::optional<Node>{append("TextLines", *node, "TextLine")} : std::nullopt;
             for (std::uint32_t i = 0; i < count; ++i) {
@@ -248,20 +357,34 @@ void AscFootprintInput::shape(std::optional<Node> collection) {
             input.end();
         }
     }
-    shapes.push_back(node);
+    shapes.push_back(kind > 0 ? node : std::nullopt);
     if (node) {
-        if (!seen.contains(u"Points_New")) (void)append("Points", *node, "Points_New");
+        // The older outline is relative to the stored footprint size.
+        if (normalized_outline) {
+            auto next = input;
+            input = std::move(*normalized_outline);
+            outline_points = point_rows(false);
+            input = std::move(next);
+            if (!outline_points->children.empty() && !extent) error("normalized outline requires a footprint width and height");
+            for (auto& vertex : outline_points->children) {
+                auto& coordinates = vertex.record.values;
+                std::get<double>(coordinates[0].value) *= extent->x;
+                std::get<double>(coordinates[1].value) *= extent->y;
+            }
+        }
+        if (outline_points) (void)append_tree(*outline_points, *node, "Points_New");
+        else if (!seen.contains(u"Points_New")) (void)append("Points", *node, "Points_New");
         if (!seen.contains(u"TextLines")) {
             const auto lines = append("TextLines", *node, "TextLine");
             if (text || !old_line.empty()) (void)append("TextLine", lines, "pt", {{"Text", old_line}});
         }
-        pending.push_back({*node, group, -1});
-        if (!text) include(geometry::drawing_bounds(kind, polygon(*node, "Points_New")));
+        pending.push_back({*node, group, -1, "LibraryPatternDrawing"});
+        if (kind > 0 && !text) include(geometry::drawing_bounds(kind, polygon(*node, "Points_New")));
     }
 }
-void AscFootprintInput::read_shapes(std::optional<Node> pattern) {
+void AscFootprintInput::read_shapes(std::optional<Node> pattern, std::optional<geometry::Point> extent) {
     const auto collection = pattern ? std::optional{append("LibraryPatternDrawings", pattern, "Shapes")} : std::nullopt;
-    while (more()) { input.begin(u"Shape"); shape(collection); }
+    while (more()) { input.begin(u"Shape"); shape(collection, extent); }
     input.end();
 }
 void AscFootprintInput::read_holes(std::optional<Node> pattern) {
@@ -270,11 +393,12 @@ void AscFootprintInput::read_holes(std::optional<Node> pattern) {
         input.begin(u"Hole"); const auto enabled = input.boolean(), locked = input.boolean();
         const auto x = real(), y = real(), diameter = real(), drill = real(); const auto group = input.integer(); input.end();
         std::optional<Node> node;
-        if (collection && enabled) {
-            node = append("LibraryHole", collection, "Hole", {{"Enabled", true}, {"Locked", locked}, {"X", x}, {"Y", y}, {"Diam", diameter}, {"HoleDiam", drill}});
-            pending.push_back({*node, group, -1}); include(geometry::hole_bounds({x, y}, diameter));
+        if (collection && has_library_hole_data(enabled, locked, {x, y}, diameter, drill)) {
+            node = append("LibraryHole", collection, "Hole", {{"Enabled", enabled}, {"Locked", locked}, {"X", x}, {"Y", y}, {"Diam", diameter}, {"HoleDiam", drill}});
+            pending.push_back({*node, group, -1, "LibraryHole"});
+            if (enabled) include(geometry::hole_bounds({x, y}, diameter));
         }
-        holes.push_back(node);
+        holes.push_back(enabled ? node : std::nullopt);
     }
     input.end();
 }
@@ -282,7 +406,7 @@ void AscFootprintInput::read_dimensions(std::optional<Node> pattern) {
     const auto collection = pattern ? std::optional{append("LibraryDimensions", pattern, "Dimensions")} : std::nullopt;
     while (more()) {
         input.begin(u"Dimension"); RecordInit draft{"LibraryDimension", {}, {}}; Seen seen;
-        Endpoint first, second; bool enabled = true; std::int64_t group = -1;
+        Endpoint first, second; std::int64_t group = -1;
         while (more()) {
             const auto name = open(&seen); const auto key = ascii(name);
             if (name == u"Group") group = input.integer();
@@ -291,17 +415,13 @@ void AscFootprintInput::read_dimensions(std::optional<Node> pattern) {
                 auto& endpoint = key.back() == '1' ? first : second; const auto field = key.substr(0, key.size() - 1); const auto value = input.integer();
                 if (field == "Connected") endpoint.mode = value; else if (field == "Object") endpoint.object = value;
                 else if (field == "SubObject") endpoint.subobject = value; else if (field == "Point") endpoint.point = value; else error("unknown dimension selection field");
-            } else {
-                auto value = scalar("LibraryDimension", key);
-                if (name == u"Enabled") enabled = std::get<bool>(value);
-                put(draft, key, std::move(value));
-            }
+            } else put(draft, key, scalar("LibraryDimension", key));
             input.end();
         }
         input.end(); required(seen, {u"Enabled"});
-        if (collection && enabled) {
+        if (collection) {
             const auto node = append_tree(draft, *collection, "Dimension"); dimensions.push_back(node);
-            pending.push_back({node, group, -1}); endpoints.push_back({node, first, second});
+            pending.push_back({node, group, -1, "LibraryDimension"}); endpoints.push_back({node, first, second});
         }
     }
     input.end();
@@ -309,8 +429,14 @@ void AscFootprintInput::read_dimensions(std::optional<Node> pattern) {
 void AscFootprintInput::read_groups(std::optional<Node> pattern) {
     const auto collection = pattern ? std::optional{append("PatternLocalGroups", pattern, "Pattern_Groups")} : std::nullopt;
     while (more()) {
-        input.begin(u"pt"); const auto enabled = input.boolean(); (void)input.integer(); (void)real(); (void)real(); input.end();
-        if (collection) groups.push_back(append("PatternLocalGroup", collection, "pt", {{"Enabled", enabled}}));
+        input.begin(u"pt"); const auto enabled = input.boolean(); const auto key = input.integer();
+        const geometry::Point position{real(), real()};
+        input.end();
+        if (collection) {
+            const auto group = append("PatternLocalGroup", collection, "pt", {{"Enabled", enabled}});
+            index_library_group(groups, key, group);
+            group_positions.push_back({group, position.x, position.y});
+        }
     }
     input.end();
 }
@@ -329,30 +455,14 @@ void AscFootprintInput::layers(bool symbol) {
     }
     input.end();
 }
-void AscFootprintInput::users(std::optional<Node> owner) {
-    const auto collection = owner ? std::optional{append("UserFields", owner, "UserFields")} : std::nullopt;
+void AscFootprintInput::users(std::optional<Node> owner, bool keep_empty) {
+    const auto collection = owner && (keep_empty || more())
+        ? std::optional{append("UserFields", owner, "UserFields")} : std::nullopt;
     while (more()) {
         input.begin(u"UserField"); auto name = std::u16string(input.text()), value = std::u16string(input.text()); const auto type = input.integer(); input.end();
         if (collection) (void)append("UserField", collection, "UserField", {{"Name", std::move(name)}, {"Value", std::move(value)}, {"Type", type}});
     }
     input.end();
-}
-void AscFootprintInput::model(std::optional<Node> pattern) {
-    const auto node = pattern ? std::optional{append("Model3D", pattern, "Model3D")} : std::nullopt;
-    Seen seen;
-    while (more()) {
-        const auto name = open(&seen);
-        if (name == u"pt") {
-            for (const auto& [tag, type] : {std::pair{"Rotate", "ModelRotate"}, {"Offset", "ModelOffset"}, {"Zoom", "ModelZoom"}}) {
-                const auto vector = node ? std::optional{append(type, node, tag)} : std::nullopt;
-                for (const auto axis : {"X", "Y", "Z"}) field(type, vector, axis);
-            }
-            for (const auto field_name : {"Mirror", "NoSearch", "Units", "IPC_XOff", "IPC_YOff", "AutoHeight", "AutoColor", "Type", "KeepPins"}) field("Model3D", node, field_name);
-        } else if (name == u"Model3DFile" || name == u"Model3DFile_Variable") field("Model3D", node, ascii(name));
-        else error("unknown 3D model field");
-        input.end();
-    }
-    input.end(); required(seen, {u"pt"});
 }
 void AscFootprintInput::classifications(std::optional<Node> owner, std::string_view kind, Category* category) {
     const auto collection = owner ? std::optional{append(category ? "LibraryClassifications" : "Classifications", owner, kind)} : std::nullopt;
@@ -407,7 +517,8 @@ std::optional<AscFootprintInput::Category> AscFootprintInput::footprint(Node par
     std::optional<Category> category;
     if (!attached_) {
         auto refdes = std::u16string(input.text());
-        p = append("Pattern", parent, "Pattern", {{"Name", std::move(pattern_name)}, {"RefDes", std::move(refdes)}});
+        p = append("Pattern", parent, "Pattern", {{"Name", std::move(pattern_name)}});
+        if (!refdes.empty()) update("Pattern", *p, {{"RefDes", std::move(refdes)}});
         category.emplace(Category{*p, {}, -1, {}});
     } else if (!pattern_name.empty() || occupied_attachment(input)) {
         p = append("Pattern", parent, "Pattern", {{"Name", std::move(pattern_name)}});
@@ -415,19 +526,24 @@ std::optional<AscFootprintInput::Category> AscFootprintInput::footprint(Node par
 
     Seen seen;
     std::optional<RecordInit> old_points, new_points;
+    geometry::Point saved_extent{};
     struct Pair { Node node; std::int64_t first, second; };
     std::vector<Pair> pairs;
     while (more()) {
         const auto name = open(&seen);
         const auto key = ascii(name);
         if (name == u"Pads") read_pads(p);
-        else if (name == u"Shapes") read_shapes(p);
+        else if (name == u"Shapes") read_shapes(p, seen.contains(u"Width") && seen.contains(u"Height")
+            ? std::optional{saved_extent} : std::nullopt);
         else if (name == u"Holes") read_holes(p);
         else if (name == u"Dimensions") read_dimensions(p);
         else if (name == u"Pattern_Groups") read_groups(p);
         else if (name == u"Layers") layers();
         else if (name == u"UserFields") users(p);
-        else if (name == u"Model3D") model(p);
+        else if (name == u"Model3D") {
+            const auto model = read_footprint_model(input);
+            if (p) append_footprint_model(*this, *p, model);
+        }
         else if (name == u"CategoryTypes") classifications(p, "Pattern_CategoryTypes", category ? &*category : nullptr);
         else if (name == u"PossibleNames") possible_names(p);
         else if (name == u"Suppliers" && !attached_) suppliers(p);
@@ -449,7 +565,9 @@ std::optional<AscFootprintInput::Category> AscFootprintInput::footprint(Node par
             const auto rows = mask_segments();
             if (p) (void)append_tree(rows, *p, key);
         } else {
-            if (name == u"Width" || name == u"Height" || name == u"PadWidth" || name == u"PadHeight") (void)real();
+            if (name == u"Width") saved_extent.x = real();
+            else if (name == u"Height") saved_extent.y = real();
+            else if (name == u"PadWidth" || name == u"PadHeight") (void)real();
             else if (name == u"PadShape") (void)input.integer();
             else if (name == u"PadAngle") { if (real() != 0) error("nonzero ASC default-pad angle has no current mapping"); }
             else if (name == u"PadShape_New") field("Pattern", p, "PadShape");
@@ -490,10 +608,10 @@ std::optional<AscFootprintInput::Category> AscFootprintInput::footprint(Node par
     if (!child(*p, "PossibleNames")) (void)append("PossibleNames", p, "PossibleNames");
     if (!child(*p, "InternalConnections")) (void)append("InternalConnections", p, "InternalConnections");
     if (integer("Pattern", *p, "OriginCommon") == 2) update("Pattern", *p, {{"OriginCommon", std::int64_t{1}}});
-    bind_local_footprint(*this, *this, groups);
+    bind_local_footprint(*this, *this, groups, diagnostics_, "asc");
     for (const auto& endpoint : endpoints) {
-        bind_library_endpoint(*this, endpoint.node, endpoint.first, "1", *this);
-        bind_library_endpoint(*this, endpoint.node, endpoint.second, "2", *this);
+        bind_library_endpoint(*this, endpoint.node, endpoint.first, "1", *this, "LibraryDimension", "LibraryPatternDrawing");
+        bind_library_endpoint(*this, endpoint.node, endpoint.second, "2", *this, "LibraryDimension", "LibraryPatternDrawing");
     }
     for (const auto& pair : pairs) {
         for (const auto& [role, key] : {std::pair{"Pad1", pair.first}, std::pair{"Pad2", pair.second}}) {
@@ -504,6 +622,8 @@ std::optional<AscFootprintInput::Category> AscFootprintInput::footprint(Node par
         }
     }
     center_library_footprint(*this, *p, *this);
+    if (attached_ && is_unallocated_component_footprint(*this, *p, saved_extent))
+        unallocated_footprints.push_back(*p);
     return category;
 }
 

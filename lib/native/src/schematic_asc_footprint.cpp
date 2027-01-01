@@ -92,6 +92,11 @@ Node Input::footprint(Reader input, Node owner, bool cached) {
         rename_field(fields, u"CategoryTypes", u"Pattern_CategoryTypes");
     }
     auto categories = require(fields, u"Pattern_CategoryTypes", input), names = require(fields, u"PossibleNames", input);
+    if (auto datasheet = take(fields, u"Datasheet")) {
+        auto value = datasheet->text();
+        datasheet->end();
+        if (!value.empty()) values.push_back({"Datasheet", std::move(value)});
+    }
     named("Pattern", std::move(fields), values);
     const auto pattern = rows_.append("Pattern", owner, "Pattern", values);
 
@@ -150,7 +155,8 @@ std::vector<Node> Input::local_groups(Reader input, Node owner, std::string_view
 }
 
 void Input::footprint_points(Node owner, std::string_view kind, std::optional<Reader> input, bool counted) {
-    const auto collection = rows_.append("Points", owner, kind);
+    std::optional<Node> collection;
+    if (kind != "PadPoints_New") collection = rows_.append("Points", owner, kind);
     if (!input) return;
     const auto expected = counted ? std::optional{input->count()} : std::nullopt;
     std::size_t count = 0;
@@ -158,7 +164,8 @@ void Input::footprint_points(Node owner, std::string_view kind, std::optional<Re
         input->begin(u"pt");
         const auto x = number(*input), y = number(*input);
         input->end();
-        (void)rows_.append("Point", collection, "pt", {{"X", x}, {"Y", y}});
+        if (!collection) collection = rows_.append("Points", owner, kind);
+        (void)rows_.append("Point", *collection, "pt", {{"X", x}, {"Y", y}});
         ++count;
     }
     input->end();
@@ -192,12 +199,13 @@ void Input::paste_segments(Node owner, std::string_view kind, std::optional<Read
 }
 
 void Input::footprint_pads(Reader input, Node pattern, LocalFootprint& slots, std::span<const Node> groups, bool cached) {
-    static const auto boundary = default_schematic_pad();
     const auto collection = rows_.append("Pads", pattern, "Pads");
-    if (!cached) {
-        (void)rows_.append_tree(boundary, collection, "Pad");
+    const auto append_boundary = [&] {
+        // Placed ASC omits the boundary rows, and reopening rebuilds them.
+        (void)rows_.append_tree(cleared_schematic_pad_slot(), collection, "Pad");
         slots.pads.push_back(std::nullopt);
-    }
+    };
+    if (!cached) append_boundary();
     std::optional<PadDefaults> footprint_defaults;
     while (input.next_kind() == Kind::open) {
         input.begin(u"Pad");
@@ -250,8 +258,7 @@ void Input::footprint_pads(Reader input, Node pattern, LocalFootprint& slots, st
     }
     input.end();
     if (!cached) {
-        (void)rows_.append_tree(boundary, collection, "Pad");
-        slots.pads.push_back(std::nullopt);
+        append_boundary();
         return;
     }
     const auto defaults = footprint_defaults.value_or(PadDefaults{});
@@ -348,6 +355,7 @@ void Input::footprint_dimensions(Reader input, Node pattern, const LocalFootprin
         const LibraryEndpoint second{integer(fields, u"Connected2"), integer(fields, u"Object2", 0),
             integer(fields, u"SubObject2", 0), integer(fields, u"Point2", 0)};
         Values values{{"Anchor1", Null{}}, {"Anchor2", Null{}}};
+        if (!fields.contains(u"FontMono")) values.push_back({"FontMono", false});
         named("Dimension", std::move(fields), values);
         input.end();
         const auto dimension = rows_.append("Dimension", collection, "Dimension", values);

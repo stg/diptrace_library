@@ -894,8 +894,6 @@ RecordInit default_schematic_net() {
     root.values.push_back({"UniteByName", Value{false}});
     root.values.push_back({"ConnectPinByName", Value{false}});
     root.values.push_back({"Locked", Value{false}});
-    root.values.push_back({"Width", Value{std::int64_t{-1}}});
-    root.values.push_back({"Clearance", Value{std::int64_t{-1}}});
     root.values.push_back({"CustomColor", Value{false}});
     root.values.push_back({"WireColor", Value{std::int64_t{0}}});
     root.values.push_back({"Global", Value{false}});
@@ -949,10 +947,6 @@ RecordInit default_schematic_pad() {
     {
         RecordInit child_1{"PasteSegments", {}, {}};
         root.children.push_back({"PadMask_BotSegments", std::move(child_1)});
-    }
-    {
-        RecordInit child_1{"Points", {}, {}};
-        root.children.push_back({"PadPoints_New", std::move(child_1)});
     }
     return root;
 }

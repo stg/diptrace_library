@@ -1,5 +1,16 @@
 #include <diptrace/design_geometry.hpp>
+#include <diptrace/detail/binary_footprint_input.hpp>
+#include <diptrace/detail/binary_header.hpp>
+#include <diptrace/detail/comparison_projection.hpp>
+#include <diptrace/detail/dch_compatibility.hpp>
+#include <diptrace/detail/eli_compatibility.hpp>
+#include <diptrace/detail/footprint_model.hpp>
+#include <diptrace/detail/library_output.hpp>
+#include <diptrace/detail/numeric.hpp>
+#include <diptrace/detail/record_hash.hpp>
 #include <diptrace/detail/staged_save.hpp>
+#include <diptrace/detail/symbol_model.hpp>
+#include <diptrace/detail/text_model.hpp>
 #include <diptrace/font_service.hpp>
 #include <diptrace/io.hpp>
 #include <diptrace/query.hpp>
@@ -8,12 +19,15 @@
 #include "adapter_options.hpp"
 
 #include <nanobind/nanobind.h>
+#include <nanobind/stl/array.h>
 #include <nanobind/stl/filesystem.h>
+#include <nanobind/stl/map.h>
 #include <nanobind/stl/optional.h>
 #include <nanobind/stl/pair.h>
 #include <nanobind/stl/shared_ptr.h>
 #include <nanobind/stl/string.h>
 #include <nanobind/stl/string_view.h>
+#include <nanobind/stl/tuple.h>
 #include <nanobind/stl/unique_ptr.h>
 #include <nanobind/stl/variant.h>
 #include <nanobind/stl/vector.h>
@@ -21,13 +35,29 @@
 #include <algorithm>
 #include <bit>
 #include <cerrno>
+#include <functional>
+#include <map>
 #include <new>
+#include <cmath>
+#include <numbers>
+#include <tuple>
 #include <type_traits>
+#include <unordered_map>
 
 namespace nb = nanobind;
 using namespace diptrace;
 
 namespace {
+
+template<bool binary_grid>
+double exact_cardinal_pad_angle(double angle) {
+    constexpr auto quarter_turn = std::numbers::pi_v<double> / 2.;
+    const auto cardinal = detail::round_integral(angle / quarter_turn) * quarter_turn;
+    if (!std::isfinite(cardinal)) return angle;
+    const auto stored = binary_grid ? detail::round_four_decimals(cardinal)
+                                    : detail::round_integral(cardinal * 1000.) / 1000.;
+    return stored == angle ? cardinal : angle;
+}
 
 struct PythonRecordWalk {
     RecordWalk walk;
@@ -143,6 +173,104 @@ void comparison_records(nb::dict& facts, const Record& record) {
     for (const auto& child : record.children()) comparison_records(facts, child);
 }
 
+class ModelDifferences {
+public:
+    explicit ModelDifferences(bool same_schema) : same_schema_(same_schema) {}
+    void compare(const Record& before, const Record& after);
+    nb::dict before_facts, after_facts;
+
+private:
+    std::string_view target_path(const Record& record);
+    bool same_value(const Value& before, const Value& after);
+    void compare_fields(const Record& before, const Record& after);
+    bool same_schema_;
+    std::unordered_map<Record, std::string, detail::RecordHash> target_paths_;
+};
+
+std::string_view ModelDifferences::target_path(const Record& record) {
+    // Targets can be shared by many records. Their paths stay fixed for this comparison.
+    const auto [item, inserted] = target_paths_.try_emplace(record);
+    if (inserted) item->second = record.path();
+    return item->second;
+}
+
+bool ModelDifferences::same_value(const Value& before, const Value& after) {
+    if (before.index() != after.index()) return false;
+    if (const auto* target = std::get_if<Record>(&before))
+        return target_path(*target) == target_path(std::get<Record>(after));
+    if (const auto* items = std::get_if<Tuple>(&before))
+        return std::ranges::equal(*items, std::get<Tuple>(after),
+            [this](const Value& a, const Value& b) { return same_value(a, b); });
+    return before == after;
+}
+
+void ModelDifferences::compare_fields(const Record& before, const Record& after) {
+    auto left = before.field_names(), right = after.field_names();
+    if (left != right) {
+        std::ranges::sort(left);
+        std::ranges::sort(right);
+    }
+    auto a = left.begin(), b = right.begin();
+    std::string prefix;
+    while (a != left.end() || b != right.end()) {
+        std::string_view name;
+        std::optional<Value> first, second;
+        if (b == right.end() || (a != left.end() && *a < *b)) {
+            name = *a++;
+            if (before.has(name)) first = before.get(name);
+        } else if (a == left.end() || *b < *a) {
+            name = *b++;
+            if (after.has(name)) second = after.get(name);
+        } else {
+            name = *a++;
+            ++b;
+            if (before.has(name)) first = before.get(name);
+            if (after.has(name)) second = after.get(name);
+        }
+        if (!first && !second) continue;
+        const bool same = first && second && same_value(*first, *second);
+        if (same && same_schema_) continue;
+        const auto* left_field = first ? before.field_definition(name) : nullptr;
+        const auto* right_field = second ? after.field_definition(name) : nullptr;
+        if (same && left_field == right_field) continue;
+        if (prefix.empty()) {
+            prefix = before.path();
+            if (prefix != "/") prefix += '/';
+        }
+        const auto path = prefix + std::string(name);
+        if (first) comparison_field(before_facts, path, *first, left_field);
+        if (second) comparison_field(after_facts, path, *second, right_field);
+    }
+}
+
+void ModelDifferences::compare(const Record& before, const Record& after) {
+    if (before == after) return;
+    if (before.type() != after.type()) {
+        comparison_records(before_facts, before);
+        comparison_records(after_facts, after);
+        return;
+    }
+    compare_fields(before, after);
+    const auto left = before.children(), right = after.children();
+    if (std::ranges::equal(left, right, {}, &Record::kind, &Record::kind)) {
+        for (std::size_t index = 0; index < left.size(); ++index) compare(left[index], right[index]);
+        return;
+    }
+    // The model's paths count ordinals independently for each child kind.
+    // A changed row count must not shift comparisons of other child kinds.
+    using Groups = std::map<std::string_view, std::pair<std::vector<Record>, std::vector<Record>>>;
+    Groups groups;
+    for (const auto& record : left) groups[record.kind()].first.push_back(record);
+    for (const auto& record : right) groups[record.kind()].second.push_back(record);
+    for (const auto& [kind, group] : groups) {
+        const auto& [a, b] = group;
+        const auto common = std::min(a.size(), b.size());
+        for (std::size_t index = 0; index < common; ++index) compare(a[index], b[index]);
+        for (std::size_t index = common; index < a.size(); ++index) comparison_records(before_facts, a[index]);
+        for (std::size_t index = common; index < b.size(); ++index) comparison_records(after_facts, b[index]);
+    }
+}
+
 std::vector<NamedValue> named_values(const nb::dict& values) {
     std::vector<NamedValue> result;
     result.reserve(values.size());
@@ -153,6 +281,259 @@ std::vector<NamedValue> named_values(const nb::dict& values) {
 
 std::span<const std::uint8_t> input_bytes(const nb::bytes& input) {
     return {reinterpret_cast<const std::uint8_t*>(input.data()), input.size()};
+}
+
+using ByteRange = std::tuple<std::size_t, std::size_t, std::size_t, std::size_t>;
+// Owner ordinal, cache variant (zero for a placement), height axis and the measured values.
+using DchFootprintExtent = std::tuple<std::size_t, std::size_t, bool, double, double>;
+
+struct BinaryChanges {
+    std::size_t count = 0;
+    std::vector<ByteRange> ranges;
+    std::map<std::string_view, std::size_t> accepted_counts;
+    std::vector<std::pair<ByteRange, std::string_view>> accepted;
+
+    void accept(ByteRange range, std::string_view rule, std::optional<std::size_t> limit) {
+        ++accepted_counts[rule];
+        if (!limit || accepted.size() < *limit) accepted.emplace_back(range, rule);
+    }
+
+    void compare(std::span<const std::uint8_t> left, std::span<const std::uint8_t> right,
+                 std::size_t left_base, std::size_t right_base, std::optional<std::size_t> limit) {
+        const auto append = [&](std::size_t start, std::size_t left_end, std::size_t right_end) {
+            ++count;
+            if (!limit || ranges.size() < *limit)
+                ranges.emplace_back(left_base + start, left_base + left_end, right_base + start, right_base + right_end);
+        };
+        const auto prefix = std::mismatch(left.begin(), left.end(), right.begin(), right.end()).first - left.begin();
+        if (left.size() != right.size()) {
+            // An insertion can shift all following offsets. Keep the changed
+            // span between the common prefix and suffix in both files.
+            const auto suffix = std::mismatch(left.rbegin(), left.rend() - prefix,
+                right.rbegin(), right.rend() - prefix).first - left.rbegin();
+            append(prefix, left.size() - suffix, right.size() - suffix);
+            return;
+        }
+
+        auto start = left.begin() + prefix;
+        while (start != left.end()) {
+            const auto offset = start - left.begin();
+            const auto same = std::mismatch(start, left.end(), right.begin() + offset,
+                std::not_equal_to<>{}).first;
+            const auto end = same - left.begin();
+            append(offset, end, end);
+            start = std::mismatch(same, left.end(), right.begin() + end).first;
+        }
+    }
+
+    void compare_at_field(std::span<const std::uint8_t> left, std::span<const std::uint8_t> right,
+                          ByteRange field, std::string_view rule, std::optional<std::size_t> limit,
+                          std::size_t& first, std::size_t& second) {
+        const auto [a, b, c, d] = field;
+        compare(left.subspan(first, a - first), right.subspan(second, c - second), first, second, limit);
+        if (!std::ranges::equal(left.subspan(a, b - a), right.subspan(c, d - c))) accept(field, rule, limit);
+        first = b;
+        second = d;
+    }
+};
+
+std::string_view dch_compatibility_rule(detail::DchCompatibilityField field) {
+    using Field = detail::DchCompatibilityField;
+    switch (field) {
+        case Field::footprint_corners: return "dch-footprint-compatibility-corners";
+        case Field::geometric_empty_line: return "dch-geometric-empty-line";
+        case Field::boundary_pad_group: return "dch-boundary-pad-group";
+        case Field::boundary_drawing_kind: return "dch-boundary-drawing-kind";
+        case Field::drawing_boundary_pad: return "dch-drawing-boundary-pad";
+    }
+    throw std::logic_error("unexpected DCH compatibility field");
+}
+
+bool compare_dch_compatibility(BinaryChanges& changes, std::span<const std::uint8_t> left,
+                               std::span<const std::uint8_t> right, std::optional<std::size_t> limit) {
+    std::vector<detail::DchCompatibilitySpan> a, b;
+    try {
+        a = detail::dch_compatibility_spans(left);
+        b = detail::dch_compatibility_spans(right);
+    } catch (const std::runtime_error&) {
+        return false;
+    } catch (const std::logic_error&) {
+        return false;
+    }
+    if (a.empty() || !std::ranges::equal(a, b, {}, &detail::DchCompatibilitySpan::field,
+                                                &detail::DchCompatibilitySpan::field)) return false;
+
+    // Both models already agree exactly. Compare every byte outside the
+    // matching typed fields, including any bytes between adjacent spans.
+    std::size_t first = 0, second = 0;
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        const auto x = a[i], y = b[i];
+        changes.compare_at_field(left, right, {x.begin, x.end, y.begin, y.end}, dch_compatibility_rule(x.field),
+                                 limit, first, second);
+    }
+    changes.compare(left.subspan(first), right.subspan(second), first, second, limit);
+    return true;
+}
+
+const detail::DchFootprintOffsets* footprint_offsets(const detail::DchFootprintLayouts& layouts,
+                                                      std::size_t owner, std::size_t variant) {
+    if (owner == 0) return nullptr;
+    if (variant == 0) return owner <= layouts.placed.size() ? &layouts.placed[owner - 1] : nullptr;
+    if (owner > layouts.cache_slot_starts.size()) return nullptr;
+    const auto start = layouts.cache_slot_starts[owner - 1];
+    const auto end = owner < layouts.cache_slot_starts.size() ? layouts.cache_slot_starts[owner] : layouts.cached.size();
+    return variant <= end - start ? &layouts.cached[start + variant - 1] : nullptr;
+}
+
+using BinaryField = std::pair<ByteRange, std::string_view>;
+
+void prove_normalized_dch_coordinates(std::vector<BinaryField>& fields,
+    std::span<const std::uint8_t> left, std::span<const std::uint8_t> right,
+    const detail::DchFootprintOffsets& first, const detail::DchFootprintOffsets& second,
+    std::size_t axis, double before, double after) {
+    if (before == 0. || after == 0. || first.drawings.size() != second.drawings.size()) return;
+    constexpr auto size = wire::number_bytes;
+    constexpr auto stride = 2 * size;
+    const auto normalized = [](double physical, double extent) {
+        return static_cast<double>(wire::number_ticks(detail::dch_footprint_compatibility_coordinate(physical / extent))) / 10'000.;
+    };
+    for (std::size_t i = 0; i != first.drawings.size(); ++i) {
+        const auto& a = first.drawings[i];
+        const auto& b = second.drawings[i];
+        if (a.type != b.type || a.vertex_count != b.vertex_count || !a.physical_points || !b.physical_points) continue;
+        const auto bytes = a.vertex_count * stride;
+        if (!std::ranges::equal(left.subspan(a.physical_points, bytes), right.subspan(b.physical_points, bytes))) continue;
+        const auto corners = detail::dch_used_footprint_corners(a.type);
+        for (std::size_t j = 0; j != a.vertex_count; ++j) {
+            const auto displacement = j * stride + axis;
+            const auto physical = wire::Reader(left.subspan(a.physical_points + displacement, size)).number();
+            const auto old_coordinate = normalized(physical, before), new_coordinate = normalized(physical, after);
+            if (old_coordinate == new_coordinate) continue;
+            const auto prove = [&](std::size_t x, std::size_t y) {
+                if (wire::Reader(left.subspan(x, size)).number() == old_coordinate &&
+                    wire::Reader(right.subspan(y, size)).number() == new_coordinate)
+                    fields.emplace_back(ByteRange{x, x + size, y, y + size}, "dch-footprint-normalized-coordinate");
+            };
+            if (j < corners) prove(a.corners + displacement, b.corners + displacement);
+            prove(a.normalized_points + displacement, b.normalized_points + displacement);
+        }
+    }
+}
+
+bool compare_dch_footprint_extents(BinaryChanges& changes, std::span<const std::uint8_t> left,
+                                  std::span<const std::uint8_t> right, std::optional<std::size_t> limit,
+                                  std::vector<DchFootprintExtent> extents) {
+    detail::DchFootprintLayouts a, b;
+    try {
+        a = detail::dch_footprint_layouts(left);
+        b = detail::dch_footprint_layouts(right);
+    } catch (const std::runtime_error&) {
+        return false;
+    } catch (const std::logic_error&) {
+        return false;
+    }
+    std::vector<BinaryField> fields;
+    constexpr auto size = wire::number_bytes;
+    for (const auto& [owner, variant, height, before, after] : extents) {
+        const auto* old = footprint_offsets(a, owner, variant);
+        const auto* saved = footprint_offsets(b, owner, variant);
+        if (!old || !saved || before == after) continue;
+        const auto axis = height ? size : 0;
+        const auto x = old->extent + axis, y = saved->extent + axis;
+        if (wire::Reader(left.subspan(x, size)).number() != before ||
+            wire::Reader(right.subspan(y, size)).number() != after) continue;
+        fields.emplace_back(ByteRange{x, x + size, y, y + size}, "schematic-dch-measured-extent");
+        prove_normalized_dch_coordinates(fields, left, right, *old, *saved, axis, before, after);
+    }
+    if (fields.empty()) return false;
+    std::ranges::sort(fields, {}, &BinaryField::first);
+    std::size_t first = 0, second = 0;
+    for (const auto& [range, rule] : fields) {
+        if (std::get<0>(range) < first || std::get<2>(range) < second) continue;
+        changes.compare_at_field(left, right, range, rule, limit, first, second);
+    }
+    changes.compare(left.subspan(first), right.subspan(second), first, second, limit);
+    return true;
+}
+
+bool compare_eli_symbol_drawing_storage(BinaryChanges& changes, std::span<const std::uint8_t> left,
+                                       std::span<const std::uint8_t> right, std::optional<std::size_t> limit) {
+    std::vector<detail::EliSymbolDrawingLayout> earlier, saved;
+    try {
+        earlier = detail::eli_symbol_drawing_layouts(left);
+        saved = detail::eli_symbol_drawing_layouts(right);
+    } catch (const std::runtime_error&) {
+        return false;
+    } catch (const std::logic_error&) {
+        return false;
+    }
+    if (earlier.size() != saved.size()) return false;
+
+    std::vector<BinaryField> normalized;
+    constexpr std::string_view vacant_slots = "eli-vacant-symbol-drawing-slots";
+    for (std::size_t i = 0; i < earlier.size(); ++i) {
+        const auto& a = earlier[i];
+        const auto& b = saved[i];
+        const auto vacant = static_cast<std::size_t>(std::ranges::count(a.records, true, &detail::EliSymbolDrawingRecord::vacant));
+        if (a.records.size() - vacant != b.records.size()
+                || std::ranges::any_of(b.records, &detail::EliSymbolDrawingRecord::vacant)) continue;
+        if (vacant)
+            normalized.emplace_back(ByteRange{a.count_begin, a.count_end, b.count_begin, b.count_end}, vacant_slots);
+        auto current = b.records.begin();
+        const auto end = b.records.empty() ? b.count_end : b.records.back().end;
+        for (const auto& record : a.records) {
+            if (record.vacant) {
+                const auto offset = current == b.records.end() ? end : current->begin;
+                normalized.emplace_back(ByteRange{record.begin, record.end, offset, offset}, vacant_slots);
+                continue;
+            }
+            const auto& counterpart = *current++;
+            if (record.type == counterpart.type && record.lines == detail::EliGeometricLines::single_empty
+                    && counterpart.lines == detail::EliGeometricLines::absent)
+                normalized.emplace_back(ByteRange{record.lines_begin, record.lines_end, counterpart.lines_begin,
+                                                   counterpart.lines_end}, "eli-geometric-empty-line");
+        }
+    }
+    if (normalized.empty()) return false;
+
+    std::size_t first = 0, second = 0;
+    const auto a = detail::binary_library_save_token_offset(left), b = detail::binary_library_save_token_offset(right);
+    if (a && b) {
+        constexpr auto size = sizeof(std::uint32_t);
+        changes.compare_at_field(left, right, {*a, *a + size, *b, *b + size}, "standalone-binary-save-token",
+                                 limit, first, second);
+    }
+    for (const auto& [range, rule] : normalized)
+        changes.compare_at_field(left, right, range, rule, limit, first, second);
+    changes.compare(left.subspan(first), right.subspan(second), first, second, limit);
+    return true;
+}
+
+BinaryChanges binary_changes(std::span<const std::uint8_t> left, std::span<const std::uint8_t> right,
+                             std::optional<std::size_t> limit, bool model_equal, std::vector<DchFootprintExtent> dch_extents) {
+    BinaryChanges changes;
+    const auto left_header = detail::binary_header(left), right_header = detail::binary_header(right);
+    if (left_header && right_header && left_header->format == right_header->format
+            && left_header->version == right_header->version) {
+        if (left_header->format == Format::eli && model_equal && left.size() > right.size()
+                && compare_eli_symbol_drawing_storage(changes, left, right, limit)) return changes;
+        if (left_header->format == Format::dch) {
+            if (model_equal && compare_dch_compatibility(changes, left, right, limit)) return changes;
+            if (!dch_extents.empty() && compare_dch_footprint_extents(changes, left, right, limit, std::move(dch_extents)))
+                return changes;
+        }
+        const auto a = detail::binary_library_save_token_offset(left), b = detail::binary_library_save_token_offset(right);
+        if (a && b) {
+            constexpr auto size = sizeof(std::uint32_t);
+            if (!std::equal(left.begin() + *a, left.begin() + *a + size, right.begin() + *b))
+                changes.accept({*a, *a + size, *b, *b + size}, "standalone-binary-save-token", limit);
+            changes.compare(left.first(*a), right.first(*b), 0, 0, limit);
+            changes.compare(left.subspan(*a + size), right.subspan(*b + size), *a + size, *b + size, limit);
+            return changes;
+        }
+    }
+    changes.compare(left, right, 0, 0, limit);
+    return changes;
 }
 
 void bind_authoring(nb::module_& module) {
@@ -318,7 +699,7 @@ void init_font_layout(FontLayout* self, const std::optional<nb::dict>& files, un
     (void)cached_font_bytes;
     if (files) throw std::runtime_error("this build does not include the optional system font service");
 #endif
-    new (self) FontLayout{std::make_shared<text::Layout>(std::move(service), text::builtin_vector_font(), 10, font_scale)};
+    new (self) FontLayout{std::make_shared<text::Layout>(std::move(service), 10, font_scale)};
 }
 
 std::shared_ptr<const text::Layout> layout_for(const FontLayout* fonts) {
@@ -533,6 +914,71 @@ void bind_geometry(nb::module_& module) {
     module.def("symbol_bounds", nb::overload_cast<const UnitRecord&>(&geometry::symbol_bounds), nb::arg("part"));
     module.def("pattern_bounds", nb::overload_cast<const Record&>(&geometry::pattern_bounds), nb::arg("pattern"));
     module.def("pattern_bounds", nb::overload_cast<const UnitRecord&>(&geometry::pattern_bounds), nb::arg("pattern"));
+    module.def("_standalone_asc_footprint_bounds", [](const Record& pattern) {
+        return detail::standalone_asc_footprint_bounds(pattern, {pattern.number("OriginX"), pattern.number("OriginY")});
+    }, nb::arg("pattern"));
+    module.def("_pcb_cardinal_footprint_bounds", [](const Record& pattern, bool binary_grid) {
+        const auto restore_angle = binary_grid ? exact_cardinal_pad_angle<true> : exact_cardinal_pad_angle<false>;
+        return detail::footprint_body_bounds(pattern, {.restore_pad_angle = restore_angle});
+    }, nb::arg("pattern"), nb::kw_only(), nb::arg("binary_grid"));
+    module.def("_schematic_asc_sheet_text_box", [](const Record& drawing, int turns, const FontLayout* fonts) {
+        static const text::Layout default_layout;
+        const auto family = drawing.text("FontName");
+        const auto style = detail::library_text_style(drawing, family, true, false);
+        const auto& layout = fonts ? *fonts->layout : default_layout;
+        const auto bounds = detail::drawing_text_bounds(drawing, layout, text::DrawingKind::symbol,
+            false, &style, turns * (std::numbers::pi / 2.));
+        return std::array{detail::four_decimal_units(bounds.left), detail::four_decimal_units(bounds.top),
+                          detail::four_decimal_units(bounds.right), detail::four_decimal_units(bounds.bottom)};
+    }, nb::arg("drawing"), nb::arg("turns"), nb::arg("font_layout") = nb::none());
+    module.def("_asc_vector_line_heights", [](double size, double pen) {
+        static const text::Layout layout;
+        const std::array<std::u16string_view, 1> lines{u"M"};
+        const text::Drawing drawing{.lines = lines, .style = {.size = size, .width = pen}};
+        return std::array{
+            layout.with_default_vector(text::VectorProfile::earlier).legacy_pattern_bounds(drawing).height(),
+            layout.with_default_vector(text::VectorProfile::current).legacy_pattern_bounds(drawing).height()};
+    }, nb::arg("size"), nb::arg("pen"));
+    module.def("_standalone_xml_footprint_bounds", [](const Record& pattern, bool attached) {
+        return detail::footprint_body_bounds(pattern, detail::standalone_xml_footprint_projection(attached));
+    }, nb::arg("pattern"), nb::kw_only(), nb::arg("attached"));
+    module.def("_standalone_xml_footprint_center", [](const Record& pattern, bool attached,
+                                                      std::string_view units) -> std::optional<Coordinates> {
+        std::optional<geometry::Bounds> arcs;
+        const auto body = detail::footprint_body_bounds(pattern, detail::standalone_xml_footprint_projection(attached), &arcs);
+        if (!body) return std::nullopt;
+        const auto [x, y] = detail::standalone_xml_footprint_center(*body, arcs, LengthScale{length_unit(units)});
+        return Coordinates{x, y};
+    }, nb::arg("pattern"), nb::kw_only(), nb::arg("attached"), nb::arg("units"));
+    module.def("_standalone_xml_projected_footprint_bounds", [](const Record& pattern, Coordinates shift, bool attached) {
+        auto projection = detail::standalone_xml_footprint_projection(attached);
+        projection.offset = {shift.first, shift.second};
+        projection.number = detail::round_four_decimals;
+        projection.restore_pad_angle = detail::restore_stored_degree_angle;
+        return detail::footprint_body_bounds(pattern, projection);
+    }, nb::arg("pattern"), nb::arg("shift"), nb::kw_only(), nb::arg("attached"));
+    module.def("_standalone_xml_projected_symbol_bounds", [](const Record& part, Coordinates shift,
+                                                            const std::optional<std::string>& units) {
+        detail::PhysicalProjection projection{.offset = {shift.first, shift.second}};
+        if (units) projection.xml_readback.emplace(length_unit(*units));
+        else projection.number = detail::round_four_decimals;
+        return detail::symbol_body_bounds(part, projection);
+    }, nb::arg("part"), nb::arg("shift"), nb::kw_only(), nb::arg("units") = nb::none());
+    module.def("_standalone_binary_footprint_center", [](const Record& pattern) -> std::optional<Coordinates> {
+        const auto bounds = detail::standalone_binary_footprint_bounds(pattern,
+            {pattern.number("OriginX"), pattern.number("OriginY")}, true);
+        if (!bounds) return std::nullopt;
+        const auto [x, y] = bounds->center();
+        return Coordinates{x, y};
+    }, nb::arg("pattern"));
+    module.def("_standalone_binary_symbol_origin", [](const Record& part) {
+        const auto bounds = detail::symbol_body_bounds(part);
+        const auto center = bounds ? bounds->center() : geometry::Point{};
+        const auto projected = detail::symbol_body_bounds(part, {center, detail::round_four_decimals});
+        const auto reopened = projected ? projected->center() : geometry::Point{};
+        return Coordinates{detail::round_four_decimals(part.number("Origin_X") - center.x) - reopened.x,
+                           detail::round_four_decimals(part.number("Origin_Y") - center.y) - reopened.y};
+    }, nb::arg("part"));
 }
 
 struct RemovedRoutePointView {
@@ -718,6 +1164,47 @@ NB_MODULE(_diptrace_native, module) {
             comparison_records(facts, document.root());
             return facts;
         })
+        .def("_comparison_delta", [](const Document& before, const Document& after) {
+            ModelDifferences delta{before.schema() == after.schema()};
+            delta.compare(before.root(), after.root());
+            return nb::make_tuple(delta.before_facts, delta.after_facts);
+        })
+        .def("_comparison_without_disabled", [](const Document& document, const std::vector<std::string>& paths) {
+            return detail::ComparisonProjection::without_disabled(document, paths);
+        }, nb::arg("paths"))
+        .def("_comparison_pcb_markings", [](const Document& document, const std::vector<std::string>& paths,
+                                            const FontLayout* font_layout, Format format, int dip_version) {
+            const auto layout = layout_for(font_layout);
+            nb::dict result;
+            for (const auto& marking : detail::ComparisonProjection::pcb_markings(document, paths, layout.get(), format, dip_version)) {
+                const auto& anchor = marking.anchor;
+                nb::dict fields;
+                fields["Text"] = python_text(marking.text);
+                fields["FontName"] = python_text(marking.font_family);
+                fields["FontSize"] = marking.font_size;
+                fields["FontWidth"] = marking.font_width;
+                fields["FontScale"] = marking.font_scale;
+                fields["VectorFont"] = marking.vector_font;
+                fields["FontMono"] = marking.monospaced;
+                fields["X"] = anchor.position.x;
+                fields["Y"] = anchor.position.y;
+                fields["Shift"] = nb::make_tuple(marking.shift.x, marking.shift.y);
+                fields["TextAngle"] = anchor.angle;
+                fields["TextHorz"] = anchor.horizontal;
+                fields["TextVert"] = anchor.vertical;
+                result[nb::make_tuple(marking.component, marking.layer, marking.mode)] = std::move(fields);
+            }
+            return result;
+        }, nb::arg("paths"), nb::arg("font_layout").none() = nb::none(), nb::arg("format") = Format::dip,
+           nb::arg("dip_version") = 0)
+        .def("_comparison_pcb_dip_marking_positions", [](const Document& document, const std::vector<std::string>& paths,
+                                                       const FontLayout* font_layout, int version) {
+            const auto layout = layout_for(font_layout);
+            nb::dict result;
+            for (const auto& [path, point] : detail::ComparisonProjection::pcb_dip_marking_positions(document, paths, layout.get(), version))
+                result[nb::str(path.c_str())] = nb::make_tuple(point.x, point.y);
+            return result;
+        }, nb::arg("paths"), nb::arg("font_layout").none(), nb::arg("version"))
         .def("refdes", [](const Document& doc, const nb::str& prefix) {
             return document_refdes(doc, native_text(prefix));
         }, nb::arg("prefix"))
@@ -807,6 +1294,41 @@ NB_MODULE(_diptrace_native, module) {
         .def_ro("family", &FileIdentity::family).def_ro("format", &FileIdentity::format)
         .def_ro("version", &FileIdentity::version);
     module.def("input_identity", [](const nb::bytes& input) { return identify(input_bytes(input)); }, nb::arg("data"));
+    module.def("_schematic_footprint_wire_extent", &detail::schematic_footprint_wire_extent,
+        nb::arg("pattern"), nb::arg("rounded") = true);
+    module.def("_is_empty_secondary_schematic_projection", &detail::is_empty_secondary_schematic_projection,
+               nb::arg("source"), nb::arg("reopened"));
+    module.def("_is_legacy_unattached_net_port_projection", &detail::is_legacy_unattached_net_port_projection,
+               nb::arg("source"), nb::arg("reopened"));
+    module.def("_legacy_library_footprint_grid", [](const nb::bytes& input) {
+        nb::gil_scoped_release release;
+        const auto data = input_bytes(input);
+        auto grid = identify(data).format == Format::eli ? detail::legacy_component_footprint_grid(data)
+                                                        : detail::legacy_pattern_footprint_grid(data);
+        return std::tuple{std::move(grid.drawing_midpoints), std::move(grid.saved_extents)};
+    }, nb::arg("data"));
+    module.def("_legacy_library_footprint_evidence", [](const nb::bytes& input, bool include_physical_extents) {
+        nb::gil_scoped_release release;
+        const auto data = input_bytes(input);
+        auto grid = identify(data).format == Format::eli ? detail::legacy_component_footprint_grid(data, true, include_physical_extents)
+                                                        : detail::legacy_pattern_footprint_grid(data, true);
+        using Frame = std::tuple<std::array<double, 3>, std::array<double, 3>, std::vector<std::size_t>>;
+        std::map<std::string, Frame> frames;
+        for (auto& [path, frame] : grid.drawing_frames)
+            frames.emplace(path, Frame{{frame.size.x, frame.origin.x, frame.center.x},
+                {frame.size.y, frame.origin.y, frame.center.y}, std::move(frame.resampled_drawings)});
+        return std::tuple{std::move(grid.drawing_midpoints), std::move(grid.saved_extents), std::move(frames)};
+    }, nb::arg("data"), nb::arg("include_physical_extents") = false);
+    module.def("_binary_differences", [](const nb::bytes& before, const nb::bytes& after,
+            std::optional<std::size_t> limit, bool model_equal, std::vector<DchFootprintExtent> dch_extents) {
+        auto changes = [&] {
+            nb::gil_scoped_release release;
+            return binary_changes(input_bytes(before), input_bytes(after), limit, model_equal, std::move(dch_extents));
+        }();
+        return std::tuple{changes.count, std::move(changes.ranges), std::move(changes.accepted_counts),
+                          std::move(changes.accepted)};
+    }, nb::arg("before"), nb::arg("after"), nb::arg("limit") = nb::none(), nb::arg("model_equal") = false,
+        nb::kw_only(), nb::arg("dch_extents") = nb::tuple());
     nb::class_<FormatCapabilities>(module, "FormatCapabilities")
         .def_ro("family", &FormatCapabilities::family).def_ro("format", &FormatCapabilities::format)
         .def_ro("read_versions", &FormatCapabilities::read_versions).def_ro("write_versions", &FormatCapabilities::write_versions)

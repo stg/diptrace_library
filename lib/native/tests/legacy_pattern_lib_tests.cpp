@@ -1,5 +1,6 @@
 #include <diptrace/pattern.hpp>
 #include <diptrace/wire.hpp>
+#include <diptrace/detail/binary_footprint_input.hpp>
 
 #include <array>
 #include <cmath>
@@ -17,7 +18,7 @@ template<class Error, class Action> void rejects(Action action) {
 // A fictional authored control using the older documented field order. This
 // builder is test data creation, not an output adapter or retained source data.
 std::vector<std::uint8_t> control(int version, int orientation = 0, bool rotated = false,
-        double width = 2, double height = 4, double translation = 0) {
+        double width = 2, double height = 4, double translation = 0, int pad_anchor = -1) {
     wire::Writer out;
     const auto text = [&](std::u16string_view value, bool long_length = false) {
         if (version >= 18) { out.text(value); return; }
@@ -62,7 +63,15 @@ std::vector<std::uint8_t> control(int version, int orientation = 0, bool rotated
     }
     out.integer(2);
     for (int i = 0; i < 2; ++i) { out.boolean(false); numbers({0, 0, 0, 0}); out.boolean(false); }
-    out.integer(0); // Dimensions.
+    out.integer(pad_anchor >= 0 ? 1 : 0);
+    if (pad_anchor >= 0) {
+        out.boolean(false); out.boolean(false); out.integer(0);
+        for (const auto value : {0, 0, 1, pad_anchor, 1, 0, 1, pad_anchor}) out.integer(value);
+        out.integer(13); numbers({0, 0, 2, 4, 1, 2, 1});
+        out.integer(0); out.boolean(true); text(u"Arial"); out.integer(6);
+        numbers({1, .1}); out.boolean(true); out.number(0);
+        out.integer(0); out.integer(0); text(u"Legacy anchor");
+    }
     text(u"Footprint \u20ac"); text(u"U"); text(u"Value"); numbers({0, 0});
     out.integer(1); out.boolean(true); out.integer(91); // Obsolete group member lists.
     out.integer(2); out.integer(0); out.integer(1);
@@ -87,6 +96,57 @@ void text_primitives() {
     const std::uint8_t truncated[]{2, 'a'}; wire::Reader short_input(truncated);
     rejects<wire::ReadError>([&] { (void)short_input.ansi_bytes(); });
 }
+void inspect_drawing_midpoints() {
+    const auto input = control(18, 0, false, 1.5625, 1.5625, .2496);
+    const auto grid = detail::legacy_pattern_footprint_grid(input);
+    const auto& entries = grid.drawing_midpoints;
+    const std::string pattern_path = "/Library[1]/Patterns[1]/Pattern[1]";
+    check(grid.saved_extents.at(pattern_path) == std::array<std::int64_t, 2>{15625, 15625});
+    check(grid.drawing_frames.empty());
+    const auto evidence = detail::legacy_pattern_footprint_grid(input, true);
+    const auto& frame = evidence.drawing_frames.at(pattern_path);
+    const auto doc = pattern::read_lib(input);
+    const auto pattern = doc.root().child("Library").child("Patterns").child("Pattern");
+    check(frame.size == geometry::Point{1.5625, 1.5625} && frame.origin == geometry::Point{});
+    check(frame.resampled_drawings.empty());
+    check(frame.origin.x - frame.center.x == pattern.number("OriginX")
+          && frame.origin.y - frame.center.y == pattern.number("OriginY"));
+    const std::string first = "/Library[1]/Patterns[1]/Pattern[1]/Shapes[1]/Shape[1]/Points_New[1]/pt[1]/";
+    const std::string last = "/Library[1]/Patterns[1]/Pattern[1]/Shapes[1]/Shape[1]/Points_New[1]/pt[2]/";
+    check(entries.size() == 4);
+    check(entries.at(first+"X") == -7825 && entries.at(first+"Y") == -7825);
+    check(entries.at(last+"X") == 23425 && entries.at(last+"Y") == 23425);
+
+    // At 60 and 120 degrees the ellipse's horizontal offset is exactly
+    // half its radius. These vertices and the extrema can prove grid ties.
+    const auto ellipse = detail::legacy_pattern_footprint_grid(control(18, 0, false, 1.5, 3., .0001), true);
+    const auto ellipse_point = [&](int position) {
+        return pattern_path + "/Shapes[1]/Shape[1]/Points_New[1]/pt[" + std::to_string(position) + "]/";
+    };
+    check(ellipse.drawing_midpoints.at(first+"X") == 15003);
+    check(ellipse.drawing_midpoints.at(ellipse_point(6)+"X") == 7503);
+    check(ellipse.drawing_midpoints.at(ellipse_point(11)+"X") == -7497);
+    check(ellipse.drawing_midpoints.at(ellipse_point(16)+"X") == -14997);
+    check(ellipse.drawing_midpoints.at(ellipse_point(21)+"X") == -7497);
+    check(ellipse.drawing_midpoints.at(ellipse_point(26)+"X") == 7503);
+    check(ellipse.drawing_midpoints.at(ellipse_point(31)+"X") == 15003);
+    check(!ellipse.drawing_midpoints.contains(ellipse_point(2)+"X"));
+    check(!ellipse.drawing_midpoints.contains(first+"Y"));
+    check(ellipse.drawing_frames.at(pattern_path).resampled_drawings == std::vector<std::size_t>{1});
+    const auto modern = detail::legacy_pattern_footprint_grid(pattern::write_lib(doc), true);
+    check(modern.drawing_midpoints.empty() && modern.saved_extents.empty() && modern.drawing_frames.empty());
+}
+
+void modernize_pad_anchor() {
+    for (const auto version : {17, 18, 19}) for (const auto anchor : {0, 9, 10, 13}) {
+        const auto document = pattern::read_lib(control(version, 0, false, 2, 4, 0, anchor));
+        const auto dimension = document.root().child("Library").child("Patterns").child("Pattern")
+            .child("Dimensions").child("Dimension");
+        check(!dimension.boolean("Enabled") && dimension.integer("Point1") == (anchor >= 10 ? anchor + 10 : anchor));
+        check(dimension.integer("Point2") == anchor);
+    }
+}
+
 void read_and_modernize() {
     for (const auto version : {17, 18, 19}) for (int orientation = 0; orientation < 4; ++orientation) {
         const auto bytes = control(version, orientation); const auto before = bytes;
@@ -136,7 +196,8 @@ int main(int argc, char** argv) {
             return 0;
         }
         if (argc != 1) throw std::invalid_argument("unknown legacy test option");
-        text_primitives(); read_and_modernize(); std::cout << checks << " legacy LIB checks passed\n"; return 0;
+        text_primitives(); inspect_drawing_midpoints(); read_and_modernize(); modernize_pad_anchor();
+        std::cout << checks << " legacy LIB checks passed\n"; return 0;
     }
     catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
 }

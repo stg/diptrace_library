@@ -17,7 +17,7 @@ struct Marking {
 };
 
 struct Choice {
-    std::int64_t category, alignment;
+    std::int64_t category, alignment, explicit_edge;
     Point shift;
     std::optional<std::size_t> marking;
 };
@@ -86,7 +86,6 @@ bool text_outside(LibraryImport& rows, const DipPlacement& placed, Point box, Ca
 }
 
 void store_marking(LibraryImport& rows, Node node, std::string_view type, const std::string& prefix, const Marking& marking) {
-    if (marking.show == 0 && marking.alignment == 0) return;
     const auto& anchor = marking.anchor;
     rows.update(type, node, {{prefix + "Show", marking.show}, {prefix + "Align", marking.alignment},
         {prefix + "Horz", std::int64_t{anchor.horizontal}}, {prefix + "Vert", std::int64_t{anchor.vertical}},
@@ -121,12 +120,10 @@ void apply_legacy_captions(LibraryImport& rows, const DipPlacement& placed, cons
             if (mode >= 8) field = mode - 8;
         }
         const auto selected = marking_index(category, field, users.size());
-        if (selected) {
-            if (mode > 0) markings[*selected].show = 1;
-            const auto explicit_edge = saved.choices[2*slot + 1];
-            if (explicit_edge > 0) alignment = markings[*selected].alignment = explicit_edge;
-        }
-        choices[slot] = {category, alignment, {saved.positions[2*slot], saved.positions[2*slot + 1]}, selected};
+        const auto explicit_edge = saved.choices[2*slot + 1];
+        if (selected && mode > 0) markings[*selected].show = 1;
+        if (selected && explicit_edge > 0) alignment = explicit_edge;
+        choices[slot] = {category, alignment, explicit_edge, {saved.positions[2*slot], saved.positions[2*slot + 1]}, selected};
     }
 
     std::array<std::optional<std::int64_t>, 2> automatic_edges;
@@ -146,6 +143,10 @@ void apply_legacy_captions(LibraryImport& rows, const DipPlacement& placed, cons
     std::int64_t first_edge = 2;
     for (std::size_t slot = 0; slot < choices.size(); ++slot) {
         auto& choice = choices[slot];
+        // Both saved choices can apply to the same label. The second edge
+        // follows the first choice's position upgrade in saved slot order.
+        if (choice.marking && choice.explicit_edge > 0)
+            markings[*choice.marking].alignment = choice.explicit_edge;
         if (choice.marking && (outside || std::abs(angle) > .001 || std::abs(choice.shift.x) > .01
                 || std::abs(choice.shift.y) > .01 || (bottom && choice.alignment == 6))) {
             auto& marking = markings[*choice.marking];
@@ -175,10 +176,20 @@ void apply_legacy_captions(LibraryImport& rows, const DipPlacement& placed, cons
         if (choice.alignment == 5) markings[*choice.marking].alignment = 4;
     }
 
-    for (std::size_t index = 0; index < pcb_marking_labels.size(); ++index)
-        store_marking(rows, component, part_type, pcb_marking_prefix(pcb_marking_labels[index], "_", "Silk"), markings[index]);
-    for (std::size_t index = 0; index < users.size(); ++index)
+    rows.update(part_type, component, {
+        {"CustomMarkingFont", rows.definition(part_type, "CustomMarkingFont").default_value.value()},
+        {"MarkingFontSize", rows.definition(part_type, "MarkingFontSize").default_value.value()},
+        {"MarkingFontAll", rows.definition(part_type, "MarkingFontAll").default_value.value()},
+    });
+    for (std::size_t index = 0; index < pcb_marking_labels.size(); ++index) {
+        const auto label = pcb_marking_labels[index];
+        store_marking(rows, component, part_type, pcb_marking_prefix(label, "_", "Silk"), markings[index]);
+        store_marking(rows, component, part_type, pcb_marking_prefix(label, "_", "Assy"), {});
+    }
+    for (std::size_t index = 0; index < users.size(); ++index) {
         store_marking(rows, users[index], user_type, "Silk", markings[pcb_marking_labels.size() + index]);
+        store_marking(rows, users[index], user_type, "Assy", {});
+    }
 }
 } // namespace
 

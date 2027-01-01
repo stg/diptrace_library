@@ -7,7 +7,7 @@
 #include <stdexcept>
 
 namespace diptrace {
-namespace detail { class Assembler; struct EditPreview; }
+namespace detail { class Assembler; struct ComparisonProjection; struct EditPreview; }
 class ValidationView;
 struct ComputedField;
 using RecordValidation = void (*)(const ValidationView&, const Record&);
@@ -84,10 +84,12 @@ struct ComputedField {
     Value fallback;
     FieldCalculation calculate = nullptr;
     FieldOwner owner = nullptr;
+    bool read_only = false;
 };
 // ancestor_property forwards reads/writes to the nearest strict ancestor of
 // source type. A detached read returns fallback; writes require that owner.
 // related_property uses its owner callback and forwards to a stored property.
+// A read-only alias still exposes the stored property's type and units.
 // Mixed owner/local Record::update calls share one atomic transaction.
 
 struct ChildDefinition {
@@ -189,6 +191,7 @@ public:
 
 private:
     friend class detail::Assembler;
+    friend struct detail::ComparisonProjection;
     explicit Document(std::shared_ptr<ModelStore> store) : store_(std::move(store)) {}
     std::shared_ptr<ModelStore> store_;
 };

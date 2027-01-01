@@ -22,7 +22,9 @@ def check_installation(stage, repository):
             or Path(_diptrace_native.__file__).resolve().parent != package
             or lib.Document is not _diptrace_native.Document
             or find_spec('diptracelib.common.model') is not None
-            or find_spec('diptracelib.apps.diptrace_convert.convert') is None
+            or find_spec('diptracelib.apps.diptrace_git.__main__') is None
+            or find_spec('diptracelib.apps.diptrace_convert') is not None
+            or find_spec('diptracelib.apps.diptrace_check') is not None
             or (stage / 'lib').exists() or (stage / 'apps').exists()):
         raise RuntimeError('the test requires the installed native public API')
 

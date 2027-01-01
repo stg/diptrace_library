@@ -64,6 +64,7 @@ struct AscOutputContext {
     std::vector<std::u16string> legacy_picture_files = {};
     std::optional<LengthUnit> units = {};
     std::optional<std::u16string> project_dir = {};
+    std::shared_ptr<const text::Layout> text_layout = {};
 };
 
 [[nodiscard]] std::span<const int> asc_read_versions() noexcept;

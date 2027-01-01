@@ -1,4 +1,5 @@
 #include "pcb_dip_input.hpp"
+#include "pcb_import_frame.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -131,14 +132,15 @@ void DipInput::rebase_legacy_placements(std::span<const DipPlacement> placements
     if (version_ >= 47) return;
     std::size_t changed = 0;
     std::vector<Node> discarded_points;
+    std::vector<Node> remeasured_patterns;
     for (const auto& placement : placements) if (placement.component && placement.legacy_markings) {
         const auto component = *placement.component, pattern = *placement.pattern;
         const auto degrees = placement.legacy_markings->extra_rotation_degrees;
         const auto extra = degrees*pi/180.;
         const auto old_angle = rows_.number("PcbComponent", component, "Angle");
         const auto quarter = std::llround(old_angle / (pi/2));
-        const bool half_turn = rows_.integer("PcbPattern", pattern, "Type") < 14
-            && rows_.boolean("PcbComponent", component, "HorizontalFlip");
+        const auto kind = rows_.integer("PcbPattern", pattern, "Type");
+        const bool half_turn = kind < 14 && rows_.boolean("PcbComponent", component, "HorizontalFlip");
         const auto angle = full_turn(old_angle + extra + (half_turn ? pi : 0.));
         bool updated = degrees != 0. || half_turn || angle != old_angle;
         rows_.update("PcbComponent", component, {{"Angle", angle}});
@@ -189,9 +191,18 @@ void DipInput::rebase_legacy_placements(std::span<const DipPlacement> placements
             }
         }
         if (rotate_extra) rotate_geometry(-extra, false);
+        if (kind < 14) remeasured_patterns.push_back(pattern);
         changed += updated;
     }
     rows_.assembler().erase_closed_subtrees(discarded_points);
+    for (const auto pattern : remeasured_patterns) {
+        using namespace pcb_placement_frame;
+        const auto kind = rows_.integer(pattern_type, pattern, "Type");
+        // The saved box has served drawing coordinates and caption placement.
+        // Measure the reconstructed body even when its orientation is unchanged.
+        if (const auto bounds = footprint_bounds(rows_, PhysicalRows(rows_, pattern), kind, true))
+            size_pattern(rows_, pattern, bounds);
+    }
     if (changed && diagnostics.report)
         diagnostics.report->notices.push_back({"legacy-footprint-frame", "dip",
             "Modernized older footprint placement and local geometry (" + std::to_string(changed) + ").", {},

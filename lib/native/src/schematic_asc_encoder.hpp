@@ -63,8 +63,8 @@ private:
     void paths(const Record&, std::string_view collection, std::string_view kind, std::string_view variable);
     std::u16string variable_path(std::u16string expression, std::u16string_view actual, bool eligible = true) const;
     void library_cache(const Record&, const SchematicKeyPlan&);
-    void cached_part(const Record&, const SchematicKeyPlan&);
-    void cached_pins(const Record&, const SchematicKeyPlan&);
+    void cached_part(const Record&, const SchematicKeyPlan&, std::span<const Record> pads, bool owns_footprint);
+    void cached_pins(const Record&, const SchematicKeyPlan&, std::span<const Record> pads, bool owns_footprint);
     void cached_drawings(const Record&);
 
     const schematic::AscOutputContext& options_;

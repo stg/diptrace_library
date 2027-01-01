@@ -245,6 +245,11 @@ when no import context is supplied. Import adapters may take additional
 settings such as `font_size` and `font_name` for a binary schematic, or
 `fallback_units` for a binary PCB.
 
+For legacy DCH with system-font markings, `adapter_options={"font_name": ...}`
+selects the family for automatic label layout. The selected family is also
+available as `Settings.MarkingFontName` for subsequent exports. Leave the
+family unset to defer font selection to the receiving environment.
+
 `ExportContext(version=None, allow_earlier_version=False, font_layout=None,
 asc_encoding=None, adapter_options=None)` supplies output settings.
 `export_context(format, *, family=None, **settings)` validates named adapter

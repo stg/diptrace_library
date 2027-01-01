@@ -1,4 +1,5 @@
 #include <diptrace/detail/asc_pad.hpp>
+#include <diptrace/detail/numeric.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -15,6 +16,12 @@ void arc(std::vector<geometry::Point>& output, geometry::Point center, double ra
     }
 }
 }
+double asc_pad_compatibility_angle(double angle) {
+    constexpr auto quarter_turn = std::numbers::pi / 2;
+    const auto orthogonal = round_integral(angle / quarter_turn) * quarter_turn;
+    return std::isfinite(orthogonal) && round_four_decimals(orthogonal) == angle ? orthogonal : angle;
+}
+
 PadContour asc_pad_contour(std::int64_t shape, double width, double height, double corner,
                            std::span<const geometry::Point> points, double angle) {
     for (const auto value : {width, height, corner, angle})

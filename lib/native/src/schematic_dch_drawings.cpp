@@ -35,12 +35,17 @@ void DchInput::drawing_text_properties(std::string_view type, Node shape) {
     rows_.update(type, shape, {{"TextAngle", restore_wire_angle(input_.number())},
         {"TextHorz", integer()}, {"TextVert", integer()}, {"TextAlign", integer()}, {"LineSpacing", input_.number()}});
     const auto lines = *rows_.child(shape, "TextLine");
+    const auto start = input_.position();
     const auto count = input_.count("drawing text lines");
+    const auto geometric = [&] { return type == "PatternDrawing" && rows_.integer(type, shape, "Type") != 7; };
+    if (compatibility_ && count == 0 && geometric()) compatibility_field(DchCompatibilityField::geometric_empty_line, start);
     for (auto remaining = count; remaining; --remaining) {
         auto line = text();
         // Binary geometric footprints may save a single empty compatibility line.
-        if (count == 1 && line.empty() && type == "PatternDrawing" && rows_.integer(type, shape, "Type") != 7)
+        if (count == 1 && line.empty() && geometric()) {
+            compatibility_field(DchCompatibilityField::geometric_empty_line, start);
             continue;
+        }
         (void)rows_.append("TextLine", lines, "pt", {{"Text", std::move(line)}});
     }
 }
@@ -53,7 +58,7 @@ Node DchInput::drawing_groups(Node owner, std::string_view collection) {
     return groups;
 }
 
-void DchInput::extended_footprint(const DchFootprint& footprint, bool placed) {
+void DchInput::extended_footprint(const DchFootprint& footprint, bool placed, DchFootprintOffsets* layout) {
     const auto pattern = footprint.pattern;
     const auto cross = input_.boolean(), circle = input_.boolean();
     const auto common = integer();
@@ -79,9 +84,12 @@ void DchInput::extended_footprint(const DchFootprint& footprint, bool placed) {
     for (std::size_t i = 0; i != pads.size(); ++i) {
         const auto pad = pads[i];
         const bool interior = i > 0 && i + 1 < pads.size();
+        const auto group_start = input_.position();
         const auto group = read_group(pad, "Pad", interior);
         // Placed ASC omits the boundary slots. A DCH saved from that ASC can
         // rebuild those slots with group zero, where it selects no group.
+        if (placed && !interior && (group == 0 || group == -1))
+            compatibility_field(DchCompatibilityField::boundary_pad_group, group_start);
         rows_.update("Pad", pad, {{"GroupRef", placed && !interior && group == 0 ? -1 : group},
             {"PadCorner", input_.number()},
             {"PadAngle", restore_wire_angle(input_.number())}, {"PadShape_X", input_.number()}, {"PadShape_Y", input_.number()}});
@@ -96,6 +104,7 @@ void DchInput::extended_footprint(const DchFootprint& footprint, bool placed) {
     for (std::size_t i = 0; i != drawings.size(); ++i) {
         const auto drawing = drawings[i];
         const auto points = *rows_.child(drawing, "Points_New");
+        if (layout) layout->drawings.at(i).physical_points = input_.position();
         for (auto count = footprint.drawing_vertices[i]; count; --count)
             (void)rows_.append("Point", points, "pt", {{"X", input_.number()}, {"Y", input_.number()}});
         drawing_text_properties("PatternDrawing", drawing);
@@ -159,7 +168,7 @@ void DchInput::drawing_extensions(const DchPreamble& head, std::span<const DchFo
         for (const auto field : rows_.children(*rows_.child(part, "UserFields"), "UserField"))
             rows_.update("ComponentUserField", field, {{"Show", integer()}, {"Align", integer()}, {"Horz", integer()},
                 {"Vert", integer()}, {"X", input_.number()}, {"Y", input_.number()}, {"Angle", restore_wire_angle(input_.number())}});
-        extended_footprint(placed[i], true);
+        extended_footprint(placed[i], true, footprint_layouts_ ? &footprint_layouts_->placed.at(i) : nullptr);
         extended_symbol(part, true);
     }
     for (const auto shape : rows_.children(*rows_.child(head.schematic, "Shapes"), "Shape"))
@@ -173,8 +182,9 @@ void DchInput::drawing_extensions(const DchPreamble& head, std::span<const DchFo
         for (const auto title : rows_.children(*rows_.child(page, "TitleBlocks"), "TitleBlock"))
             for (const auto field : rows_.children(*rows_.child(title, "Contents"), "Content"))
                 rows_.update("TitleField", field, {{"LineSpacing", input_.number()}});
-    for (const auto& definition : definitions) {
-        extended_footprint(definition.footprint, false);
+    for (std::size_t i = 0; i != definitions.size(); ++i) {
+        const auto& definition = definitions[i];
+        extended_footprint(definition.footprint, false, footprint_layouts_ ? &footprint_layouts_->cached.at(i) : nullptr);
         extended_symbol(definition.symbol, false);
     }
 }

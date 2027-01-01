@@ -133,6 +133,12 @@ void SchematicAscEncoder::footprint_drawing(const SchematicFootprintProjection& 
     if (interior && kind > 0) for (auto& vertex : points) {
         vertex.x -= footprint.frame.center.x;
         vertex.y -= footprint.frame.center.y;
+        // Derive the legacy outline from the same coordinates that survive
+        // a reopen of the authoritative absolute table.
+        if (kind != 7) {
+            vertex.x = round_four_decimals(vertex.x);
+            vertex.y = round_four_decimals(vertex.y);
+        }
     }
     const auto layer = shape.integer("Layer");
     const auto angle = shape.number("TextAngle");
@@ -297,7 +303,8 @@ void SchematicAscEncoder::footprint(const Record& pattern, bool refresh, bool ca
     for (const auto& [field, rule] : {std::pair{"RefDes", "footprint-reference-prefix"}, {"Datasheet", "footprint-datasheet"}})
         if ((!cached || std::string_view(field) != "Datasheet") && !std::get<std::u16string>(pattern.get(field, u"")).empty())
             notices.add(rule, "ASC omits this footprint field.", pattern, "The value stays in the model.");
-    const SchematicFootprintProjection view(pattern, refresh, records_);
+    SchematicFootprintProjection view(pattern, refresh, records_, SchematicFootprintProjection::Frame::asc);
+    view.measure_asc_extent();
     if (cached && view.pads.empty()) {
         const auto masks = {"TopMask_State", "BotMask_State", "TopPaste_State", "BotPaste_State"};
         if (std::ranges::any_of(masks, [&](auto name) { return pattern.integer(name) != 0; })

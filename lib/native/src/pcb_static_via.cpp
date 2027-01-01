@@ -148,6 +148,12 @@ bool static_via_model_has_settings(LibraryImport& rows, LibraryImport::Node mode
     });
 }
 
+bool static_via_uses_generated_pad_number(const Record& pad) {
+    if (!pad.text("StringNumber").empty()) return false;
+    const auto name = pad.text("Name");
+    return name.empty() || name == u"1";
+}
+
 bool normalize_static_via(LibraryImport& rows, LibraryImport::Node pattern, LibraryImport::Node pad,
         LibraryImport::Node style, std::span<const LibraryImport::Node> layers) {
     const auto size = rows.number("PcbViaStyle", style, "Size"), drill = rows.number("PcbViaStyle", style, "HoleSize");

@@ -1,5 +1,8 @@
 #include "schematic_xml_encoder.hpp"
+#include "schematic_group_geometry.hpp"
 #include "xml_footprint_output.hpp"
+
+#include <diptrace/detail/numeric.hpp>
 
 #include <array>
 
@@ -24,6 +27,12 @@ std::int64_t net_class(const Record& row) {
     if (index >= 0 && std::holds_alternative<UnresolvedReference>(row.get("Class", Null{})))
         throw ReferenceError("DCHXML net class is unavailable at " + row.path());
     return index;
+}
+
+void report_region_omission(const ExportNotices& notices, const Record& row) {
+    if (notices.enabled() && row.integer("Region") != -1)
+        notices.add("schematic-xml-region-omission", "DCHXML omits saved route region indices.", row,
+            "The source indices remain available in DCH or ASC.");
 }
 
 } // namespace
@@ -80,6 +89,7 @@ void SchematicXmlEncoder::wires(const Record& owner, bool bus) {
     if (entries.empty()) return;
     out_.begin("Wires");
     for (const auto& wire : entries) {
+        report_region_omission(notices_, wire);
         out_.begin("Wire");
         out_.attribute("Id", keys_.wires.at(wire));
         location(wire, false);
@@ -88,6 +98,9 @@ void SchematicXmlEncoder::wires(const Record& owner, bool bus) {
         for (std::size_t side = 0; side != connected.size(); ++side) {
             const auto link = output_wire_end(wire, side == 0, bus, keys_);
             const auto choices = bus ? std::span<const std::string_view>{bus_modes} : std::span<const std::string_view>{net_modes};
+            if (!bus && link.mode == 4)
+                notices_.add("schematic-xml-free-endpoint", "DCHXML writes the ordinary free-endpoint spelling.", wire,
+                    "The wire geometry and endpoint connectivity are retained.", Severity::info);
             out_.attribute(connected[side], link.mode < 0 ? "Free" : xml_label(link.mode, choices));
             out_.attribute(linked_bus[side], link.owner);
             out_.attribute(object[side], link.object);
@@ -132,9 +145,6 @@ void SchematicXmlEncoder::nets() {
         for (const auto name : {"Locked", "UniteByName", "ConnectPinByName", "Global", "CustomColor"}) flag(net, name);
         if (net.boolean("CustomColor") && net.integer("WireColor") != 0) out_.attribute("WireColor", net.integer("WireColor"));
         if (options_.diagnostics.report) {
-            if (optional_number(net, "Width", -1.) != -1. || optional_number(net, "Clearance", -1.) != -1.)
-                notices_.add("net-route-preferences", "Destination omits independent net width and clearance preferences.", net,
-                    "Net-class rules remain available.");
             if (!std::holds_alternative<Null>(net.get("ActiveRoute")))
                 notices_.add("active-route-selection", "Destination omits the active routing selection.", net,
                     "The saved wires and connectivity remain.", Severity::info);
@@ -164,6 +174,7 @@ void SchematicXmlEncoder::buses() {
     if (buses.empty()) return;
     out_.begin("Buses");
     for (const auto& bus : buses) {
+        report_region_omission(notices_, bus);
         out_.begin("Bus");
         out_.attribute("Id", keys_.buses.at(bus));
         if (!bus.boolean("Enabled")) out_.attribute("Enabled", false);
@@ -196,6 +207,7 @@ void SchematicXmlEncoder::connectors() {
     if (connectors.empty()) return;
     out_.begin("BusConnectors");
     for (const auto& connector : connectors) {
+        report_region_omission(notices_, connector);
         out_.begin("BusConnector");
         out_.attribute("Id", keys_.connectors.at(connector));
         location(connector, false);
@@ -222,9 +234,21 @@ void SchematicXmlEncoder::groups() {
         out_.attribute("Id", keys_.groups.at(group));
         if (!group.boolean("Enabled")) out_.attribute("Enabled", false);
         flag(group, "Selected");
-        if (group.number("X") != 0. || group.number("Y") != 0.)
-            notices_.add("schematic-group-position", "DCHXML omits the schematic group origin.", group,
-                "The current group origin and its membership remain editable.");
+        if (options_.diagnostics.report) {
+            auto members = group.incoming();
+            std::erase_if(members, [&](const auto& member) { return records_.omits(member.source); });
+            const auto origin = schematic_group_origin(members);
+            const auto x = group.number("X"), y = group.number("Y");
+            if (origin && round_four_decimals(origin->x) == round_four_decimals(x) &&
+                    round_four_decimals(origin->y) == round_four_decimals(y)) {
+                if (x != 0. || y != 0.)
+                    notices_.add("schematic-group-position", "DCHXML reconstructs the schematic group origin.", group,
+                        "The saved member extents determine the origin.", Severity::info);
+            } else if (origin || x != 0. || y != 0.) {
+                notices_.add("schematic-group-position", "DCHXML omits the stored schematic group origin.", group,
+                    "The group and its member locations are retained.");
+            }
+        }
         out_.end();
     }
     out_.end();

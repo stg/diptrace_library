@@ -1,12 +1,15 @@
 #include <diptrace/pattern.hpp>
 #include <diptrace/pcb.hpp>
 
+#include "pad_defaults.hpp"
 #include "pcb_dip_encoder.hpp"
 #include "pcb_dip_input.hpp"
 #include "pcb_dip_wire.hpp"
 #include "pcb_import.hpp"
+#include "pcb_import_dimensions.hpp"
 #include "pcb_import_frame.hpp"
 #include "pcb_import_placement.hpp"
+#include "pcb_routing_priority.hpp"
 #include "pcb_static_via.hpp"
 
 #include <algorithm>
@@ -20,7 +23,7 @@ void normalize_placement_objects(detail::DipInput& reader, const detail::DipPrea
     std::vector<detail::LibraryImport::Node> layers;
     std::vector<detail::LibraryImport::Node> discarded;
     for (const auto& layer : head.layers) layers.push_back(layer.layer);
-    std::size_t changed = 0, reclassified = 0, initialized_settings = 0;
+    std::size_t changed = 0, reclassified = 0, initialized_settings = 0, custom_pads = 0;
     const auto via_field = rows.field("PcbComponent", "Via");
     for (const auto& placement : placements) {
         if (!placement.component || !placement.pattern || !rows.boolean("PcbComponent", *placement.component, "Enabled")) continue;
@@ -52,9 +55,19 @@ void normalize_placement_objects(detail::DipInput& reader, const detail::DipPrea
             }
         }
         initialized_settings += initialized;
-        if (kind == detail::static_via_type)
+        if (kind == detail::static_via_type) {
             if (const auto style = rows.assembler().target_ordinal(component, via_field))
                 changed += detail::normalize_static_via(rows, pattern, body.pads.front(), head.vias.at(*style), layers);
+        } else {
+            const auto bottom = rows.boolean("PcbComponent", component, "BottomSide");
+            for (const auto pad : body.pads) {
+                if (!rows.boolean("PcbPad", pad, "Standard") || rows.integer("PcbPad", pad, "PadShape_New") == 20) continue;
+                const auto mirrored = bottom != rows.boolean("PcbPad", pad, "Sided");
+                if (detail::matches_pad_defaults(rows, pattern, pad, "PcbPattern", "PcbPad", mirrored)) continue;
+                rows.update("PcbPad", pad, {{"Standard", false}});
+                ++custom_pads;
+            }
+        }
     }
     rows.assembler().erase_closed_subtrees(discarded);
     if (reclassified && diagnostics.report)
@@ -66,6 +79,10 @@ void normalize_placement_objects(detail::DipInput& reader, const detail::DipPrea
     if (changed && diagnostics.report)
         diagnostics.report->notices.push_back({"static-via-style", "dip", "Resolved static-via size, drill and copper span from the selected style.",
             {}, "Pad identity and independent settings are retained.", Severity::info, Operation::import_, diagnostics.file, diagnostics.label});
+    if (custom_pads && diagnostics.report)
+        diagnostics.report->notices.push_back({"pad-default-status", "dip", "Marked " + std::to_string(custom_pads)
+            + " pads with individual geometry or mask settings as custom.", {}, "Current pad geometry and settings are retained.",
+            Severity::info, Operation::import_, diagnostics.file, diagnostics.label});
 }
 
 } // namespace
@@ -74,7 +91,7 @@ Document new_document() {
     RecordInit layers{"PcbCopperLayers", {}, {{"Layer", new_layer(u"Top")}, {"Layer", new_layer(u"Bottom")}}};
     RecordInit cache{"CacheLibrary", {}, {{"Categories", {"Categories", {}, {}}},
         {"Subfolders", {"Subfolders", {}, {}}}, {"Slots", {"Slots", {}, {}}}}};
-    RecordInit board{"Board", {}, {{"Layers", std::move(layers)}, {"ViaStyles", {"PcbViaStyles", {}, {}}},
+    RecordInit board{"Board", {{"CompRotate", true}}, {{"Layers", std::move(layers)}, {"ViaStyles", {"PcbViaStyles", {}, {}}},
         {"NetClasses", {"PcbNetClasses", {}, {}}}, {"Components", {"PcbComponents", {}, {}}},
         {"Nets", {"PcbNets", {}, {}}}, {"DesignCache_Links", {"DesignCacheLinks", {}, {}}},
         {"CacheLib", std::move(cache)}}};
@@ -91,14 +108,16 @@ RecordInit new_component(std::u16string name, std::u16string reference) {
         {"Pattern_CategoryTypes", {"Classifications", {}, {}}},
         {"Model3D", detail::pcb_import_prototype("Model3D")}};
     return {"PcbComponent", {{"Name", std::move(name)}, {"RefDes", std::move(reference)}, {"HiddenId", std::int64_t{-1}},
-        {"Enabled", true}, {"X", 0.}, {"Y", 0.}, {"Angle", 0.}}, {{"Pattern", std::move(footprint)},
+        {"Enabled", true}, {"X", 0.}, {"Y", 0.}, {"Angle", 0.}, {"ShowFiducial", std::int64_t{0}}}, {{"Pattern", std::move(footprint)},
         {"UserFields", {"PcbUserFields", {}, {}}}, {"Component_CategoryTypes", {"Classifications", {}, {}}}}};
 }
 
 RecordInit new_pad(std::u16string number, std::u16string name, double x, double y) {
     auto pad = pattern::new_pad(std::move(number), std::move(name), x, y);
     pad.type = "PcbPad";
+    detail::omit_empty_pcb_paste_segments(pad);
     pad.values.push_back({"Group", std::int64_t{-1}});
+    pad.values.push_back({"SignalDelay", 0.});
     return pad;
 }
 
@@ -112,13 +131,14 @@ RecordInit new_pattern_drawing(std::int64_t kind) {
     const auto type = std::ranges::find(drawing.values, "Type", &NamedValue::name);
     if (type == drawing.values.end()) throw std::logic_error("the shared drawing draft has no Type");
     type->value = kind;
+    std::erase_if(drawing.values, [](const auto& value) { return value.name == "TextShow"; });
     drawing.values.push_back({"Width", .3});
     drawing.values.push_back({"Group", std::int64_t{-1}});
     return drawing;
 }
 
 RecordInit new_net(std::u16string name) {
-    return {"PcbNet", {{"Name", std::move(name)}, {"Enabled", true}},
+    return {"PcbNet", {{"Name", std::move(name)}, {"Enabled", true}, {"Highlighted", false}, {"MeanderGap", -1.}},
         {{"Pads", {"PcbNetMembers", {}, {}}}, {"Traces", {"PcbTraces", {}, {}}}}};
 }
 
@@ -154,6 +174,9 @@ Document read_dip(std::span<const std::uint8_t> input, const DipInputContext& co
     try {
         detail::DipInput reader(input);
         const auto head = reader.preamble();
+        if (reader.version() >= detail::dip_minimum_priority_revision)
+            for (const auto& entry : head.classes)
+                detail::normalize_pcb_routing_priority(reader.rows(), entry.net_class, diagnostics, "dip");
         auto placed = reader.placements(head, diagnostics);
         auto nets = reader.electrical(head, placed);
         auto layout = reader.board_layout(head, placed, nets);
@@ -162,7 +185,7 @@ Document read_dip(std::span<const std::uint8_t> input, const DipInputContext& co
         const auto settings = reader.settings(head, layout, context.fallback_units);
         reader.placement_metadata(placed, pours);
         const auto cache = reader.begin_cache(head, diagnostics);
-        const auto definitions = reader.cache_definitions(cache);
+        auto definitions = reader.cache_definitions(cache, diagnostics);
         auto routing = reader.initial_pairs(head, settings, nets);
         reader.routing_extensions(head, routing, nets, placed);
         reader.fractional_viewport(head);
@@ -188,6 +211,23 @@ Document read_dip(std::span<const std::uint8_t> input, const DipInputContext& co
         reader.recent_extensions(head, layout, placed, nets, routing, pours, dimensions, definitions);
         reader.require_end();
 
+        detail::PcbDimensionImport dimension_import;
+        const bool reconstruct_cache = reader.version() < 39;
+        if (reconstruct_cache) {
+            // These definitions come from the saved physical frame. Bind the
+            // footprint-local references before making the independent copies.
+            reader.bind_footprint_dimensions(placed, definitions, dimension_import);
+            reader.modernize_legacy_cache(head, cache, placed, diagnostics);
+            // Disabled records belong to the reconstructed template only.
+            auto& rows = reader.rows();
+            std::vector<detail::LibraryImport::Node> inactive;
+            for (auto& placement : placed) for (auto& saved : placement.dimensions) {
+                if (!saved.dimension || rows.boolean("PcbPatternDimension", *saved.dimension, "Enabled")) continue;
+                inactive.push_back(*saved.dimension);
+                saved.dimension.reset();
+            }
+            rows.assembler().erase_closed_subtrees(inactive);
+        }
         if (reader.version() < 47) {
             static const text::Layout default_layout;
             reader.modernize_legacy_markings(head, placed, context.text_layout ? *context.text_layout : default_layout, diagnostics);
@@ -195,14 +235,35 @@ Document read_dip(std::span<const std::uint8_t> input, const DipInputContext& co
         }
         reader.normalize_traces(nets, routing, diagnostics);
         reader.bind_differential_routes(head, placed, nets, routing, diagnostics);
-        reader.bind_trace_endpoints(placed, nets, routing);
-        reader.bind_dimensions(head, layout, placed, nets, pours, dimensions, definitions, diagnostics);
+        reader.bind_trace_endpoints(placed, nets, routing, diagnostics);
+        if (!reconstruct_cache) reader.bind_footprint_dimensions(placed, definitions, dimension_import);
+        reader.bind_board_dimensions(head, layout, placed, nets, pours, dimensions, dimension_import);
+        dimension_import.report(diagnostics, "dip");
         reader.bind_design_checks(head, layout, placed, nets, pours, routing, lengths, settings, diagnostics);
         reader.bind_route_groups(layout, nets, routing);
         normalize_placement_objects(reader, head, placed, diagnostics);
         reader.modernize_thermal_spokes(head, placed, nets, pours, diagnostics);
-        reader.modernize_legacy_cache(head, cache, placed, diagnostics);
-        return reader.rows().finish();
+        reader.normalize_secondary_footprints(cache);
+        const auto automatic_refdes = detail::complete_pcb_markings(reader.rows(), head.board, "dip", diagnostics);
+        if (const auto count = reader.empty_geometric_lines(); count && diagnostics.report) {
+            diagnostics.report->notices.push_back({"pcb-geometric-empty-line", "dip", "Omitted " + std::to_string(count)
+                + " empty PCB drawing compatibility lines.", {}, "Drawing geometry remains.", Severity::info,
+                Operation::import_, diagnostics.file, diagnostics.label});
+        }
+        if (const auto count = reader.inactive_drawing_strokes(); count && diagnostics.report) {
+            diagnostics.report->notices.push_back({"pcb-filled-drawing-stroke", "dip", "Cleared unused stroke widths on "
+                + std::to_string(count) + " filled board drawings.", {}, "Drawing geometry remains.", Severity::info,
+                Operation::import_, diagnostics.file, diagnostics.label});
+        }
+        auto document = reader.rows().finish();
+        detail::rebuild_pcb_automatic_refdes(document, automatic_refdes, diagnostics, reader.version(), context.text_layout.get());
+        if (diagnostics.report) {
+            const auto modeled = document.root().child("Board").child("Nets").children("Net");
+            std::size_t active = 0;
+            for (const auto& net : nets)
+                if (net.net) detail::report_pcb_net_routing_copy(diagnostics, "dip", modeled.at(active++), net.routing_copy);
+        }
+        return document;
     } catch (const std::exception& error) {
         if (diagnostics.report) diagnostics.report->notices.push_back({"import-failed", "dip", error.what(), {},
             "The DIP could not be loaded.", Severity::error, Operation::import_, diagnostics.file, diagnostics.label});

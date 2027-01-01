@@ -3,6 +3,7 @@
 #include "schematic_xml_placement.hpp"
 #include "schematic_xml_drawings.hpp"
 #include "schematic_xml_topology.hpp"
+#include "schematic_group_geometry.hpp"
 #include "schematic_route_import.hpp"
 #include "schematic_schema.hpp"
 #include "schematic_simulation_layout.hpp"
@@ -183,6 +184,7 @@ class Decoder final : public xml::Events {
     std::optional<SchematicXmlTopology> topology_;
     std::optional<SchematicXmlDrawings> drawings_;
     std::optional<SchematicXmlLibrary> library_;
+    bool current_defaults_ = false;
     std::optional<SchematicXmlPlacement> placement_;
     XMLClassification placed_classification_;
     std::size_t resource_depth_ = 0;
@@ -195,7 +197,12 @@ public:
         input_ = input;
         input_.parse(*this);
         auto document = rows_.finish();
-        modernize_imported_net_routes(document.root().child("Schematic"), "dchxml", diagnostics_, RouteVisibility::saved);
+        const auto schematic = document.root().child("Schematic");
+        modernize_imported_net_routes(schematic, "dchxml", diagnostics_, RouteVisibility::saved);
+        for (auto group : schematic.child("Groups").children("Group")) {
+            if (const auto origin = schematic_group_origin(group.incoming()))
+                group.update({{"X", origin->x}, {"Y", origin->y}});
+        }
         return document;
     }
 
@@ -259,7 +266,8 @@ private:
         if (tag == Tag::sheet) start_sheet();
         if (tag == Tag::library_resource) { resource_depth_ = 1; return; }
         if (tag == Tag::components_library)
-            library_.emplace(input_, rows_, rows_.child(design_->schematic, "CacheLib").value(), units_.unit(), diagnostics_);
+            library_.emplace(input_, rows_, rows_.child(design_->schematic, "CacheLib").value(), units_.unit(), diagnostics_,
+                current_defaults_);
         if (tag == Tag::cached_component) library_->open_component();
         if (tag == Tag::placed_part) placement_->open(at);
         if (tag == Tag::placed_classification) placed_classification_ = {};
@@ -406,8 +414,8 @@ private:
         if (fields.text("Type", u"") != u"DipTrace-Schematic")
             throw UnsupportedFileError("not a schematic XML document", {}, "dchxml");
         const auto declaration = unicode::to_utf8(fields.text("Version", u""));
-        (void)library_xml_physical_width(declaration, schematic_xml_input_families,
-            schematic_xml_default_input, schematic_xml_default_input, "schematic", "dchxml");
+        const auto application = xml_application(declaration, schematic_xml_input_families,
+            schematic_xml_default_input, "schematic", "dchxml");
         units_ = LengthScale(length_unit(unicode::to_utf8(fields.text("Units", u"mm"))));
         const auto root = rows_.append("SchematicDocument");
         const auto design = rows_.append("Schematic", root, "Schematic");
@@ -424,14 +432,16 @@ private:
                 (void)rows_.append_tree(child.record, design, child.name);
         topology_.emplace(rows_, units_, design, sheet_keys_, group_keys_, class_keys_);
         drawings_.emplace(rows_, units_, rows_.child(design, "Shapes").value(), *topology_);
-        placement_.emplace(rows_, units_, rows_.child(design, "Components").value());
+        current_defaults_ = application.compare({5, 3, 5, 1}) >= 0;
+        placement_.emplace(rows_, units_, rows_.child(design, "Components").value(), current_defaults_);
     }
 
     void finish_source(const Frame& row) {
         row.require("Schematic");
         bind_cache_prefix(row.position);
-        placement_->bind(library_ ? &*library_ : nullptr, sheet_keys_, group_keys_, pages_);
-        if (library_) library_->consolidate_placement_datasheets(static_cast<std::size_t>(cache_count_));
+        const auto count = static_cast<std::size_t>(cache_count_);
+        placement_->bind(library_ ? &*library_ : nullptr, sheet_keys_, group_keys_, pages_, count);
+        if (library_) library_->finish_cache(count);
         topology_->bind(*placement_, diagnostics_);
         bind_simulation_ground(rows_, *simulator_, ground_key_, topology_->net(ground_key_));
         for (const auto& signal : signals_)
@@ -547,7 +557,8 @@ private:
         auto& fields = row.fields;
         update_design({{"PartFontVector", fields.boolean("FontVector", true)}, {"PartFontWidth", stroke(fields, "FontWidth")},
             {"PartFontScale", fields.number("FontScale", 1.)}});
-        update_settings({{"MarkingFontName", fields.text("FontName", u"")}, {"PartFontSize", font_size(fields)},
+        if (fields.has("FontName")) update_settings({{"MarkingFontName", fields.text("FontName", u"")}});
+        update_settings({{"PartFontSize", font_size(fields)},
             {"PartFontMono", fields.boolean("FontMono", false)}, {"UsePartFontColor", fields.boolean("UsePartFontColor", true)},
             {"PartFontColor", fields.integer("FontColor", 0)}});
     }

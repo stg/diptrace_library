@@ -708,7 +708,6 @@ std::vector<RecordDefinition> pcb_preamble_definitions() {
         row.fields.push_back(FieldDefinition{"FontScale",FieldKind::number,true,false,{},std::nullopt,std::nullopt,{},std::nullopt,"ratio",{},UnitCondition::always,""});
         row.fields.push_back(FieldDefinition{"FontWidth",FieldKind::number,true,false,{},std::nullopt,std::nullopt,{},std::nullopt,"shared length",{},UnitCondition::nonnegative,""});
         row.fields.push_back(FieldDefinition{"FontMono",FieldKind::boolean,false,false,{},std::nullopt,std::nullopt,{},Value{false},"",{},UnitCondition::always,""});
-        row.fields.push_back(FieldDefinition{"TextShow",FieldKind::integer,true,false,{},std::nullopt,std::nullopt,{},std::nullopt,"",{},UnitCondition::always,""});
         row.fields.push_back(FieldDefinition{"Width",FieldKind::number,true,false,{},std::nullopt,std::nullopt,{},std::nullopt,"shared length",{},UnitCondition::nonnegative,""});
         row.fields.push_back(FieldDefinition{"TextAngle",FieldKind::number,true,false,{},std::nullopt,std::nullopt,{},std::nullopt,"radians",{},UnitCondition::always,""});
         row.fields.push_back(FieldDefinition{"TextHorz",FieldKind::integer,true,false,{},std::nullopt,std::nullopt,{},std::nullopt,"",{},UnitCondition::always,""});
@@ -728,11 +727,13 @@ std::vector<RecordDefinition> pcb_preamble_definitions() {
     {
         RecordDefinition row{"TextLines", {}, {}, {}, {}};
         row.children.push_back({"pt",{"TextLine"},0,std::nullopt});
+        declare_pcb_marking_lines(row);
         records.push_back(std::move(row));
     }
     {
         RecordDefinition row{"TextLine", {}, {}, {}, {}};
-        row.fields.push_back(FieldDefinition{"Text",FieldKind::text,true,false,{},std::nullopt,std::nullopt,{},Value{std::u16string{}},"",{},UnitCondition::always,"Literal text, or calculated content while bound to a component field."});
+        row.fields.push_back(FieldDefinition{"Text",FieldKind::text,false,true,{},std::nullopt,std::nullopt,{},Value{std::u16string{}},"",{},UnitCondition::always,"Literal text, or calculated content while bound to a component field."});
+        declare_pcb_marking_line(row);
         records.push_back(std::move(row));
     }
     {
@@ -936,8 +937,6 @@ std::vector<RecordDefinition> pcb_preamble_definitions() {
         row.fields.push_back(FieldDefinition{"TraceColor",FieldKind::integer,false,false,{},std::nullopt,std::nullopt,{},Value{std::int64_t{0}},"",{},UnitCondition::always,""});
         row.fields.push_back(FieldDefinition{"ActiveLine",FieldKind::integer,false,false,{},std::nullopt,std::nullopt,{},Value{std::int64_t{-1}},"",{},UnitCondition::always,""});
         row.fields.push_back(FieldDefinition{"ActivePoint",FieldKind::integer,false,false,{},std::nullopt,std::nullopt,{},Value{std::int64_t{-1}},"",{},UnitCondition::always,""});
-        row.fields.push_back(FieldDefinition{"Width",FieldKind::number,false,false,{},std::nullopt,std::nullopt,{},Value{std::int64_t{-1}},"shared length",{Value{std::int64_t{-1}}},UnitCondition::always,""});
-        row.fields.push_back(FieldDefinition{"Clearance",FieldKind::number,false,false,{},std::nullopt,std::nullopt,{},Value{std::int64_t{-1}},"shared length",{Value{std::int64_t{-1}}},UnitCondition::always,""});
         row.fields.push_back(FieldDefinition{"MeanderGap",FieldKind::number,false,false,{},std::nullopt,std::nullopt,{},Value{std::int64_t{-1}},"shared length",{Value{std::int64_t{-1}}},UnitCondition::always,""});
         row.children.push_back({"Pads",{"PcbNetMembers"},1,1});
         row.children.push_back({"Traces",{"PcbTraces"},1,1});

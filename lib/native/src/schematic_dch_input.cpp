@@ -1,6 +1,7 @@
 #include "schematic_dch_input.hpp"
 #include "schematic_route_import.hpp"
 #include "schematic_schema.hpp"
+#include "schematic_symbol_import.hpp"
 #include "generated/schematic_revisions.inc"
 
 #include <diptrace/detail/binary_header.hpp>
@@ -49,6 +50,7 @@ RecordInit schematic_import_prototype(std::string_view type) {
         return result;
     }
     if (type == "Pin") return default_schematic_pin();
+    if (type == "CachedPin") return {"CachedPin", {{"NameFontMono", false}}, {}};
     if (type == "SymbolDrawing") return default_schematic_drawing();
     if (type == "ComponentUserField") return default_schematic_user_field();
     if (type == "Pad") return default_schematic_pad();
@@ -72,8 +74,22 @@ std::int32_t modern_alignment(std::int32_t value) {
 
 } // namespace
 
-DchInput::DchInput(std::span<const std::uint8_t> bytes)
-    : input_(bytes), version_(read_version(bytes, input_)), rows_(schematic::schema(), schematic_import_prototype) {}
+DchInput::DchInput(std::span<const std::uint8_t> bytes, std::vector<DchCompatibilitySpan>* compatibility,
+                   DchFootprintLayouts* footprint_layouts)
+    : input_(bytes), version_(read_version(bytes, input_)), rows_(schematic::schema(), schematic_import_prototype),
+      compatibility_(compatibility), footprint_layouts_(footprint_layouts) {}
+
+std::vector<DchCompatibilitySpan> dch_compatibility_spans(std::span<const std::uint8_t> bytes) {
+    std::vector<DchCompatibilitySpan> spans;
+    (void)DchInput(bytes, &spans).read_records();
+    return spans;
+}
+
+DchFootprintLayouts dch_footprint_layouts(std::span<const std::uint8_t> bytes) {
+    DchFootprintLayouts layouts;
+    (void)DchInput(bytes, nullptr, &layouts).read_records();
+    return layouts;
+}
 
 Document DchInput::read_records(const Diagnostics& diagnostics, const DchLabelContext& label_context) {
     if (label_context.font_size <= 0) throw std::invalid_argument("legacy marking font size must be positive");
@@ -101,7 +117,7 @@ Document DchInput::read_records(const Diagnostics& diagnostics, const DchLabelCo
     modernize_labels(head, preferences, symbols, label_context);
     modernize_geometry(symbols, definitions);
     modernize_cache(head, symbols);
-    modernize_user_field_names(symbols);
+    modernize_user_fields(head, symbols);
     modernize_symbol_text(head, symbols);
     return finish_design(head, symbols, diagnostics);
 }
@@ -114,8 +130,21 @@ Document DchInput::finish_records() {
 Document DchInput::finish_design(const DchPreamble& head, std::span<const DchPlacedSymbol> symbols,
                                  const Diagnostics& diagnostics) {
     bind_hierarchy(head, symbols);
+    std::vector<std::string> recovered_paths;
+    if (diagnostics.report) {
+        recovered_paths.reserve(recovered_pin_pads_.size());
+        for (const auto pin : recovered_pin_pads_) recovered_paths.push_back(rows_.assembler().path(pin));
+    }
+    auto unavailable = schematic_unavailable_pin_notice(rows_, unavailable_pin_pads_, "dch", diagnostics);
     auto document = finish_records();
     modernize_imported_net_routes(document.root().child("Schematic"), "dch", diagnostics);
+    if (!recovered_paths.empty())
+        diagnostics.report->notices.push_back({"dch-pin-pad-label-recovery", "dch",
+            "Restored " + std::to_string(recovered_paths.size()) + " pin pad assignments from unique pad labels.",
+            std::move(recovered_paths),
+            "The saved positions were unavailable. The pin labels and physical pads are unchanged.",
+            Severity::info, Operation::import_, diagnostics.file, diagnostics.label});
+    if (unavailable) diagnostics.report->notices.push_back(std::move(*unavailable));
     return document;
 }
 

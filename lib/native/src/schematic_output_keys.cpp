@@ -32,16 +32,40 @@ std::int64_t output_ordinal(const Record& record, std::string_view binding, std:
     return encoded;
 }
 
-std::int64_t output_pin_number(const Record& pin, const SchematicKeyPlan& keys, bool* unavailable_pad) {
-    if (unavailable_pad) *unavailable_pad = false;
+SchematicSourcePadKeys schematic_source_pad_keys(std::span<const Record> pads) {
+    SchematicSourcePadKeys keys;
+    for (const auto& pad : pads)
+        if (pad.has("Id")) keys.emplace(pad.integer("Id"), pad.ordinal());
+    if (keys.empty()) {
+        for (std::size_t ordinal = 1; ordinal + 1 < pads.size(); ++ordinal)
+            keys.emplace(static_cast<std::int64_t>(ordinal), ordinal);
+    }
+    return keys;
+}
+
+std::int64_t output_pin_number(const Record& pin, const SchematicKeyPlan& keys, bool* unbound_pad) {
+    if (unbound_pad) *unbound_pad = false;
     if (const auto repaired = keys.repaired_connector(pin)) return keys.parts.at(*repaired);
     const auto connector = pin.get("Connector");
     if (const auto* port = std::get_if<Record>(&connector)) return keys.parts.at(*port);
     if (const auto number = keys.replacement_pad_number(pin)) return *number;
     const auto pad = pin.get("Pad");
     if (const auto* target = std::get_if<Record>(&pad)) return keys.ordinal(*target);
-    if (unavailable_pad) *unavailable_pad = std::holds_alternative<UnresolvedReference>(pad);
-    return pin.integer("Number");
+    const auto number = pin.integer("Number");
+    if (unbound_pad) *unbound_pad = number >= 0;
+    return number;
+}
+
+bool selects_interior_schematic_pad(std::int64_t number, std::size_t pad_count) noexcept {
+    return number > 0 && pad_count > 2 && static_cast<std::uint64_t>(number) < pad_count - 1;
+}
+
+std::int64_t output_unavailable_pad_number(const Record& pin, std::int64_t number, std::size_t pad_count,
+                                           const ExportNotices& notices) {
+    if (!selects_interior_schematic_pad(number, pad_count)) return number;
+    notices.add("unresolved-pad-assignment", "An unavailable pin pad key would select another pad in this format.",
+        pin, "The exported pin is unassigned. The source selector is retained in memory.");
+    return -1;
 }
 
 std::int64_t output_hierarchy_page(const Record& part, const SchematicKeyPlan& keys, std::size_t pages, std::string_view format) {
@@ -168,7 +192,7 @@ std::optional<Record> SchematicKeyPlan::projected_hierarchy_page(const Record& p
 }
 
 SchematicKeyPlan::SchematicKeyPlan(const Record& schematic, const SchematicOutputRecords* records,
-                                   const ExportNotices* notices) : records_(records) {
+                                   const ExportNotices* notices, bool include_component_styles) : records_(records) {
     const auto children = [records](const Record& owner, std::string_view collection, std::string_view kind) {
         return records ? records->children(owner, collection, kind) : schematic_children(owner, collection, kind);
     };
@@ -232,10 +256,16 @@ SchematicKeyPlan::SchematicKeyPlan(const Record& schematic, const SchematicOutpu
         for (const auto& pin : children(part, "Pins", "Pin"))
             reserve(net_keys, pin.get("UnconfirmedNet"));
     }
-    if (schematic.child_count("CacheLib"))
-        for (const auto& slot : schematic_children(schematic.child("CacheLib"), "Slots", "Slot"))
-            for (const auto& definition : slot.children("Definition"))
-                if (definition.child_count("Part")) hierarchy(definition.child("Part"), false);
+    if (schematic.child_count("CacheLib")) {
+        const auto cache = schematic.child("CacheLib");
+        const auto cached_hierarchy = [&](std::string_view collection) {
+            for (const auto& slot : schematic_children(cache, collection, "Slot"))
+                for (const auto& definition : slot.children("Definition"))
+                    if (definition.child_count("Part")) hierarchy(definition.child("Part"), false);
+        };
+        cached_hierarchy("Slots");
+        if (include_component_styles) cached_hierarchy("ComponentStyles");
+    }
     for (const auto& connector : connector_rows) {
         reserve(group_keys, connector.get("GroupRef"));
         reserve(bus_keys, connector.get("UnattachedBus"));

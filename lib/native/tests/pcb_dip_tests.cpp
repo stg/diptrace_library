@@ -1,6 +1,9 @@
 #include "../src/pcb_dip_input.hpp"
 #include "../src/pcb_dip_encoder.hpp"
+#include "../src/pcb_import_dimensions.hpp"
+#include "../src/pcb_import_placement.hpp"
 #include <diptrace/detail/binary_header.hpp>
+#include <diptrace/design_geometry.hpp>
 #include <diptrace/pcb.hpp>
 
 #include <algorithm>
@@ -25,23 +28,30 @@ struct Control {
         suppliers_end, paths_end, titles_end, recent_end;
 };
 
-void write_placement(wire::Writer& out, const auto& text, int revision, bool enabled, bool missing_component = false) {
+struct SecondaryCacheControl {
+    int pad_slots = 2;
+    bool has_pair = false;
+};
+
+void write_placement(wire::Writer& out, const auto& text, int revision, bool enabled, bool missing_component = false,
+                     bool ellipse = false, bool inactive_dimension = false) {
     out.boolean(enabled); out.boolean(true);
     for (const int value : {0, 1, 2, 1, 54, 41, 2}) out.integer(value);
     out.boolean(true);
     for (const int value : {4, 5, 6, 7}) out.integer(value);
     for (double value : {1., 2., 3., 4.}) out.number(value);
     out.boolean(true); out.integer(1); out.boolean(true); out.integer(81);
-    out.number(3.); out.number(4.); out.boolean(false); out.boolean(true);
+    out.number(3.); out.number(4.); out.boolean(false); out.boolean(!ellipse);
     out.integer(1); text(u"Note"); text(u"Controlled"); out.integer(0);
-    out.integer(1); out.integer(2); out.number(.5);
+    out.integer(1); out.integer(2); out.number(ellipse ? 0. : .5);
     out.boolean(true); text(u"Parts"); out.integer(9);
     out.integer(1); out.number(-1.); out.number(-2.);
     for (const bool value : {false, true, false, true}) out.boolean(value);
     for (double value : {100., 200., 10., 20.}) out.number(value);
     out.boolean(false); out.number(30.); out.boolean(true); out.boolean(false);
     out.integer(4); out.integer(1); text(u"Footprint");
-    for (double value : {20., 10., 1.5, 1., .5, .4}) out.number(value);
+    out.number(ellipse ? 72. : 20.); out.number(ellipse ? 100. : 10.);
+    for (double value : {1.5, 1., .5, .4}) out.number(value);
     out.integer(2);
     if (revision > 31) { out.integer(2); out.integer(19); out.integer(81); }
     text(u"Part"); text(u"U1"); text(u"Value"); text(u"U");
@@ -58,21 +68,27 @@ void write_placement(wire::Writer& out, const auto& text, int revision, bool ena
         for (const bool value : {true, true, false, false, true}) out.boolean(value);
         out.number(.2); out.number(.3); out.boolean(true);
     }
-    out.integer(1); out.integer(7);
-    for (double value : {-.25, -.25, .25, .25, 0., 0.}) out.number(value);
+    const double half_extent = ellipse ? .5 : .25;
+    out.integer(1); out.integer(ellipse ? 3 : 7);
+    for (double value : {-half_extent, -half_extent, half_extent, half_extent, 0., 0.}) out.number(value);
     out.boolean(true); out.integer(3); text(u"Silk"); text(u"Vector");
     out.boolean(true); out.integer(5); out.number(1.); out.number(-1.);
-    out.integer(1); out.integer(2); out.number(.3);
+    out.integer(1); out.integer(0); out.number(.3);
     out.integer(1); out.number(9.); out.number(9.);
     out.integer(1); out.boolean(true);
     for (double value : {1., 2., 3., 1.}) out.number(value);
     out.boolean(false);
-    out.integer(1); out.boolean(true); out.boolean(false);
-    for (const int value : {2, 0, 0, 1, 1, -1, 0, 0, 0, 3}) out.integer(value);
-    for (double value : {1., 2., 3., 4., 5., 6., 1.}) out.number(value);
-    out.integer(0); out.boolean(true); text(u"Vector");
-    out.integer(5); out.number(1.); out.number(-1.);
-    out.boolean(true); out.number(0.); out.integer(0); out.integer(0); text(u"Length");
+    out.integer(inactive_dimension ? 2 : 1);
+    for (const bool active : {true, false}) {
+        if (!active && !inactive_dimension) break;
+        out.boolean(active); out.boolean(!active);
+        for (const int value : {2, 0, 0, 1, 1, -1, 0, 0, 0, 3}) out.integer(value);
+        for (double value : {1., 2., 3., 4., 5., 6., 1.}) out.number(value);
+        out.integer(0); out.boolean(true); text(u"Vector");
+        out.integer(5); out.number(1.); out.number(-1.);
+        out.boolean(true); out.number(0.); out.integer(0); out.integer(0);
+        text(active ? u"Length" : u"Inactive length");
+    }
     text(u"housing.step");
     for (double value : {1., 2., 3., 4., 5., 6., 1., 1., 1.}) out.number(value);
     out.boolean(false); out.boolean(true);
@@ -269,12 +285,13 @@ void write_metadata(wire::Writer& out, const auto& text, int revision) {
     }
 }
 
-void write_cached_definition(wire::Writer& out, const auto& text, bool primary, int revision) {
+void write_cached_definition(wire::Writer& out, const auto& text, bool primary, int revision,
+                             int pad_slots, bool has_pair) {
     out.boolean(true); out.integer(0); text(primary ? u"A" : u"B");
     for (const int value : {1, 0, 2, 1}) out.integer(value);
     out.number(10.); out.number(20.); text(u"Template"); text(u"U"); text(u"Value"); out.boolean(false);
-    out.integer(primary ? 1 : 0);
-    if (primary) { out.integer(1); out.integer(3); }
+    out.integer(has_pair ? 1 : 0);
+    if (has_pair) { out.integer(1); out.integer(3); }
     out.integer(1);
     for (int i = 0; i < 4; ++i) out.boolean(false);
     out.integer(2); out.integer(1); out.number(1.); out.number(2.);
@@ -284,8 +301,8 @@ void write_cached_definition(wire::Writer& out, const auto& text, bool primary, 
     out.integer(1); text(u"Package");
     for (const double value : {1., 2., 3., 4.}) out.number(value);
     out.integer(1); out.number(2.); out.number(3.);
-    out.integer(primary ? 5 : 2);
-    for (int i = 0; i < (primary ? 5 : 2); ++i) {
+    out.integer(pad_slots);
+    for (int i = 0; i < pad_slots; ++i) {
         out.boolean(i == 1); out.integer(i == 2 ? -1 : i); out.number(i); out.number(0.);
         text(i == 3 ? u"B" : u"A"); text(u"Pad");
         for (double value : {1., 1.5, .3, 0.}) out.number(value);
@@ -417,7 +434,7 @@ void write_current_text(wire::Writer& out, const auto& text, std::u16string_view
     out.integer(1); text(line);
 }
 
-void write_drawing_extensions(wire::Writer& out, const auto& text) {
+void write_drawing_extensions(wire::Writer& out, const auto& text, int secondary_pad_slots) {
     for (const int slot : {0, 1, 2}) {
         write_current_text(out, text, u"Board text");
         out.boolean(slot == 0); out.number(6.25); out.number(1.5); out.boolean(true);
@@ -432,7 +449,7 @@ void write_drawing_extensions(wire::Writer& out, const auto& text) {
         for (int i = 0; i < 5; ++i) out.integer(0);
         for (int i = 0; i < 6; ++i) out.number(1.);
         out.integer(0); out.integer(0);
-        for (int pad = 0; pad < (primary ? 5 : 2); ++pad) {
+        for (int pad = 0; pad < (primary ? 5 : secondary_pad_slots); ++pad) {
             out.integer(pad == 1 ? 1 : 0);
             for (int i = 0; i < 4; ++i) out.number(.25);
             out.integer(0);
@@ -616,7 +633,8 @@ void write_meanders(wire::Writer& out) {
     out.integer(4); out.number(.5);                     // Discarded separate trace point.
 }
 
-Control board_prefix(int revision, bool missing_component, bool positional_signal, bool early_end, bool malformed_session) {
+Control board_prefix(int revision, bool missing_component, bool positional_signal, bool early_end, bool malformed_session,
+                     bool legacy_ellipse = false, SecondaryCacheControl secondary = {}, bool inactive_dimension = false) {
     wire::Writer out;
     const std::u16string name = revision < 38 ? u"Layer \u20ac" : u"Layer \u03a9";
     const std::u16string linked = u"Assembly.dch";
@@ -681,9 +699,10 @@ Control board_prefix(int revision, bool missing_component, bool positional_signa
         text(uniform ? u"Default" : u"Special"); out.integer(uniform ? 0 : 1);
         for (const bool value : {uniform, !uniform, uniform, true}) out.boolean(value);
         out.integer(2);
+        constexpr std::array<double, 5> inherited_pair{-0.9999, 2., 3., 0., -1.};
         for (const auto base : {0, 30})
             for (int value = 1; value <= 25; ++value)
-                out.number(!uniform && base == 0 && (value == 1 || value == 4 || value == 5) ? -1. : base + value);
+                out.number(!uniform && base == 0 && value <= 5 ? inherited_pair[value - 1] : base + value);
         out.number(uniform ? 0. : 2.); out.number(uniform ? 0. : 6.);
         out.integer(1); out.integer(uniform ? 0 : 1);
         for (const bool value : {true, false, true, uniform}) out.boolean(value);
@@ -701,7 +720,7 @@ Control board_prefix(int revision, bool missing_component, bool positional_signa
     out.boolean(true); out.integer(1); out.number(0.);
     out.integer(2); // Placed-component count.
     const auto initial_end = out.data().size();
-    write_placement(out, text, revision, true, missing_component);
+    write_placement(out, text, revision, true, missing_component, legacy_ellipse, inactive_dimension);
     write_placement(out, text, revision, false);
     const auto placement_end = out.data().size();
     write_electrical(out, text, revision, missing_component);
@@ -731,8 +750,8 @@ Control board_prefix(int revision, bool missing_component, bool positional_signa
     const auto cache_directory_end = out.data().size();
     if (revision >= 39) {
         out.integer(2);
-        write_cached_definition(out, text, true, revision);
-        write_cached_definition(out, text, false, revision);
+        write_cached_definition(out, text, true, revision, 5, true);
+        write_cached_definition(out, text, false, revision, secondary.pad_slots, secondary.has_pair);
         out.integer(0);
         text(u"Switches.eli"); text(u"");
     }
@@ -759,7 +778,7 @@ Control board_prefix(int revision, bool missing_component, bool positional_signa
             for (const auto delta : {0, 20})
                 for (const auto index : {1, 2, 3, 4}) out.number(base + delta + index);
         }
-        for (const auto pad_count : {5, 5, 5, 2})
+        for (const auto pad_count : {5, 5, 5, secondary.pad_slots})
             for (int index = 0; index < pad_count; ++index) {
                 out.integer(index % 3); out.integer(2); out.integer(0); out.integer(1);
             }
@@ -778,7 +797,7 @@ Control board_prefix(int revision, bool missing_component, bool positional_signa
         write_placed_extensions(out, text, false);
     }
     const auto placements_extended_end = out.data().size();
-    if (revision >= 47) write_drawing_extensions(out, text);
+    if (revision >= 47) write_drawing_extensions(out, text, secondary.pad_slots);
     const auto drawings_end = out.data().size();
     if (revision >= 48) for (const int angle : {1, 3, 2, 1, 3, 2}) out.integer(angle);
     const auto rotations_end = out.data().size();
@@ -812,7 +831,8 @@ Control board_prefix(int revision, bool missing_component, bool positional_signa
 void check_placement_frame_grid() {
     const auto control = board_prefix(62, false, false, false, false);
     const auto document = pcb::read_dip(std::span<const std::uint8_t>{control.bytes}.first(control.recent_end));
-    auto component = document.root().child("Board").child("Components").child("Component");
+    const auto board = document.root().child("Board");
+    auto component = board.child("Components").child("Component");
     component.update({{"X", 0.}, {"Y", 0.}});
     auto pattern = component.child("Pattern");
     pattern.update({{"OriginX", 0.}, {"OriginY", 0.}});
@@ -827,16 +847,384 @@ void check_placement_frame_grid() {
 
     const Diagnostics diagnostics{};
     const detail::ExportNotices notices{diagnostics, "dip"};
-    const auto first = detail::pcb_placement_output(component, true, notices);
+    const auto first = detail::pcb_placement_output(component, board, true, notices);
     require(first.shift.x == 0. && first.shift.y == 0. && wire::number_ticks(first.dimensions.x) == 2'012'001,
         "DIP placement width describes receiving pad geometry when endpoints round in opposite directions");
     require(left.number("X") == -100.999951 && right.number("X") == 100.000051,
         "calculating binary dimensions does not change the editable pad positions");
     left.set("X", -101.);
     right.set("X", 100.0001);
-    const auto second = detail::pcb_placement_output(component, true, notices);
+    const auto second = detail::pcb_placement_output(component, board, true, notices);
     require(wire::number_ticks(second.dimensions.x) == wire::number_ticks(first.dimensions.x),
         "the compatibility width stays fixed after pad coordinates reach the binary grid");
+}
+
+void check_placed_pad_inheritance() {
+    auto document = pcb::new_document();
+    auto components = document.root().child("Board").child("Components");
+    for (const auto standalone : {true, false}) {
+        auto component = components.add("Component", pcb::new_component(u"Pad control", standalone ? u"P1" : u"U1"));
+        component.set("X", standalone ? 0. : 20.);
+        auto pattern = component.child("Pattern");
+        pattern.update({{"Type", std::int64_t{standalone ? 14 : 0}}, {"PadShape", std::int64_t{0}}, {"SurfacePad", false},
+            {"PadWidth", 3.}, {"PadHeight", 3.}, {"PadHole", 1.}, {"PadHoleH", 1.}});
+        auto pads = pattern.child("Pads");
+        auto overridden = pads.add("Pad", pcb::new_pad(u"1"));
+        overridden.update({{"Standard", true}, {"PadShape_New", std::int64_t{0}}, {"SurfacePad", false},
+            {"PadWidth_New", 5.}, {"PadHeight_New", 3.}, {"PadHole", 1.}, {"PadHoleH", 1.}});
+        if (standalone) continue;
+        auto matching = pads.add("Pad", pcb::new_pad(u"2", u"", 6., 0.));
+        matching.update({{"Standard", true}, {"PadShape_New", std::int64_t{0}}, {"SurfacePad", false},
+            {"PadWidth_New", 3.}, {"PadHeight_New", 3.}, {"PadHole", 1.}, {"PadHoleH", 1.}});
+        auto independent = pads.add("Pad", pcb::new_pad(u"3", u"", 12., 0.));
+        independent.update({{"Standard", false}, {"PadShape_New", std::int64_t{0}}, {"SurfacePad", false},
+            {"PadWidth_New", 3.}, {"PadHeight_New", 3.}, {"PadHole", 1.}, {"PadHoleH", 1.}});
+    }
+    for (const auto version : {54, 62}) {
+        ConversionReport report;
+        const pcb::DipInputContext input{.diagnostics = Diagnostics{&report}};
+        const pcb::DipOutputContext output{.version = version};
+        const auto stored = pcb::read_dip(pcb::write_dip(document, output), input);
+        const auto placed = stored.root().child("Board").child("Components").children("Component");
+        for (const auto& owner : placed) {
+            const auto pads = owner.child("Pattern").child("Pads").children("Pad");
+            require(!pads[0].boolean("Standard") && pads[0].number("PadWidth_New") == 5.,
+                "a DIP pad with independent width becomes custom without changing its copper");
+            if (pads.size() == 3)
+                require(pads[1].boolean("Standard") && !pads[2].boolean("Standard"),
+                    "matching inherited and explicitly independent DIP pads retain their choices");
+        }
+        require(std::ranges::any_of(report.notices, [](const auto& n) {
+            return n.rule == "pad-default-status" && n.severity == Severity::info && n.operation == Operation::import_;
+        }), "DIP import reports corrected pad-default membership");
+        report.clear();
+        const auto saved = pcb::write_dip(stored, output);
+        require(pcb::write_dip(pcb::read_dip(saved, input), output) == saved
+            && std::ranges::none_of(report.notices, [](const auto& n) { return n.rule == "pad-default-status"; }),
+            "corrected DIP membership stays fixed on a second save");
+    }
+}
+
+void check_footprint_compatibility_points_follow_saved_grid() {
+    auto document = pcb::new_document();
+    auto component = document.root().child("Board").child("Components").add("Component",
+        pcb::new_component(u"Connector", u"J1"));
+    component.update({{"X", 20.}, {"Y", 10.}, {"RefDes_SilkShow", std::int64_t{2}}, {"RefDes_AssyShow", std::int64_t{2}}});
+    auto pattern = component.child("Pattern");
+    auto pad = pattern.child("Pads").add("Pad", pcb::new_pad(u"1"));
+    pad.update({{"PadWidth_New", .5}, {"PadHeight_New", .5}});
+    auto drawing = pattern.child("Shapes").add("Shape", pcb::new_pattern_drawing(1));
+    drawing.set("Width", .01);
+    auto points = drawing.child("Points_New");
+    (void)points.add("pt", {"Point", {{"X", .0123}, {"Y", .0222}}, {}});
+    (void)points.add("pt", {"Point", {{"X", .125}, {"Y", .0997}}, {}});
+    const auto drawing_points = [](const Document& board) {
+        return board.root().child("Board").child("Components").child("Component").child("Pattern")
+            .child("Shapes").child("Shape").child("Points_New");
+    };
+    for (const int version : {54, 62}) {
+        const pcb::DipOutputContext context{.version = version};
+        auto source = pcb::read_dip(pcb::write_dip(document, context));
+        source = pcb::read_dip(pcb::write_dip(source, context));
+        auto authored = drawing_points(source);
+        authored.child("pt").update({{"X", .012345}, {"Y", .022222}});
+        authored.child("pt", 1).update({{"X", .12501}, {"Y", .09973}});
+        const auto first = pcb::write_dip(source, context);
+        const auto reopened = pcb::read_dip(first);
+        const auto saved = drawing_points(reopened);
+        require(authored.child("pt").number("X") == .012345 && saved.child("pt").number("X") == .0123
+            && saved.child("pt").number("Y") == .0222 && saved.child("pt", 1).number("Y") == .0997,
+            "DIP writes the full drawing on its grid without changing the source");
+        require(pcb::write_dip(reopened, context) == first,
+            "DIP compatibility coordinates derive from the same saved drawing on the first write");
+    }
+}
+
+void check_grid_placement_with_rounded_pad_settings() {
+    auto document = pcb::new_document();
+    const auto board = document.root().child("Board");
+    auto component = board.child("Components").add("Component", pcb::new_component(u"Connector", u"J1"));
+    component.update({{"X", 0.}, {"Y", -121.05}, {"RefDes_SilkAlign", std::int64_t{8}}, {"RefDes_SilkY", 33.06}});
+    auto pattern = component.child("Pattern");
+    pattern.set("OriginY", 18.75);
+    auto pads = pattern.child("Pads");
+    auto left = pads.add("Pad", pcb::new_pad(u"1"));
+    left.update({{"X", -16.44}, {"Y", 23.01}, {"PadShape_New", std::int64_t{2}},
+        {"PadAngle", std::numbers::pi_v<double> - .00001}, {"PadWidth_New", .23456}, {"PadHeight_New", .3}});
+    auto right = pads.add("Pad", pcb::new_pad(u"2"));
+    right.update({{"X", 16.44}, {"Y", 14.49}, {"PadWidth_New", .2}, {"PadHeight_New", .3}});
+
+    ConversionReport report;
+    Diagnostics diagnostics{&report};
+    for (auto format : {Format::dip, Format::asc}) {
+        const detail::ExportNotices notices{diagnostics, format == Format::dip ? "dip" : "asc"};
+        const auto placement = detail::pcb_placement_output(component, board, true, notices, format);
+        require(placement.shift.x == 0. && placement.shift.y == 0.,
+            "rounding pad settings alone keeps the footprint frame");
+    }
+
+    auto saved = pcb::read_dip(pcb::write_dip(document, {.diagnostics = diagnostics}));
+    for (int cycle = 0; cycle < 3; ++cycle) {
+        const auto current = saved.root().child("Board").child("Components").child("Component");
+        const auto footprint = current.child("Pattern");
+        const auto pad = footprint.child("Pads").child("Pad");
+        require(current.number("Y") == -121.05 && current.number("RefDes_SilkY") == 33.06
+            && footprint.number("OriginY") == 18.75 && pad.number("Y") == 23.01,
+            "the placement, marking, footprint origin and pad anchor keep their saved coordinates");
+        require(pad.number("PadAngle") == 3.1416 && pad.number("PadWidth_New") == .2346,
+            "pad angles and sizes still use binary storage precision");
+        saved = pcb::read_dip(pcb::write_dip(saved));
+    }
+}
+
+void check_placement_on_equivalent_binary_grid() {
+    const auto document = pcb::new_document();
+    auto components = document.root().child("Board").child("Components");
+    auto part = components.add("Component", pcb::new_component(u"Connector", u"J1"));
+    part.update({{"X", 20.}, {"Y", 10.}, {"Angle", std::numbers::pi_v<double>}});
+    auto pattern = part.child("Pattern");
+    pattern.set("OriginX", .2625);
+    auto pad = pattern.child("Pads").add("Pad", pcb::new_pad(u"1"));
+    pad.update({{"X", 2.00003}, {"PadWidth_New", 1.}, {"PadHeight_New", 2.}});
+    const auto saved = pcb::read_dip(pcb::write_dip(document));
+    const auto reopened = saved.root().child("Board").child("Components").child("Component");
+    const auto physical = reopened.child("Pattern");
+    require(reopened.number("X") == 20. && physical.number("OriginX") == .2625,
+        "equivalent storage grids keep the original footprint frame");
+    require(physical.child("Pads").child("Pad").number("X") == 2.,
+        "keeping the footprint frame still projects anchors to the binary grid");
+
+    pattern.set("OriginX", .262500000003);
+    const auto recentered = pcb::read_dip(pcb::write_dip(document));
+    const auto stable = recentered.root().child("Board").child("Components").child("Component");
+    require(stable.number("X") == 20. && stable.child("Pattern").number("OriginX") == .2625,
+        "the same translated ticks keep a frame with an off-grid XML origin");
+    require(stable.child("Pattern").child("Pads").child("Pad").number("X") == 2.,
+        "an equivalent shifted grid gives the same saved pad anchor");
+
+    constexpr double inset = .262497;
+    part.set("X", 20. + inset);
+    pattern.set("OriginX", inset);
+    pad.set("X", 2. + inset);
+    const auto near_grid = pcb::read_dip(pcb::write_dip(document));
+    const auto retained = near_grid.root().child("Board").child("Components").child("Component");
+    require(retained.number("X") == 20.2625 && retained.child("Pattern").number("OriginX") == .2625,
+        "equivalent rounded coordinates away from a midpoint retain the original frame");
+
+    part.set("X", 20.);
+    pattern.set("OriginX", .26252);
+    pad.set("X", 2.00006);
+    const auto different = pcb::read_dip(pcb::write_dip(document));
+    const auto shifted = different.root().child("Board").child("Components").child("Component");
+    require(shifted.number("X") == 19.7375 && shifted.child("Pattern").number("OriginX") == 0.,
+        "a shift that changes a stored tick still uses the selected frame");
+}
+
+void check_half_tick_placement_frame() {
+    constexpr double origin = 1.905050000000001;
+    constexpr double board_x = 12., board_y = 56.73;
+    for (const bool rotated : {false, true}) {
+        const auto document = pcb::new_document();
+        auto components = document.root().child("Board").child("Components");
+        auto part = components.add("Component", pcb::new_component(u"Connector", u"J1"));
+        part.set("Angle", rotated ? std::numbers::pi_v<double> / 2. : 0.);
+        auto pattern = part.child("Pattern");
+        pattern.set("OriginY", origin);
+        auto pads = pattern.child("Pads");
+        auto first = pads.add("Pad", pcb::new_pad(u"1"));
+        auto second = pads.add("Pad", pcb::new_pad(u"2"));
+        first.update({{"Y", .4203 + origin}, {"PadWidth_New", .6}, {"PadHeight_New", .6}});
+        second.update({{"Y", -4.3422 + origin}, {"PadWidth_New", .6}, {"PadHeight_New", .6}});
+
+        const auto board_axis = rotated ? board_x : board_y;
+        const auto text_axis = board_axis - origin;
+        for (const double nearby : {std::nextafter(text_axis, 0.), text_axis, std::nextafter(text_axis, board_axis)}) {
+            part.update({{"X", rotated ? nearby : board_x}, {"Y", rotated ? board_y : nearby}});
+            const auto payload = pcb::write_dip(document);
+            const auto saved = pcb::read_dip(payload);
+            const auto placement = saved.root().child("Board").child("Components").child("Component");
+            const auto footprint = placement.child("Pattern");
+            require(placement.number("X") == board_x && placement.number("Y") == board_y
+                && footprint.number("OriginY") == 0.,
+                "neighboring text half ticks recover the same binary placement frame");
+            require(footprint.child("Pads").child("Pad").number("Y") == .4203
+                && footprint.child("Pads").child("Pad", 1).number("Y") == -4.3422,
+                "the recovered frame preserves both pad anchors");
+            const auto rewritten = pcb::read_dip(pcb::write_dip(saved));
+            const auto again = rewritten.root().child("Board").child("Components").child("Component");
+            require(again.number("X") == board_x && again.number("Y") == board_y
+                && again.child("Pattern").number("OriginY") == 0.,
+                "the recovered frame is stable on DIP reopen");
+        }
+    }
+}
+
+void check_automatic_caption_after_explicit_angle() {
+    constexpr auto turn = 2. * std::numbers::pi;
+    constexpr std::array angles{-.7954, -.7953, 0., .7953, .7954, std::numbers::pi, turn - .4, turn + 1.2};
+    constexpr std::array side_edge{true, false, false, false, true, true, false, true};
+    auto design = pcb::new_document();
+    auto placements = design.root().child("Board").child("Components");
+    for (std::size_t i = 0; i < angles.size(); ++i) {
+        const std::u16string name{u'J', static_cast<char16_t>(u'1' + i)};
+        auto part = placements.add("Component", pcb::new_component(u"Connector", name));
+        part.update({{"X", 30. * static_cast<double>(i)}, {"Value", u"10k"},
+            {"RefDes_SilkShow", std::int64_t{2}}, {"RefDes_AssyShow", std::int64_t{2}},
+            {"Name_SilkShow", std::int64_t{1}}, {"Name_SilkAlign", std::int64_t{8}},
+            {"Name_SilkX", -2.4}, {"Name_SilkY", 5.25}, {"Name_SilkAngle", angles[i]},
+            {"Value_SilkShow", std::int64_t{1}}});
+        auto pads = part.child("Pattern").child("Pads");
+        auto left = pads.add("Pad", pcb::new_pad(u"1"));
+        left.update({{"X", -8.}, {"PadWidth_New", 2.}, {"PadHeight_New", 2.}, {"SurfacePad", true}});
+        auto right = pads.add("Pad", pcb::new_pad(u"2"));
+        right.update({{"X", 8.}, {"PadWidth_New", 2.}, {"PadHeight_New", 2.}, {"SurfacePad", true}});
+    }
+    const auto check = [&](const Document& saved, double printed_quarter) {
+        const auto parts = saved.root().child("Board").child("Components");
+        for (std::size_t i = 0; i < angles.size(); ++i) {
+            const auto part = parts.child("Component", i);
+            const auto value = part.child("Pattern").child("Shapes").child("Shape", 1);
+            const auto anchor = value.child("Points_New").child("pt");
+            require(value.integer("TextShow") == 3 && value.boolean("MarkingGenerated"),
+                "the saved caption still selects the automatic value");
+            require(anchor.number("X") == (side_edge[i] ? 9. : 0.)
+                && anchor.number("Y") == (side_edge[i] ? 0. : -1.)
+                && value.number("TextAngle") == (side_edge[i] ? -printed_quarter : 0.),
+                "the directed explicit angle selects the second caption's saved edge");
+        }
+    };
+    for (auto version : {54, 62}) check(pcb::read_dip(pcb::write_dip(design, {.version = version})), 1.5708);
+    check(pcb::read_asc(pcb::write_asc(design)), 1.5708);
+}
+
+void check_board_aligned_marking_axes() {
+    constexpr auto quarter = std::numbers::pi / 2.;
+    for (const bool rotate : {false, true}) {
+        auto design = pcb::new_document();
+        auto board = design.root().child("Board");
+        board.set("CompRotate", rotate);
+        auto part = board.child("Components").add("Component", pcb::new_component(u"Connector", u"J1"));
+        part.update({{"Angle", quarter}, {"Value", u"10k"}, {"RefDes_SilkShow", std::int64_t{1}},
+            {"RefDes_SilkAlign", std::int64_t{8}}, {"RefDes_SilkX", -2.825}, {"RefDes_SilkY", 5.05},
+            {"Value_SilkShow", std::int64_t{1}}, {"Value_SilkAlign", std::int64_t{2}}});
+        auto pads = part.child("Pattern").child("Pads");
+        for (const auto [number, x] : {std::pair{u"1", -8.}, std::pair{u"2", 8.}}) {
+            auto pad = pads.add("Pad", pcb::new_pad(number));
+            pad.update({{"X", x}, {"PadWidth_New", 2.}, {"PadHeight_New", 2.}, {"SurfacePad", true}});
+        }
+        const auto check = [&](const Document& saved, double tolerance, bool stores_setting = true) {
+            const auto result = saved.root().child("Board");
+            const auto placed = result.child("Components").child("Component");
+            const auto drawings = placed.child("Pattern").child("Shapes");
+            require(result.has("CompRotate") == stores_setting
+                && (!stores_setting || result.boolean("CompRotate") == rotate) && placed.number("RefDes_SilkX") == -2.825
+                && placed.number("RefDes_SilkY") == 5.05, "the board marking setting and explicit coordinates survive");
+            for (std::size_t i = 0; i < 2; ++i) {
+                const auto shape = drawings.child("Shape", i);
+                const auto anchor = shape.child("Points_New").child("pt");
+                const auto x = i == 0 ? (rotate ? -2.825 : -5.05) : (rotate ? 0. : 9.);
+                const auto y = i == 0 ? (rotate ? 5.05 : -2.825) : (rotate ? -1. : 0.);
+                require(shape.integer("TextShow") == (i == 0 ? 2 : 3) && shape.boolean("MarkingGenerated")
+                    && std::abs(anchor.number("X") - x) <= tolerance && std::abs(anchor.number("Y") - y) <= tolerance
+                    && std::abs(shape.number("TextAngle") - (rotate ? 0. : -quarter)) <= tolerance,
+                    "explicit reference and automatic value captions use the board's selected axes");
+            }
+        };
+        const auto from_xml = pcb::read_dipxml(pcb::write_dipxml(design));
+        for (auto version : {54, 62}) {
+            const auto first = pcb::write_dip(from_xml, {.version = version});
+            const auto saved = pcb::read_dip(first);
+            check(saved, .0001);
+            require(pcb::write_dip(saved, {.version = version}) == first, "marking axes are stable on DIP reopen");
+        }
+        const auto saved_ascii = pcb::read_asc(pcb::write_asc(from_xml));
+        check(saved_ascii, .0003);
+        check(pcb::read_asc(pcb::write_asc(saved_ascii)), .0003);
+        if (!rotate) {
+            board.remove("CompRotate");
+            const auto omitted = pcb::read_asc(pcb::write_asc(design));
+            check(omitted, .0003, false);
+            check(pcb::read_asc(pcb::write_asc(omitted)), .0003, false);
+            check(pcb::read_dip(pcb::write_dip(omitted)), .0003);
+            const auto projected = pcb::read_dipxml(pcb::write_dipxml(omitted));
+            require(!projected.root().child("Board").boolean("CompRotate"), "DIPXML writes the board-aligned default");
+            check(pcb::read_dip(pcb::write_dip(projected)), .0003);
+        }
+    }
+
+    auto design = pcb::new_document();
+    auto board = design.root().child("Board");
+    board.set("CompRotate", false);
+    auto part = board.child("Components").add("Component", pcb::new_component(u"Connector", u"J1"));
+    part.update({{"X", 13.123455}, {"Angle", .4}, {"Name_SilkShow", std::int64_t{1}},
+                 {"Name_SilkAlign", std::int64_t{8}}, {"Name_SilkX", 5.}, {"Name_SilkY", -2.}});
+    auto pads = part.child("Pattern").child("Pads");
+    for (const auto [number, x] : {std::pair{u"1", 3.}, std::pair{u"2", 9.}}) {
+        auto pad = pads.add("Pad", pcb::new_pad(number));
+        pad.update({{"X", x}, {"PadWidth_New", 2.}, {"PadHeight_New", 2.}, {"SurfacePad", true}});
+    }
+    for (auto version : {54, 62}) {
+        const auto saved = pcb::read_dip(pcb::write_dip(design, {.version = version}));
+        const auto placed = saved.root().child("Board").child("Components").child("Component");
+        const auto footprint = placed.child("Pattern").child("Pads");
+        require(footprint.child("Pad").number("X") == -3. && footprint.child("Pad", 1).number("X") == 3.,
+            "DIP writes a centered footprint for a board-aligned fixed marking");
+        require(std::abs(placed.number("X") + placed.number("Name_SilkX") - 18.123455) <= .0001
+            && std::abs(placed.number("Y") + placed.number("Name_SilkY") + 2.) <= .0001,
+            "centering the DIP footprint retains the board-space marking anchor");
+    }
+}
+
+void check_binary_placement_cardinals() {
+    constexpr auto quarter = std::numbers::pi_v<double> / 2.;
+    constexpr auto degrees = std::numbers::pi_v<double> / 180.;
+    const auto document = pcb::new_document();
+    auto placements = document.root().child("Board").child("Components");
+    constexpr std::array saved{1.5708, 1.5709, -3.1416, 4.7124, 6.2832, 1.5707, 15.708, .7505, -.7505};
+    constexpr std::array expected{quarter, 1.5709, -2.*quarter, 3.*quarter, 4.*quarter, 1.5707, 15.708,
+        43.*degrees, -43.*degrees};
+    for (std::size_t index = 0; index < saved.size(); ++index) {
+        const std::u16string refdes{u'J', static_cast<char16_t>(u'1' + index)};
+        auto component = placements.add("Component", pcb::new_component(u"Connector", refdes));
+        component.update({{"X", .00002}, {"Y", 0.}, {"Angle", saved[index]}, {"RefDes_SilkAngle", saved[index]}});
+        auto pattern = component.child("Pattern");
+        pattern.set("OriginX", 30.);
+        auto pad = pattern.child("Pads").add("Pad", pcb::new_pad(u"1"));
+        pad.update({{"PadWidth_New", 1.}, {"PadHeight_New", 2.}, {"PadAngle", 3.1416}});
+    }
+    for (int version : {54, 62}) {
+        const auto data = pcb::write_dip(document, {.version = version});
+        const auto restored = pcb::read_dip(data);
+        const auto saved_components = restored.root().child("Board").child("Components");
+        for (std::size_t index = 0; index < saved.size(); ++index) {
+            const auto part = saved_components.child("Component", index);
+            require(part.number("Angle") == expected[index] && part.number("RefDes_SilkAngle") == expected[index],
+                "DIP restores whole-degree placement and marking angles inside the observed range");
+            require(wire::number_ticks(part.number("Angle")) == wire::number_ticks(saved[index]),
+                "the reconstructed angle maps to its saved tick");
+            require(part.child("Pattern").child("Pads").child("Pad").number("PadAngle") == 3.1416,
+                "placement reconstruction leaves the pad's independent angle at its stored precision");
+        }
+        require(saved_components.child("Component").number("X") == -.0001
+            && saved_components.child("Component").number("Y") == -30.,
+            "binary frame compensation fixes the pivot at its position in the authored frame");
+        const auto settled = pcb::write_dip(restored, {.version = version});
+        require(pcb::write_dip(pcb::read_dip(settled), {.version = version}) == settled,
+            "the binary placement encoding is stable on later saves");
+        auto mixed = pcb::read_dip(settled);
+        for (int cycle = 0; cycle < 3; ++cycle) {
+            const auto ascii = pcb::read_asc(pcb::write_asc(mixed));
+            require(ascii.root().child("Board").child("Components").child("Component").number("Angle") == saved.front(),
+                "ASC retains the continuous angle of its four-decimal token");
+            mixed = pcb::read_dip(pcb::write_dip(ascii, {.version = version}));
+            const auto part = mixed.root().child("Board").child("Components").child("Component");
+            require(part.number("X") == -.0001 && part.number("Y") == -30.,
+                "alternating ASC and DIP does not move the saved pivot");
+        }
+    }
+    const auto reopened = pcb::read_dipxml(pcb::write_dipxml(document));
+    require(reopened.root().child("Board").child("Components").child("Component").number("Angle") == saved.front(),
+        "DIPXML retains a continuous authored angle equal to a binary grid value");
 }
 
 void check_output_sections() {
@@ -849,6 +1237,7 @@ void check_output_sections() {
     auto special = classes.child("NetClass", 1);
     auto edited = board;
     edited.set("DefaultClass", special);
+    edited.set("CompRotate", true);
     const auto properties = special.child("LayProperties");
     const auto top_width = properties.child("LayProperty").number("Width");
     auto bottom = properties.child("LayProperty", 1);
@@ -859,6 +1248,7 @@ void check_output_sections() {
     auto component = board.child("Components").child("Component");
     component.set("X", 100.000125);
     auto registry = board.child("Userfields_Global");
+    const auto saved_registry = registry.children("UserField");
     auto category = registry.child("UserField");
     category.set("Name", u"Assembly Code");
     category.update({{"SilkShow", std::int64_t{2}}, {"AssyShow", std::int64_t{2}}});
@@ -959,7 +1349,7 @@ void check_output_sections() {
             "saved check selectors use placed pad boundary offsets");
         reopened.placement_metadata(placements, copper);
         const auto directory = reopened.begin_cache(head);
-        const auto cache_definitions = reopened.cache_definitions(directory);
+        auto cache_definitions = reopened.cache_definitions(directory);
         require(cache_definitions.front().pads.size() == 5 && !cache_definitions.front().pads[2]
             && cache_definitions.front().pads[3], "DIP reserves the unavailable pin's key ahead of the live pad");
         auto routing = reopened.initial_pairs(head, settings, nets);
@@ -989,7 +1379,9 @@ void check_output_sections() {
         reopened.normalize_traces(nets, routing, {});
         reopened.bind_differential_routes(head, placements, nets, routing, {});
         reopened.bind_trace_endpoints(placements, nets, routing);
-        reopened.bind_dimensions(head, layout, placements, nets, copper, dimensions, cache_definitions);
+        detail::PcbDimensionImport dimension_import;
+        reopened.bind_footprint_dimensions(placements, cache_definitions, dimension_import);
+        reopened.bind_board_dimensions(head, layout, placements, nets, copper, dimensions, dimension_import);
         reopened.bind_design_checks(head, layout, placements, nets, copper, routing, lengths, settings);
         reopened.bind_route_groups(layout, nets, routing);
         const auto partial = reopened.rows().finish();
@@ -1147,7 +1539,7 @@ void check_output_sections() {
             && placed.number("MarkingFontSize") == (revision >= 61 ? 5.125 : 5.)
             && projected_table.number("DefFontSize") == 6.5 - (revision >= 61 ? 0. : .5)
             && cached_pin.number("NameFontSize") == (revision >= 61 ? 6.375 : 6.)
-            && std::get<bool>(cached_pin.get("NameFontMono", false)) == (revision >= 61)
+            && cached_pin.has("NameFontMono") && cached_pin.boolean("NameFontMono") == (revision >= 61)
             && std::get<bool>(net.get("AllowLoops", false)) == (revision >= 62),
             "DIP late revisions gate panel gaps, net keys, shield groups, pictures, fonts and loop choices");
         const auto reported = [&](std::string_view rule) {
@@ -1189,7 +1581,7 @@ void check_output_sections() {
     require(primary.ordinal() == 0 && bottom.ordinal() == 0 && board.target("DefaultClass") == special
         && original_pad.number("X") == 11. && component.number("X") == 100.000125 && unavailable.boolean("Poured")
         && pin_definition.ordinal() == 1 && source_slot.target("PinDefinition") == pin_definition
-        && unnamed.text("Name") == u"  " && registry.child_count("UserField") == 1
+        && unnamed.text("Name") == u"  " && registry.children("UserField") == saved_registry
         && component.child("Pattern").child("Shapes").child_count("Shape") == 1,
         "DIP projection leaves the edited board unchanged");
     missing_width.set("DisableBottomPaste", std::int64_t{2});
@@ -1312,7 +1704,7 @@ void read_control(int revision, bool missing_component = false, bool positional_
     ConversionReport report;
     const auto directory = input.begin_cache(head, Diagnostics{&report});
     require(input.cursor().position() == control.cache_directory_end, "exact cache directory boundary");
-    const auto definitions = input.cache_definitions(directory);
+    auto definitions = input.cache_definitions(directory);
     require(input.cursor().position() == control.cache_end, "exact cache definition boundary");
     if (revision >= 39) {
         require(directory.slots && directory.saved_slots == 2 && directory.active_keys == std::vector<std::int64_t>{0, 44}
@@ -1401,7 +1793,9 @@ void read_control(int revision, bool missing_component = false, bool positional_
     input.require_end();
     require(nets.front().saved_members.empty() && nets.front().traces.front().ends[1].kind == -1,
         "membership binding consumes saved selectors and frees a missing endpoint");
-    input.bind_dimensions(head, layout, placements, nets, pours, dimensions, definitions);
+    detail::PcbDimensionImport dimension_import;
+    input.bind_footprint_dimensions(placements, definitions, dimension_import);
+    input.bind_board_dimensions(head, layout, placements, nets, pours, dimensions, dimension_import);
     ConversionReport check_report;
     input.bind_design_checks(head, layout, placements, nets, pours, pair_routing, length_scopes, settings,
         Diagnostics{&check_report});
@@ -1569,10 +1963,11 @@ void read_control(int revision, bool missing_component = false, bool positional_
     if (revision < 47) require(drawing.child("Points_New").child("pt").number("X") == 2.5
         && drawing.child("Points_New").child("pt").number("Y") == 5.
         && drawing.child("TextLine").child("pt").text("Text") == u"Silk"
+        && drawing.get("MarkingGenerated") == Value{false}
         && board.integer("Name_Global_SilkShow") == 1 && board.integer("Name_Global_SilkAlign") == 4
         && board.integer("Pattern_Global_SilkShow") == 1 && board.integer("Pattern_Global_SilkAlign") == 7
         && board.integer("RefDes_Global_SilkShow") == 2 && board.integer("Name_Global_AssyShow") == 2,
-        "legacy mirrored text and global caption categories become current named settings");
+        "legacy explicit mirrored text and global caption categories become current named settings");
     else {
         const auto registry = board.child("Userfields_Global");
         auto field = registry.child("UserField");
@@ -1821,11 +2216,27 @@ void read_control(int revision, bool missing_component = false, bool positional_
         } catch (const ReferenceError&) {}
         require(listed_assignment.target("Pad") == listed && directly_assigned.target("DirectNet") == net
             && net.target("Class") == special, "length bindings protect the pad and class authorities");
-    } else require(stack.child_count("LayerStackItem") == 5 && board.text("LayerStackName") == u"2 Layers Default Stackup"
-        && stack.child("LayerStackItem", 1).target("Layer") == layer && !board.child_count("MainLengthRule"),
-        "older boards get the current default material stack");
+    } else {
+        require(stack.child_count("LayerStackItem") == 5 && board.text("LayerStackName") == u"2 Layers Default Stackup"
+            && stack.child("LayerStackItem", 1).target("Layer") == layer
+            && !display.boolean("StackLength") && !display.boolean("SignalDelayLength")
+            && pad.number("SignalDelay") == 0. && !net.boolean("Highlighted"),
+            "older boards get the current default material stack and length display settings");
+        const auto working = board.child("MainLengthRule");
+        require(working.text("Name").empty() && working.number("FixedLength") == -1. && working.number("Delta") == 7.62
+            && !working.target("Class") && working.child("Rules").child_count("Rule") == 0
+            && board.child("LengthRules").child_count("LengthRule") == 0,
+            "older boards start with the empty working length rule");
+    }
+    if (revision < 40) require(board.child("DifferentialPairs").child_count("DifferentialPair") == 0
+        && board.child("RemovedDifferentialPairs").child_count("RemovedDifferentialPair") == 0,
+        "older boards start with empty differential pair tables");
+    if (revision < 47) require(display.boolean("ShowCompFiducials") && placed.integer("ShowFiducial") == 0,
+        "older placements inherit the board's default fiducial visibility");
+    if (revision < 53) require(!board.child("Panel").boolean("PanelizeSingle"), "older boards leave single-board panelization off");
     if (revision >= 44) require(net.number("MeanderGap") == 4. && point.integer("Meander") == 3
         && point.number("MeanderAngle") == .125, "saved meander geometry settings");
+    else require(net.number("MeanderGap") == -1., "older nets use the default meander gap setting");
     auto listed_pad = listed;
     try {
         listed_pad.set("DirectNet", net);
@@ -1846,15 +2257,15 @@ void read_control(int revision, bool missing_component = false, bool positional_
         "layer rule and symmetric clearance details");
     const auto differential = special.child("LayProperties").child("LayProperty");
     auto routing = display.child("Routing");
-    require(routing.number("TraceWidth") == .75 && routing.number("TraceClearance") == .9
-        && uniform.number("Width") == .75 && differential.number("Width") == .75
+    require(routing.number("TraceWidth") == 1. && routing.number("TraceClearance") == 4.
+        && uniform.number("Width") == 1. && differential.number("Width") == .75
         && differential.number("Clearance") == .9 && differential.number("DifClearance") == .9,
         "routing values modernize the class and differential inheritance");
     try {
         routing.update({{"TraceWidth", .8}, {"Router", u"invalid"}});
         throw std::runtime_error("invalid combined routing edit accepted");
     } catch (const std::invalid_argument&) {}
-    require(routing.number("TraceWidth") == .75 && uniform.number("Width") == .75, "routing alias edits are atomic");
+    require(routing.number("TraceWidth") == 1. && uniform.number("Width") == 1., "routing alias edits are atomic");
     routing.set("TraceWidth", .8);
     require(uniform.number("Width") == .8 && routing.number("TraceWidth") == .8, "routing projection is writable");
     board.set("DefaultClass", special);
@@ -1888,14 +2299,25 @@ void read_control(int revision, bool missing_component = false, bool positional_
         require(std::ranges::any_of(check_report.notices, [](const auto& notice) {
             return notice.rule == "paused-design-error-targets" && notice.severity == Severity::info;
         }), "paused route selectors are expected unavailable data");
-    } else require(board.child("DesignErrors").child_count() == 0, "older boards have no recorded DRC results");
+    } else require(board.child("DesignErrors").child_count() == 0
+        && check.get("RealTimeMode") == Value{std::int64_t{0}} && check.get("DRCDone") == Value{false},
+        "older boards initialize the current DRC check state without result records");
     require(net.child("Traces").child("Trace").target("Group") == group,
         "saved route group binds to its current board group identity");
-    if ((revision == 37 || revision == 39) && !missing_component && !positional_signal) {
+    if ((revision == 37 || revision == 38 || revision == 39) && !missing_component && !positional_signal) {
         const auto bytes = std::span<const std::uint8_t>{control.bytes}.first(control.recent_end);
         ConversionReport report;
         const auto design = pcb::read_dip(bytes, {.diagnostics = Diagnostics{&report}});
         const auto legacy = design.root().child("Board").child("Components").child("Component");
+        const auto local = legacy.child("Pattern");
+        const auto bounds = geometry::pattern_bounds(local);
+        require(bounds && local.number("Width") == bounds->width() && local.number("Height") == bounds->height()
+            && (local.number("Width") != 10. || local.number("Height") != 20.),
+            "legacy placed selection dimensions measure the reconstructed body after decoding the saved box");
+        require(legacy.has("CustomMarkingFont") && !legacy.boolean("CustomMarkingFont")
+            && legacy.number("MarkingFontSize") == 5. && !legacy.boolean("MarkingFontAll")
+            && legacy.integer("Datasheet_AssyShow") == 0 && legacy.number("Datasheet_AssyAngle") == 0.,
+            "legacy components load current caption defaults before export");
         const auto value_anchor = geometry::transform({12., -1.}, {}, -90.5 * std::numbers::pi / 180.);
         require(legacy.integer("Name_SilkShow") == 2 && legacy.integer("Value_SilkShow") == 1
             && legacy.integer("Value_SilkAlign") == 8 && legacy.integer("Value_SilkVert") == -1
@@ -1903,11 +2325,11 @@ void read_control(int revision, bool missing_component = false, bool positional_
             && std::abs(legacy.number("Value_SilkY") - value_anchor.y) < 1e-10,
             "legacy placed marking overrides resolve to editable anchors in local axes");
         const auto user = legacy.child("UserFields").child("UserField");
-        require(revision == 37 ? user.integer("SilkShow") == 1 : legacy.integer("Manufacturer_SilkShow") == 1,
+        require(revision < 39 ? user.integer("SilkShow") == 1 : legacy.integer("Manufacturer_SilkShow") == 1,
             "legacy placed marking codes select the revision's custom field or the manufacturer");
         require(std::ranges::any_of(report.notices, [](const auto& notice) { return notice.rule == "legacy-marking-settings"; }),
             "the public PCB reader reports legacy caption modernization");
-        if (revision == 37) {
+        if (revision < 39) {
             const auto imported_board = design.root().child("Board");
             const auto cache_slot = imported_board.child("CacheLib").child("Slots").child("Slot");
             const auto definition = cache_slot.child("Definition");
@@ -1926,8 +2348,20 @@ void read_control(int revision, bool missing_component = false, bool positional_
                 "legacy cache initializes an empty schematic symbol with the component's name and prefix");
             require(cached.text("Name") == placed.text("Name") && original_pad != cached_pad
                 && cached_pad.text("StringNumber") == original_pad.text("StringNumber")
-                && cached_pad.number("X") == -original_pad.number("X") && cached_pad.number("Y") == original_pad.number("Y"),
-                "legacy cache uses its own footprint and mirrors bottom-side pad coordinates");
+                && cached_pad.number("X") == -11. && cached_pad.number("Y") == 12.
+                && original_pad.number("X") == 11. && original_pad.number("Y") == 12.,
+                "legacy cache reflects the saved footprint while placed pads keep their upgraded frame");
+            const auto cached_vertex = cached_pad.child("PadPoints_New").child("pt");
+            const auto placed_vertex = original_pad.child("PadPoints_New").child("pt");
+            require(cached_vertex.number("X") == -.5 && cached_vertex.number("Y") == -.5
+                && placed_vertex.number("X") == .5 && placed_vertex.number("Y") == -.5
+                && cached.number("OriginX") == -3. && cached.number("OriginY") == 4.,
+                "legacy cache preserves the saved ordered polygon and origin in the library frame");
+            const auto cached_dimension = cached.child("Dimensions").child("Dimension");
+            const auto placed_dimension = placed.child("Dimensions").child("Dimension");
+            require(cached_dimension.target("Attachment1") == cached_pad && placed_dimension.target("Attachment1") == original_pad
+                && cached_dimension.number("X1") == -1. && cached_dimension.number("Y1") == 2.,
+                "the cached dimension binds to the imported cached pad and keeps its saved coordinates");
         }
     }
     if (revision == 62 && !missing_component && !positional_signal) {
@@ -2215,7 +2649,11 @@ void check_trace_normalization(int revision) {
         "an unavailable center index stays explicit");
     if (revision == 40) require(report.notices.back().rule == "automatic-pair-members",
         "the historical trigger repairs and reports a populated pair");
-    input.bind_trace_endpoints({&placement, 1}, {&net, 1}, pairs);
+    if (revision == 62) {
+        net.traces[3].ends[0] = {detail::separate_end, -1, 0, 0};
+        pairs.current.front().separate[0].front().route.ends[0] = {detail::segment_end, 0, -1, -1};
+    }
+    input.bind_trace_endpoints({&placement, 1}, {&net, 1}, pairs, Diagnostics{&report});
     const auto document = rows.finish();
     const auto current = document.root().child("Board").child("Nets").child("Net");
     const auto route = current.child("Traces").child("Trace");
@@ -2228,7 +2666,7 @@ void check_trace_normalization(int revision) {
     auto short_route = current.child("Traces").child("Trace", 1);
     const auto junction = short_route.child("Points").child("Point");
     auto placed_pad = route.target("Target2").value();
-    require(route.text("Connected1") == u"Free" && route.text("Connected2") == u"Pad"
+    require(route.text("Connected2") == u"Pad"
         && route.integer("SubObject2") == 1 && peer.target("Target1") == junction && peer.integer("SubObject1") == 1,
         "current endpoints use actual pad and point identities");
     const auto active_pair = document.root().child("Board").child("DifferentialPairs").child("DifferentialPair");
@@ -2242,7 +2680,15 @@ void check_trace_normalization(int revision) {
         && first_point.target("PairTarget") == middle.child("PosPoints").child("PosPoint")
         && std::get<Record>(route.get("SeparateTrace")).target("NetTrace") == route,
         "pads, segment ends, ranges, point membership and peer use current identities");
-    if (revision == 62) check_differential_output(document, active_pair);
+    if (revision == 62) {
+        const auto separate = active_pair.child("PosSeparateTraces").child("PosTrace");
+        const auto anchor = separate.child("Points").child("Point");
+        require(route.target("Target1") == anchor && separate.target("Target1") == anchor
+            && report.notices.back().rule == "incomplete-differential-endpoint"
+            && report.notices.back().severity == Severity::warning,
+            "DIP recovers a separate endpoint only through its coincident ordinary peer");
+        check_differential_output(document, active_pair);
+    } else require(route.text("Connected1") == u"Free", "a discarded short path leaves the retained endpoint free");
     try {
         coupled.set("PosTrace", short_route);
         throw std::runtime_error("reassigned a trace with dependent center points");
@@ -2310,9 +2756,115 @@ void check_authoring() {
         require(saved_pad.text("StringNumber") == u"1" && std::get<Record>(saved_pad.get("Net")).text("Name") == u"Clock output",
             "PCB format retained the authored pad and its net assignment");
     };
-    check_saved(pcb::read_dip(pcb::write_dip(document)));
-    check_saved(pcb::read_asc(pcb::write_asc(document)));
-    check_saved(pcb::read_dipxml(pcb::write_dipxml(document)));
+    ConversionReport report;
+    const auto binary = pcb::write_dip(document, {.diagnostics = Diagnostics{&report}});
+    const auto reopened = pcb::read_dip(binary);
+    check_saved(reopened);
+    const auto restored = reopened.root().child("Board");
+    const auto style = restored.child("ViaStyles").child("ViaStyle");
+    require(style.text("Name") == u"Default" && style.number("Size") == 0. && style.number("HoleSize") == 0.
+        && style.boolean("Through") && style.incoming().empty() && board.child("ViaStyles").child_count("ViaStyle") == 0,
+        "DIP initializes an unused through-via style without editing the source or binding placements");
+    require(std::ranges::any_of(report.notices, [](const auto& notice) {
+        return notice.rule == "pcb-default-via-style" && notice.severity == Severity::info;
+    }), "DIP reports the initialized style");
+    const auto asc = pcb::read_asc(pcb::write_asc(document));
+    check_saved(asc);
+    const auto asc_board = asc.root().child("Board");
+    require(asc_board.child("ViaStyles").child("ViaStyle").incoming().empty()
+        && !asc_board.child("Components").child("Component").target("Via"),
+        "PCB ASC keeps an empty default style separate from existing objects");
+    const auto xml = pcb::read_dipxml(pcb::write_dipxml(document));
+    check_saved(xml);
+    const auto xml_board = xml.root().child("Board");
+    const auto xml_style = xml_board.child("ViaStyles").child("ViaStyle");
+    const auto xml_class = xml_board.child("NetClasses").child("NetClass");
+    const auto via_uses = xml_style.incoming();
+    require(via_uses.size() == 1 && via_uses.front().name == "Via"
+        && via_uses.front().source == xml_class.child("AllowedVias").child("ViaStyle")
+        && !xml_board.child("Components").child("Component").target("Via"),
+        "DIPXML binds the empty via style only to the initialized routing class");
+}
+
+void check_legacy_marking_selection_order() {
+    wire::Writer header;
+    detail::write_binary_header(header, Format::dip, 41);
+    detail::DipInput input(header.data());
+    auto& rows = input.rows();
+    const auto document = rows.append("PcbDocument", {}, {}, {{"Units", u"mm"}});
+    const auto board = rows.append("Board", document, "Board", {{"CompFontSize", 5.}, {"CompFontName", u"Arial"}});
+    const auto components = rows.append("PcbComponents", board, "Components");
+    (void)rows.append("PcbNets", board, "Nets");
+    const auto component = rows.append_tree(pcb::new_component(u"Connector", u"P1"), components, "Component");
+    rows.update("PcbComponent", component, {{"Angle", 0.}, {"BottomSide", false}});
+    const auto pattern = *rows.child(component, "Pattern");
+    rows.update("PcbPattern", pattern, {{"Width", 20.}, {"Height", 10.}});
+    const detail::DipPreamble head{document, board, {}, {}, 0, {2, 1, 0, 6}};
+    const std::array placements{detail::DipPlacement{
+        .component = component,
+        .pattern = pattern,
+        .legacy_markings = detail::DipLegacyMarkings{{4, 2, 4, 5}, {12., 1., 0., 0.}, {}, 0.},
+    }};
+    input.modernize_legacy_markings(head, placements, text::Layout{}, {});
+    const auto design = rows.finish();
+    const auto placed = design.root().child("Board").child("Components").child("Component");
+    require(placed.integer("Value_SilkShow") == 1 && placed.integer("Value_SilkAlign") == 5,
+        "the second explicit edge overrides the first slot's value-caption position");
+    require(placed.number("Value_SilkX") == 12. && placed.number("Value_SilkY") == -6.,
+        "upgrading a later edge retains the other saved position fields");
+}
+
+void check_legacy_extra_rotation_selection_size() {
+    wire::Writer header;
+    detail::write_binary_header(header, Format::dip, 41);
+    detail::DipInput input(header.data());
+    auto& rows = input.rows();
+    const auto document = rows.append("PcbDocument", {}, {}, {{"Units", u"mm"}});
+    const auto board = rows.append("Board", document, "Board", {});
+    const auto components = rows.append("PcbComponents", board, "Components");
+    (void)rows.append("PcbNets", board, "Nets");
+    const auto component = rows.append_tree(pcb::new_component(u"Connector", u"J1"), components, "Component");
+    rows.update("PcbComponent", component, {{"HorizontalFlip", false}});
+    const auto pattern = *rows.child(component, "Pattern");
+    const auto pads = *rows.child(pattern, "Pads");
+    const double diagonal = 3. / std::sqrt(2.);
+    const double saved_extent = 2. * diagonal + 2.;
+    rows.update("PcbPattern", pattern, {{"Width", saved_extent}, {"Height", saved_extent}});
+    const auto left = rows.append_tree(pcb::new_pad(u"1", u"", -diagonal, diagonal), pads, "Pad");
+    const auto right = rows.append_tree(pcb::new_pad(u"2", u"", diagonal, -diagonal), pads, "Pad");
+    for (const auto pad : {left, right})
+        rows.update("PcbPad", pad, {{"PadShape_New", std::int64_t{0}}, {"PadWidth_New", 2.}, {"PadHeight_New", 2.}});
+    const std::array placements{detail::DipPlacement{
+        .component = component,
+        .pattern = pattern,
+        .legacy_markings = detail::DipLegacyMarkings{{}, {}, {}, 45.},
+        .pads = {std::nullopt, detail::DipPadSlot{left, 1, -1}, detail::DipPadSlot{right, 2, -1}, std::nullopt},
+    }};
+    input.rebase_legacy_placements(placements);
+    const auto pcb = rows.finish();
+    const auto rotated = pcb.root().child("Board").child("Components").child("Component");
+    const auto footprint = rotated.child("Pattern");
+    require(std::abs(footprint.number("Width") - 8.) < 1e-12 && std::abs(footprint.number("Height") - 2.) < 1e-12,
+        "legacy rotation replaces the old selection box with local body dimensions");
+    const auto saved = footprint.child("Pads").child("Pad", 1);
+    const auto position = geometry::transform({saved.number("X"), saved.number("Y")}, {}, rotated.number("Angle"));
+    require(std::hypot(position.x - diagonal, position.y + diagonal) < 1e-12,
+        "the rebased footprint keeps the physical pad position");
+}
+
+void check_legacy_ellipse_selection_size() {
+    const auto control = board_prefix(44, false, false, false, false, true);
+    const auto document = pcb::read_dip(std::span<const std::uint8_t>{control.bytes}.first(control.recent_end));
+    const auto part = document.root().child("Board").child("Components").child("Component");
+    const auto footprint = part.child("Pattern");
+    const auto shape = footprint.child("Shapes").child("Shape");
+    const auto points = shape.child("Points_New");
+    require(shape.integer("Type") == 8 && points.child_count("pt") == 31,
+        "a legacy elliptical outline becomes a closed polyline");
+    require(points.child("pt").number("X") == 50. && footprint.number("Width") == 100.,
+        "the original selection dimensions scale the normalized outline");
+    require(std::abs(footprint.number("Height") - 72. * std::cos(std::numbers::pi / 30.)) < 1e-12,
+        "the loaded selection height measures the modernized outline");
 }
 
 void check_legacy_cache_selection_order() {
@@ -2328,9 +2880,15 @@ void check_legacy_cache_selection_order() {
     std::vector<detail::DipPlacement> placements;
     const auto place = [&](std::u16string name, std::u16string reference, std::u16string footprint_name,
                            std::u16string value, std::int64_t type) {
+        const auto field_value = u"Reference " + reference;
         const auto component = rows.append_tree(pcb::new_component(std::move(name), std::move(reference)), components, "Component");
         rows.update("PcbComponent", component, {{"Value", std::move(value)}, {"BottomSide", false},
             {"LibPath", u"Parts.eli"}, {"LibPath_Variable", u"%projectdir%/Parts.eli"}});
+        const auto fields = *rows.child(component, "UserFields");
+        (void)rows.append("PcbUserField", fields, "UserField",
+            {{"Name", u"Datasheet"}, {"Value", field_value}, {"Type", std::int64_t{1}}, {"SilkShow", std::int64_t{1}}});
+        (void)rows.append("PcbUserField", fields, "UserField",
+            {{"Name", u" "}, {"Value", u""}, {"Type", std::int64_t{0}}});
         const auto pattern = *rows.child(component, "Pattern");
         rows.update("PcbPattern", pattern, {{"Name", std::move(footprint_name)}, {"Type", type},
             {"Pattern_CategoryName", u""}, {"Pattern_CategoryIndex", std::int64_t{-1}}});
@@ -2343,15 +2901,19 @@ void check_legacy_cache_selection_order() {
     place(u"", u"C1", u"Capacitor footprint", u"Other value", 0);
     place(u"Amplifier", u"U3", u"Latest footprint", u"Latest value", 0);
     place(u"", u"C2", u"Capacitor footprint", u"Another value", 0);
+    place(u"Header", u"J2", u"", u"Unnamed footprint", 0);
     place(u"Via", u"Via1", u"Via", u"", 16);
+    (void)rows.append_tree(pcb::new_pad(u"1"), *rows.child(*placements.back().pattern, "Pads"), "Pad");
     const auto cache = input.begin_cache(head);
     input.modernize_legacy_cache(head, cache, placements, {});
+    detail::complete_pcb_markings(rows, board, "dip", {});
     const auto imported = rows.finish();
     const auto saved = imported.root().child("Board");
     const auto entries = saved.child("CacheLib").child("Slots");
-    require(entries.child_count("Slot") == 3, "named components share a slot and unnamed components have separate slots");
+    require(entries.child_count("Slot") == 4, "named components share a slot and unnamed components have separate slots");
     const auto first = entries.child("Slot"), second = entries.child("Slot", 1);
     const auto third = entries.child("Slot", 2);
+    const auto header_slot = entries.child("Slot", 3);
     const auto definition = first.child("Definition");
     require(definition.child("Part").text("Name") == u"Amplifier" && definition.child("Part").text("RefDes") == u"U"
         && definition.child("Part").integer("Component_CategoryIndex") == 0
@@ -2361,21 +2923,158 @@ void check_legacy_cache_selection_order() {
         && third.child("Definition").child("Part").text("Name") == u"Capacitor footprint"
         && third.child("Definition").child("Part").text("Value") == u"Another value",
         "named slots use the latest matching placement and unnamed slots use their own footprint name and value");
+    require(header_slot.child("Definition").child("Pattern").text("Name") == u"Header"
+        && saved.child("Components").child("Component", 4).child("Pattern").text("Name").empty(),
+        "a reconstructed footprint uses its component name if the placed footprint has no name");
+    const auto symbol_fields = definition.child("Part").child("UserFields").children("UserField");
+    const auto footprint_fields = definition.child("Pattern").child("UserFields").children("UserField");
+    require(symbol_fields.size() == 2 && footprint_fields.size() == 2,
+        "the reconstructed symbol and footprint have the selected placement's fields");
+    require(symbol_fields[0].text("Name") == u"Datasheet" && symbol_fields[0].text("Value") == u"Reference U3"
+        && symbol_fields[0].integer("Type") == 1 && symbol_fields[0].integer("Show") == 0
+        && footprint_fields[0].text("Name") == u"Datasheet" && footprint_fields[0].text("Value") == u"Reference U3"
+        && footprint_fields[0].integer("Type") == 1
+        && symbol_fields[1].text("Name") == u" " && footprint_fields[1].text("Name") == u" "
+        && saved.child("Components").child("Component", 2).child("UserFields").child("UserField", 1).text("Name") == u"Untitled",
+        "legacy cache copies field data before placed names and marking defaults are completed");
     const auto active = saved.child("DesignCache_Links");
-    require(active.child("Link").target("Slot") == third && active.child("Link", 1).target("Slot") == first
-        && active.child("Link", 2).target("Slot") == second,
+    require(active.child("Link").target("Slot") == header_slot && active.child("Link", 1).target("Slot") == third
+        && active.child("Link", 2).target("Slot") == first && active.child("Link", 3).target("Slot") == second,
         "active cache selections follow most recent use");
+}
+
+void check_missing_class_layer_rows() {
+    auto model = pcb::new_document();
+    auto board = model.root().child("Board");
+    auto classes = board.child("NetClasses");
+    auto common = classes.add("NetClass", pcb::new_net_class(u"Shared"));
+    auto per_layer = classes.add("NetClass", pcb::new_net_class(u"Per layer"));
+    common.set("AllLayers", true);
+    per_layer.set("AllLayers", false);
+    (void)per_layer.add("LayProperties", {"PcbClassLayerProperties", {}, {}});
+    board.set("DefaultClass", common);
+
+    for (const int version : {54, 62}) {
+        const auto data = pcb::write_dip(model, {.version = version});
+        const auto reopened = pcb::read_dip(data);
+        const auto saved_board = reopened.root().child("Board");
+        const auto copper = saved_board.child("Layers").children("Layer");
+        const auto saved_classes = saved_board.child("NetClasses");
+        const auto first = saved_classes.child("NetClass").child("LayProperties").children("LayProperty");
+        const auto second = saved_classes.child("NetClass", 1).child("LayProperties").children("LayProperty");
+        require(first.size() == 1 && !first.front().target("Layer") && second.size() == copper.size(),
+            "DIP writes one shared rule and one per copper layer where no rules were supplied");
+        const auto inherited = [](const Record& row) {
+            return row.number("Width") == -1. && row.number("Clearance") == -1.
+                && row.number("Neck_Width") == -1. && row.number("Neck_MaxLength") == -1.;
+        };
+        require(inherited(first.front()), "the default-class compatibility fields agree with its inherited rule");
+        for (std::size_t i = 0; i < copper.size(); ++i)
+            require(second[i].target("Layer") == copper[i] && inherited(second[i]),
+                "the per-layer rules follow copper order and keep the inherited settings");
+        const auto repeated = pcb::write_dip(reopened, {.version = version});
+        require(pcb::write_dip(pcb::read_dip(repeated), {.version = version}) == repeated,
+            "required inherited rules remain stable after the board's first normalization");
+    }
+    require(!common.child_count("LayProperties") && !per_layer.child("LayProperties").child_count("LayProperty"),
+        "encoding inherited rows leaves the authoring model unchanged");
+}
+
+void check_detached_secondary_cache_connections() {
+    constexpr std::string_view rule = "pcb-dip-detached-secondary-connections";
+    const auto cache_slot = [](const Document& board) {
+        return board.root().child("Board").child("CacheLib").child("Slots").child("Slot");
+    };
+    const auto connections = [](const Record& definition) {
+        return definition.child("Pattern").child("InternalConnections").children("IntCon");
+    };
+    for (const int version : {54, 58}) {
+        ConversionReport report;
+        const pcb::DipInputContext context{.diagnostics = Diagnostics{&report}};
+        const auto read = [&](int pad_slots) {
+            const auto control = board_prefix(version, false, false, false, false, false, {pad_slots, true});
+            return pcb::read_dip(std::span<const std::uint8_t>{control.bytes}.first(control.recent_end), context);
+        };
+        const auto detached = read(0);
+        const auto slot = cache_slot(detached);
+        const auto primary = slot.child("Definition"), secondary = slot.child("Definition", 1);
+        const auto primary_pads = primary.child("Pattern").child("Pads").children("Pad");
+        const auto first_pairs = connections(primary);
+        require(first_pairs.size() == 1 && first_pairs.front().target("Pad1") == primary_pads[0]
+            && first_pairs.front().target("Pad2") == primary_pads[1],
+            "a stale secondary row must not alter primary connections");
+        const auto secondary_part = secondary.child("Part");
+        require(connections(secondary).empty() && secondary.child("Pattern").text("Name") == u"Package"
+            && secondary_part.child("Pins").child("Pin").target("Pad") == primary_pads[1],
+            "skip a detached pair without changing the secondary footprint settings or inherited pin");
+        const auto reported = [&] {
+            return std::ranges::count_if(report.notices, [&](const ConversionNotice& notice) {
+                return notice.rule == rule && notice.severity == Severity::info && notice.operation == Operation::import_
+                    && notice.paths == std::vector{secondary_part.path()};
+            });
+        };
+        require(reported() == 1, "the notice identifies the secondary symbol that had the stale pair");
+        report.clear();
+        const auto saved = pcb::write_dip(detached, {.version = version});
+        require(connections(cache_slot(pcb::read_dip(saved, context)).child("Definition", 1)).empty()
+            && reported() == 0, "the modernized footprint saves without resurrecting the detached pair");
+
+        const auto live = cache_slot(read(5)).child("Definition", 1);
+        const auto live_pads = live.child("Pattern").child("Pads").children("Pad");
+        const auto live_pairs = connections(live);
+        require(live_pairs.size() == 1 && live_pairs.front().target("Pad1") == live_pads[0]
+            && live_pairs.front().target("Pad2") == live_pads[1] && reported() == 0,
+            "an independently saved secondary pair resolves within its own footprint");
+        bool rejected = false;
+        try { (void)read(2); }
+        catch (const wire::ReadError& error) { rejected = std::string_view{error.what()} == "unresolved cached internal connection pad"; }
+        require(rejected, "a missing endpoint in a present pad table is not treated as an omitted footprint");
+    }
+}
+
+void check_legacy_cached_disabled_dimensions() {
+    for (const int revision : {31, 37, 38}) {
+        const auto control = board_prefix(revision, false, false, false, false, false, {}, true);
+        const auto design = pcb::read_dip(std::span<const std::uint8_t>{control.bytes}.first(control.recent_end));
+        const auto board = design.root().child("Board");
+        const auto placed = board.child("Components").child("Component").child("Pattern");
+        const auto cached = board.child("CacheLib").child("Slots").child("Slot").child("Definition").child("Pattern");
+        require(placed.child("Dimensions").child_count("Dimension") == 1
+            && cached.child("Dimensions").child_count("Dimension") == 2,
+            "the cache reconstructed from a legacy placement retains its disabled dimension");
+        const auto inactive = cached.child("Dimensions").child("Dimension", 1);
+        require(!inactive.boolean("Enabled") && inactive.boolean("Locked") && inactive.text("PointerText") == u"Inactive length",
+            "the disabled dimension retains its stored state and text");
+        require(inactive.target("Attachment1") == cached.child("Pads").child("Pad") && !inactive.target("Attachment2"),
+            "the disabled dimension refers to the copied pad");
+        require(inactive.number("X1") == 1. && inactive.number("Y1") == 2.,
+            "the disabled dimension retains its stored coordinates");
+    }
 }
 
 int main() {
     try {
         check_authoring();
+        check_legacy_marking_selection_order();
+        check_legacy_extra_rotation_selection_size();
+        check_legacy_ellipse_selection_size();
         check_legacy_cache_selection_order();
+        check_legacy_cached_disabled_dimensions();
         check_placement_frame_grid();
+        check_placed_pad_inheritance();
+        check_footprint_compatibility_points_follow_saved_grid();
+        check_grid_placement_with_rounded_pad_settings();
+        check_placement_on_equivalent_binary_grid();
+        check_half_tick_placement_frame();
+        check_automatic_caption_after_explicit_angle();
+        check_board_aligned_marking_axes();
+        check_binary_placement_cardinals();
         check_output_sections();
+        check_missing_class_layer_rows();
+        check_detached_secondary_cache_connections();
         check_trace_normalization(62);
         check_trace_normalization(40);
-        for (const int revision : {31, 37, 38, 40, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54,
+        for (const int revision : {31, 37, 38, 39, 40, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54,
                                    55, 56, 57, 58, 59, 60, 61, 62}) {
             try { read_control(revision); }
             catch (const std::exception& error) {

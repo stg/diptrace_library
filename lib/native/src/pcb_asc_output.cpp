@@ -1,4 +1,3 @@
-#include "pcb_asc_graphics.hpp"
 #include "pcb_asc_routes.hpp"
 #include "pcb_asc_settings.hpp"
 
@@ -9,6 +8,8 @@
 #include "pcb_import.hpp"
 #include "pcb_import_checks.hpp"
 #include "pcb_markings.hpp"
+#include "pcb_static_via.hpp"
+#include "xml_catalog_output.hpp"
 
 #include <diptrace/detail/numeric.hpp>
 #include <diptrace/unicode.hpp>
@@ -88,14 +89,14 @@ public:
 private:
     void copper(const Record&);
     void resources(const Record&);
+    void layer_stack(const Record&);
     void library_cache(const Record&);
     void layout(const Record&);
     void groups(const Record&);
     void panel(const Record&);
     void markings(const Record&);
-    void sheet_and_layer_fields(const Record&);
     void document_settings(const Record&, const Record&, const PcbOutputOrder&, LengthUnit);
-    void design_rules(const Record&, const PcbOutputOrder&);
+    void design_rule_tables(const Record&, const PcbOutputOrder&);
     void classes(const Record&, const PcbOutputOrder&);
     void matrix(const Record&, const PcbOutputOrder&);
     void nets(const Record&, const PcbOutputOrder&);
@@ -103,14 +104,14 @@ private:
     void design_checks(const Record&, const PcbOutputOrder&);
     void length_policy(const Record&, std::string_view saved_kind, const PcbOutputOrder&, bool class_policy = false);
     void drawings(const Record&);
-    void drawing_picture(const Record&);
+    void drawing_vector(const Record&);
     void pours(const Record&);
     void dimensions(const Record&);
     void tables(const Record&);
     void table_grid(const Record&);
     void table_update(const Record&, std::size_t variant_count);
     void table_rows(const Record&, std::size_t component_count);
-    void document_graphic_links(const Record&, std::size_t non_signal_count);
+    void document_graphic_layer_link(const Record&, std::size_t non_signal_count);
     void fill_lines(const Record&, std::string_view name, bool spokes);
     void board_vertices(const Record&, std::string_view kind = "pt", bool bounding_box = false);
     void optional_fields(const Record&, std::initializer_list<std::string_view>);
@@ -151,8 +152,11 @@ std::u16string Output::encode(const Document& document, int version) {
             }
             return false;
         };
+        const auto is_board_field = [name](auto fields) {
+            return std::ranges::find(fields, name, &settings::FieldName::model) != fields.end();
+        };
         if (std::ranges::find(handled, name) == std::end(handled) &&
-            std::ranges::find(settings::board, name, &settings::FieldName::model) == std::end(settings::board) &&
+            !std::ranges::any_of(settings::board, is_board_field) &&
             std::ranges::find(settings::project_library_header, name, &settings::FieldName::model) == std::end(settings::project_library_header) &&
             std::ranges::find(settings::project_library_sort, name, &settings::FieldName::model) == std::end(settings::project_library_sort) &&
             !is_marking() && !std::holds_alternative<Null>(board.get(name)))
@@ -172,17 +176,26 @@ std::u16string Output::encode(const Document& document, int version) {
             "Design coordinates are unchanged.", Severity::info);
     }
     begin("Board");
-    mapped(board, settings::board);
+    mapped(board, settings::board_enabled);
     layout(board);
     panel(board);
+    mapped(board, settings::board_project);
+    if (board.child_count("SheetSettings")) mapped(board.child("SheetSettings"), settings::sheet_size);
+    mapped(board, settings::board_marking_defaults);
     markings(board);
+    mapped(board, settings::board_net_lock);
     copper(board);
     resources(board);
     const PcbOutputOrder order(board);
     classes(board, order);
+    mapped(board, settings::board_class_matrix);
     matrix(board, order);
-    sheet_and_layer_fields(board);
-    placements(board);
+    pairs(board, order, false);
+    pairs(board, order, true);
+    design_checks(board, order);
+    layer_stack(board);
+    length_rules(board, order);
+    placements(board, options_.text_layout.get());
     // PCB Layout reads Connections before Nets.
     ratlines(board);
     nets(board, order);
@@ -193,10 +206,6 @@ std::u16string Output::encode(const Document& document, int version) {
     tables(board);
     dimensions(board);
     document_settings(root, board, order, units);
-    length_rules(board, order);
-    pairs(board, order, false);
-    pairs(board, order, true);
-    design_checks(board, order);
     library_cache(board);
     out.end();
     return finish_output();
@@ -246,8 +255,14 @@ void Output::library_cache(const Record& board) {
     begin("Subfolders"); count(folders.size());
     for (const auto& folder : folders) field(folder, "Subfolder", "Name");
     out.end_section();
+    const auto catalogue = cache.child_count("PatternCategories") ? cache.child("PatternCategories") : Record{};
+    const bool check_catalogue = options_.diagnostics.report && catalogue.valid() && catalogue.child_count("Category");
+    std::vector<Record> classified_footprints;
     begin("Components");
-    for (const auto& slot : slots) cached_component(slot);
+    for (const auto& slot : slots) {
+        const auto footprint = cached_component(slot);
+        if (check_catalogue && footprint.valid()) classified_footprints.push_back(footprint);
+    }
     out.end();
     out.begin("Design_Cache_Specific");
     for (const auto& slot : slots) {
@@ -259,15 +274,27 @@ void Output::library_cache(const Record& board) {
     out.end();
     record_prefix = {};
     out.end();
-    for (const auto name : {"Patterns", "PadStyles", "PatternCategories"})
+    for (const auto name : {"Patterns", "PadStyles"})
         if (cache.child_count(name) && cache.child(name).child_count())
             notices.add("independent-library-definitions", "PCB ASC omits independent library catalogue entries.", cache.child(name), {});
+    if (check_catalogue) {
+        for (const auto& row : pcb_children(board, "Components", "Component"))
+            classified_footprints.push_back(row.child("Pattern"));
+        if (reconstructs_pattern_catalogue(catalogue, classified_footprints, options_.encoding))
+            notices.add("reconstructed-pattern-catalogue", "The pattern catalogue can be rebuilt from footprint classifications.",
+                catalogue, "The category names, keys and order are retained.", Severity::info);
+        else notices.add("independent-library-definitions", "PCB ASC omits independent library catalogue entries.", catalogue, {});
+    }
 }
 
 void Output::design_checks(const Record& board, const PcbOutputOrder& order) {
-    if (board.child_count("LastDRC"))
-        notices.add("last-design-rules", "PCB ASC omits the last-used design-rule snapshot.", board.child("LastDRC"),
-            "Current rules and supplied measurements are expressible in ASC.");
+    if (board.child_count("LastDRC")) {
+        const auto previous = board.child("LastDRC");
+        const bool same = board.child_count("DRC") && equal_pcb_drc_profiles(board.child("DRC"), previous, order);
+        notices.add("last-design-rules", same ? "PCB ASC omits previous check rules identical to the current rules."
+            : "PCB ASC omits the last-used design-rule snapshot.", previous,
+            "Current rules and supplied measurements are expressible in ASC.", same ? Severity::info : Severity::warning);
+    }
     if (!board.child_count("DesignErrors")) return;
     const Diagnostics quiet_diagnostics;
     const ExportNotices quiet(quiet_diagnostics, "asc");
@@ -369,26 +396,65 @@ void Output::drawings(const Record& board) {
         const auto kind = optional_integer(drawing, "Type", 0);
         if ((layer == copper_drawing_layer || layer == custom_drawing_layer) && !drawing.target("LayerTarget"))
             throw ReferenceError("PCB ASC requires a board drawing's copper or custom layer at " + drawing.path());
+        auto filename = std::get<std::u16string>(drawing.get("Picture_File", u""));
+        const auto variable = std::get<std::u16string>(drawing.get("Picture_File_Variable", u""));
+        auto bitmap = kind == 7 && filename.empty() && variable.empty()
+            ? optional_integer(drawing, "BitmapIndex", -1) : -1;
+        if (bitmap >= 0 && static_cast<std::uint64_t>(bitmap) < legacy_picture_files_.size() &&
+                !legacy_picture_files_[static_cast<std::size_t>(bitmap)].empty()) {
+            filename = legacy_picture_files_[static_cast<std::size_t>(bitmap)];
+            bitmap = -1;
+        }
+        if (bitmap >= 0) notices.add("unresolved-picture-reference", "PCB ASC retained an unresolved companion picture reference.",
+            drawing, "Supply a picture filename or a legacy picture table.");
         begin("Shape");
         value("Enabled", optional_boolean(drawing, "Enabled", false), drawing);
+        optional_fields(drawing, {"Selected"});
         const auto orientation = round_integral(optional_number(drawing, "TextAngle", 0.) / (std::numbers::pi / 2.));
         if (orientation < -0x1p63 || orientation >= 0x1p63) throw std::invalid_argument("PCB ASC drawing orientation is out of range");
         value("Orientation", static_cast<std::int64_t>(orientation), drawing);
+        optional_fields(drawing, {"AllLayers"});
         value("Type", layer, drawing);
         field(drawing, "Layer", "LayId");
         value("ShapeType", kind, drawing);
-        optional_fields(drawing, {"Selected", "AllLayers", "FontSize", "Color", "BrushColor", "FontColor", "PenWidth", "FontName", "VectorFont", "FontWidth",
-            "FontScale", "TextAngle", "TextHorz", "TextVert", "TextAlign", "LineSpacing", "Inverted", "Locked", "PanelExclude"});
+        optional_fields(drawing, {"FontSize"});
+        value("BitmapIndex", std::max(bitmap, std::int64_t{-1}), drawing);
         field(drawing, "Group", "GroupId");
-        field(drawing, "NetNumber");
-        field(drawing, "OldNumber", "Id");
+        optional_fields(drawing, {"Color", "BrushColor", "FontColor"});
         const auto lines = pcb_children(drawing, "TextLine", "pt");
+        const bool padding = pcb_board_geometric_drawing(kind) && lines.size() == 1 && lines.front().text("Text").empty();
         value("Name", lines.empty() ? std::u16string{} : lines.front().text("Text"), drawing);
+        if (drawing.has("PictureRaster")) field(drawing, "Picture_Raster", "PictureRaster");
+        value("Picture_File", filename, drawing);
+        value("Picture_File_Variable", variable, drawing);
+        value("RasterIndex", std::int64_t{-1}, drawing);
+        if (drawing.has("PictureTransparent")) field(drawing, "Picture_Transparent", "PictureTransparent");
+        optional_fields(drawing, {"TextAngle", "TextHorz", "TextVert", "TextAlign", "LineSpacing"});
         begin("TextLines");
-        for (const auto& line : lines) field(line, "TextLine", "Text");
+        if (padding) {
+            notices.add("pcb-geometric-empty-line", "PCB ASC omits an empty drawing compatibility line.", drawing,
+                "The geometric drawing remains available.", Severity::info);
+        } else {
+            for (const auto& line : lines) field(line, "TextLine", "Text");
+        }
         out.end();
+        optional_fields(drawing, {"Inverted"});
+        if (drawing.has("PictureWidth")) field(drawing, "Picture_Width", "PictureWidth");
+        if (drawing.has("PictureHeight")) field(drawing, "Picture_Height", "PictureHeight");
+        if (drawing.has("PictureProportions")) field(drawing, "Picture_Proportions", "PictureProportions");
+        drawing_vector(drawing);
+        if (pcb_board_filled_drawing(kind)) {
+            value("PenWidth", -1., drawing);
+            if (optional_number(drawing, "PenWidth", -1.) != -1.)
+                notices.add("pcb-filled-drawing-stroke", "Cleared a filled board drawing's unused stroke width.",
+                    drawing, "Drawing geometry remains.", Severity::info);
+        } else optional_fields(drawing, {"PenWidth"});
         board_vertices(drawing, "pt", pcb_board_box(kind));
-        drawing_picture(drawing);
+        optional_fields(drawing, {"FontName", "Locked"});
+        field(drawing, "NetNumber");
+        optional_fields(drawing, {"VectorFont", "FontWidth", "FontScale"});
+        field(drawing, "OldNumber", "Id");
+        optional_fields(drawing, {"PanelExclude"});
         out.end();
         if (optional_integer(drawing, "ShieldGroup", -1) != -1 || optional_boolean(drawing, "PictureFlipped", false) ||
                 optional_boolean(drawing, "FontMono", false))
@@ -398,24 +464,7 @@ void Output::drawings(const Record& board) {
     out.end();
 }
 
-void Output::drawing_picture(const Record& drawing) {
-    auto filename = std::get<std::u16string>(drawing.get("Picture_File", u""));
-    const auto variable = std::get<std::u16string>(drawing.get("Picture_File_Variable", u""));
-    auto bitmap = optional_integer(drawing, "Type", 0) == 7 && filename.empty() && variable.empty()
-        ? optional_integer(drawing, "BitmapIndex", -1) : -1;
-    if (bitmap >= 0 && static_cast<std::uint64_t>(bitmap) < legacy_picture_files_.size() &&
-            !legacy_picture_files_[static_cast<std::size_t>(bitmap)].empty()) {
-        filename = legacy_picture_files_[static_cast<std::size_t>(bitmap)];
-        bitmap = -1;
-    }
-    if (bitmap >= 0) notices.add("unresolved-picture-reference", "PCB ASC retained an unresolved companion picture reference.",
-        drawing, "Supply a picture filename or a legacy picture table.");
-    value("BitmapIndex", std::max(bitmap, std::int64_t{-1}), drawing);
-    value("RasterIndex", std::int64_t{-1}, drawing);
-    value("Picture_File", filename, drawing);
-    value("Picture_File_Variable", variable, drawing);
-    for (const auto& item : pcb_asc::drawing_picture_fields)
-        if (item.model != "PictureFlipped" && drawing.has(item.model)) field(drawing, unicode::to_utf8(item.saved), item.model);
+void Output::drawing_vector(const Record& drawing) {
     const auto vector = drawing.child_count("PictureVector") ? drawing.child("PictureVector") : Record{};
     value("Vector_Width", vector.valid() ? vector.number("Width") : 0., drawing);
     value("Vector_Height", vector.valid() ? vector.number("Height") : 0., drawing);
@@ -464,24 +513,19 @@ void Output::pours(const Record& board) {
         if (!pour.target("Layer")) throw ReferenceError("PCB ASC requires a layer for each copper pour at " + pour.path());
         begin("CopperPour");
         value("Enabled", optional_boolean(pour, "Enabled", false), pour);
-        optional_fields(pour, {"Selected", "Poured", "LineWidth", "Clearance", "Type", "Spoke", "LineSpacing",
-            "SpokeWidth", "UseNetClearance", "Locked", "SnapToBoard", "BoardClearance", "IslandRegion", "IslandInternal",
-            "IslandConnection", "ViaDirect", "SMD_Separate", "SMD_Spoke", "SMD_SpokeWidth", "PanelExclude", "Priority"});
-        field(pour, "Group", "GroupId");
-        field(pour, "NetNumber", "NetId");
-        field(pour, "Layer", "Lay");
-        field(pour, "OldNumber", "Id");
+        optional_fields(pour, {"Selected", "Poured", "LineWidth", "Clearance"});
         const auto area = optional_number(pour, "MinimumArea", 0.);
         if (area < 0.) throw std::invalid_argument("PCB ASC minimum pour area must be nonnegative");
         value("MinimumArea", std::sqrt(area), pour);
+        field(pour, "Group", "GroupId");
+        field(pour, "Layer", "Lay");
+        field(pour, "NetNumber", "NetId");
         board_vertices(pour);
 
-        bool classified = false;
-        if (pour.child_count("Fill")) {
-            const auto fill = pour.child("Fill");
-            classified = fill.child_count("Regions") != 0;
+        const auto fill = pour.child_count("Fill") ? pour.child("Fill") : Record{};
+        const bool classified = fill.valid() && fill.child_count("Regions") != 0;
+        if (fill.valid()) {
             fill_lines(fill, "Lines", false);
-            fill_lines(fill, "SpokeLine", true);
             begin("Polygons");
             for (const auto& polygon : pcb_children(fill, "Polygons", "Poly")) {
                 begin("Poly");
@@ -502,7 +546,14 @@ void Output::pours(const Record& board) {
                     notices.add("unused-pour-regions", "PCB ASC omits region labels without member geometry.", group,
                         "Available classification and assigned labels are retained.");
         }
+        optional_fields(pour, {"Type", "Spoke", "LineSpacing", "SpokeWidth"});
+        if (fill.valid()) fill_lines(fill, "SpokeLine", true);
+        optional_fields(pour, {"UseNetClearance", "Locked", "SnapToBoard", "BoardClearance",
+            "IslandRegion", "IslandInternal", "IslandConnection"});
+        field(pour, "OldNumber", "Id");
+        optional_fields(pour, {"ViaDirect", "SMD_Separate", "SMD_Spoke", "SMD_SpokeWidth", "PanelExclude"});
         value("Regions_Counted", classified, pour);
+        optional_fields(pour, {"Priority"});
         out.end();
         if (optional_integer(pour, "RatlineMode", 0) != 0 || optional_integer(pour, "ShieldGroup", -1) != -1 ||
                 optional_integer(pour, "TraceShieldGroup", -1) != -1)
@@ -518,10 +569,7 @@ void Output::dimensions(const Record& board) {
     begin("Dimensions");
     for (const auto& row : rows) {
         begin("Dimension");
-        optional_fields(row, {"Type", "Enabled", "Locked", "PanelExclude", "Layer", "X1", "Y1", "X2", "Y2", "XD", "YD",
-            "ArrowSize", "Units", "VectorFont", "FontName", "FontSize", "FontScale", "FontWidth", "ShowUnits", "Angle",
-            "ExternalRadius", "PointerMode", "PointerText"});
-        document_graphic_links(row, layers);
+        optional_fields(row, {"Enabled", "Locked", "Type"});
         bool unresolved = false;
         for (const std::string side : {"1", "2"}) {
             const auto mode = row.integer("Connected" + side);
@@ -531,6 +579,11 @@ void Output::dimensions(const Record& board) {
             field(row, "Point" + side);
             unresolved |= std::holds_alternative<UnresolvedReference>(row.get("Attachment" + side));
         }
+        optional_fields(row, {"Layer", "X1", "Y1", "X2", "Y2", "XD", "YD", "ArrowSize", "Units", "VectorFont",
+            "FontName", "FontSize", "FontScale", "FontWidth", "ShowUnits", "Angle", "ExternalRadius", "PointerMode", "PointerText"});
+        field(row, "Group", "GroupId");
+        optional_fields(row, {"PanelExclude"});
+        document_graphic_layer_link(row, layers);
         if (unresolved) notices.add("unresolved-dimension-attachment", "PCB ASC retained an unavailable dimension selector.", row,
             "Assign a current dimension target to repair the selection.");
         if (optional_boolean(row, "Selected", false))
@@ -542,8 +595,7 @@ void Output::dimensions(const Record& board) {
     out.end();
 }
 
-void Output::document_graphic_links(const Record& row, std::size_t layers) {
-    field(row, "Group", "GroupId");
+void Output::document_graphic_layer_link(const Record& row, std::size_t layers) {
     const auto saved = row.integer("NonSignal");
     if (std::holds_alternative<UnresolvedReference>(row.get("NonSignalLayer"))) {
         if (saved >= 0 && static_cast<std::uint64_t>(saved) < layers)
@@ -640,7 +692,8 @@ void Output::tables(const Record& board) {
         optional_fields(table, {"Selected", "Locked", "DefVectorFont", "HideBorder", "PanelExclude", "Layer", "DefAlign",
             "Orientation", "DefFontColor", "DocType", "DocUnits", "DefFontSize", "DefCellWidth", "DefCellHeight",
             "X1", "Y1", "X2", "Y2", "DefFontWidth", "DefFontScale", "DefLineSpacing", "DefFontName", "Name", "Supplier"});
-        document_graphic_links(table, layers);
+        field(table, "Group", "GroupId");
+        document_graphic_layer_link(table, layers);
         table_update(table, variants);
         table_rows(table, components);
         table_grid(table);
@@ -652,10 +705,13 @@ void Output::tables(const Record& board) {
 }
 
 void Output::panel(const Record& board) {
-    if (!board.child_count("Panel")) return;
-    const auto layout = board.child("Panel");
+    const auto layout = board.child_count("Panel") ? board.child("Panel") : Record{};
+    mapped(board, settings::board_panel);
+    mapped(layout, settings::panel_mode);
+    mapped(board, settings::board_rails);
+    if (!layout.valid()) return;
     check_sections(layout, {"HorzTabsX", "VertTabsY"});
-    mapped(layout, settings::panel);
+    mapped(layout, settings::panel_cutting);
     for (const auto& [model, saved] : settings::panel_tabs) if (layout.child_count(model)) {
         begin(unicode::to_utf8(saved));
         for (const auto& item : pcb_children(layout, model, "Item")) {
@@ -663,13 +719,22 @@ void Output::panel(const Record& board) {
         }
         out.end();
     }
-    bool has_gaps = false, nonzero = false;
-    for (const auto name : {"LeftGap", "RightGap", "TopGap", "BottomGap"}) if (layout.has(name)) {
+    mapped(layout, settings::panel_edges);
+    bool has_gaps = false, matches_copy_spacing = true, matches_current_default = true;
+    for (const auto& [gap, spacing] : {std::pair{"LeftGap", "PanelDX"}, {"RightGap", "PanelDX"},
+            {"TopGap", "PanelDY"}, {"BottomGap", "PanelDY"}}) if (layout.has(gap)) {
         has_gaps = true;
-        nonzero |= layout.number(name) != 0.;
+        const auto value = layout.number(gap);
+        matches_copy_spacing &= value == optional_number(board, spacing, 0.);
+        matches_current_default &= value == dip_current_panel_side_gap;
     }
-    if (has_gaps) notices.add("panel-gaps", "PCB ASC omits separate panel edge gaps.", layout,
-        "Tab positions and existing geometry remain.", nonzero ? Severity::warning : Severity::info);
+    if (has_gaps) {
+        const bool reconstructable = matches_copy_spacing || matches_current_default;
+        notices.add("panel-gaps", "PCB ASC omits separate panel edge gaps.", layout,
+            reconstructable ? "A matching DIP profile can reconstruct these gaps."
+                            : "Use current DIP or DIPXML to retain the separate gaps.",
+            reconstructable ? Severity::info : Severity::warning);
+    }
 }
 
 void Output::markings(const Record& board) {
@@ -704,14 +769,6 @@ void Output::markings(const Record& board) {
     }
 }
 
-void Output::sheet_and_layer_fields(const Record& board) {
-    if (board.child_count("SheetSettings")) mapped(board.child("SheetSettings"), settings::sheet_size);
-    if (board.child_count("Settings")) {
-        const auto display = board.child("Settings");
-        if (display.child_count("LayerPanel")) mapped(display.child("LayerPanel"), settings::layer_panel);
-    }
-}
-
 void Output::document_settings(const Record& root, const Record& board, const PcbOutputOrder& order, LengthUnit units) {
     const auto child = [](const Record& row, std::string_view name) {
         return row.valid() && row.child_count(name) ? row.child(name) : Record{};
@@ -720,8 +777,17 @@ void Output::document_settings(const Record& root, const Record& board, const Pc
     const auto routing = child(display, "Routing"), connectivity = child(board, "ConnectivityCheck"), drc = child(board, "DRC");
     if (sheet.valid()) {
         check_sections(sheet, {"BorderZones", "TitleBlocks"});
-        if (const auto border = child(sheet, "BorderZones"); border.valid() && !border.field_names().empty())
-            notices.add("sheet-border-zones", "PCB ASC omits sheet border-zone settings.", border, "The sheet dimensions and margins remain.");
+        if (const auto border = child(sheet, "BorderZones"); border.valid() && !border.field_names().empty()) {
+            const pcb::DipOutputContext defaults;
+            const bool configured = optional_boolean(border, "Visible", false) || optional_boolean(border, "Border", false)
+                || optional_integer(border, "HorzZones", 0) != 0 || optional_integer(border, "VertZones", 0) != 0
+                || optional_integer(border, "Standard", 0) != 0 || !std::get<std::u16string>(border.get("FontName", u"")).empty()
+                || optional_number(border, "HorzBorderSize", 0.) != 0. || optional_number(border, "VertBorderSize", 0.) != 0.
+                || optional_number(border, "FontSize", defaults.font_size) != defaults.font_size
+                || optional_number(border, "FontLineWidth", defaults.line_width) != defaults.line_width;
+            notices.add("sheet-border-zones", "PCB ASC omits sheet border-zone settings.", border,
+                "The sheet dimensions and margins remain.", configured ? Severity::warning : Severity::info);
+        }
         if (const auto titles = child(sheet, "TitleBlocks"); titles.valid() && titles.child_count()) {
             const bool authored = std::ranges::any_of(titles.children(), [](const Record& block) {
                 return !std::get<std::u16string>(block.get("Name", u"")).empty() ||
@@ -738,25 +804,33 @@ void Output::document_settings(const Record& root, const Record& board, const Pc
 
     begin("Settings");
     if (display.valid()) check_sections(display, {"Routing", "LayerPanel"});
-    mapped(display, settings::display);
+    mapped(display, settings::grid_display);
     mapped(sheet, settings::sheet_display);
-    mapped(routing, settings::routing);
+    mapped(display, settings::layer_display);
+    value("UnitsMM", units == LengthUnit::mm, root);
+    value("UnitsMIL", units == LengthUnit::mil, root);
+    value("UnitsINCH", units == LengthUnit::inch, root);
+    const auto routing_fields = std::span{settings::routing};
+    mapped(routing, routing_fields.first<1>());
     if (routing.valid()) for (const auto name : {"TraceWidth", "TraceClearance"}) {
         const auto current = routing.get(name, Null{});
         if (!std::holds_alternative<Null>(current)) value(name, current, routing);
     }
+    mapped(routing, routing_fields.subspan<1>());
+    mapped(drc, settings::drc_profile);
+    design_rule_tables(drc, order);
+    mapped(drc, settings::drc_results_display);
     mapped(connectivity, settings::connectivity);
-    design_rules(drc, order);
-    value("UnitsMM", units == LengthUnit::mm, root);
-    value("UnitsMIL", units == LengthUnit::mil, root);
-    value("UnitsINCH", units == LengthUnit::inch, root);
+    mapped(drc, settings::drc_status);
+    mapped(display, settings::fabrication_display);
+    mapped(drc, settings::drc_additional_checks);
+    mapped(display, settings::fiducial_display);
     out.end();
 }
 
-void Output::design_rules(const Record& rules, const PcbOutputOrder& order) {
+void Output::design_rule_tables(const Record& rules, const PcbOutputOrder& order) {
     if (!rules.valid()) return;
     check_sections(rules, {"LayClearances", "LaySizes"});
-    mapped(rules, settings::drc);
     const auto uniform = optional_boolean(rules, "AllLayers", false);
     if (rules.child_count("LayClearances")) {
         begin("DRC_LayClearances");
@@ -820,11 +894,13 @@ void Output::copper(const Record& board) {
         if (sanitized) notices.add("asc-token-sanitization", "Syntax and whitespace in the layer token become spaces when reopened.", layer,
             "The authored layer name remains in the source.");
         if (!name.empty()) out.bare_token(project(std::move(name), layer));
+        optional_fields(layer, {"Enabled"});
         field(layer, "Number");
-        optional_fields(layer, {"Enabled", "Color", "Type", "HoleType", "Locked"});
+        optional_fields(layer, {"Color", "Type", "HoleType"});
         field(layer, "NetNumber");
         const auto radius = optional_number(layer, "HoleRing", 0.);
         value("HoleSize", radius * 2., layer); value("HoleRing", radius, layer);
+        optional_fields(layer, {"Locked"});
         out.end();
     }
     out.end();
@@ -838,6 +914,10 @@ void Output::resources(const Record& board) {
         out.integer(optional_integer(layer, "Color", 0)); count(layer.ordinal()); out.integer(optional_integer(layer, "Side", 0)); out.end();
     }
     out.end();
+    if (board.child_count("Settings")) {
+        const auto display = board.child("Settings");
+        if (display.child_count("LayerPanel")) mapped(display.child("LayerPanel"), settings::layer_panel);
+    }
     if (std::ranges::any_of(custom, [](const Record& layer) { return layer.has("Visible"); })) {
         begin("LayerPanel_NonSignal");
         for (const auto& layer : custom) { begin("pt"); out.boolean(optional_boolean(layer, "Visible", true)); out.end(); }
@@ -852,12 +932,23 @@ void Output::resources(const Record& board) {
         out.end();
     }
     out.end();
+    const auto vias = pcb_children(board, "ViaStyles", "ViaStyle");
     begin("ViaStyles");
-    for (const auto& via : pcb_children(board, "ViaStyles", "ViaStyle")) {
+    if (vias.empty()) {
+        begin("ViaStyle"); text_value(std::u16string{default_pcb_via_style_name}, board); out.boolean(true);
+        real(0.); real(0.); out.integer(0);
+        out.integer(static_cast<std::int64_t>(board.child("Layers").child_count("Layer")) - 1); out.end();
+        notices.add("pcb-default-via-style", "PCB ASC initializes an empty through-via style when the board supplies none.",
+            board, "Net class definitions and existing selections are retained.", Severity::info);
+    }
+    for (const auto& via : vias) {
         begin("ViaStyle"); text_value(via.text("Name"), via); out.boolean(via.boolean("Through"));
         real(via.number("Size")); real(via.number("HoleSize")); out.integer(via.integer("Lay1")); out.integer(via.integer("Lay2")); out.end();
     }
     out.end();
+}
+
+void Output::layer_stack(const Record& board) {
     if (board.child_count("LayerStackItems")) {
         const auto items = pcb_children(board, "LayerStackItems", "LayerStackItem");
         begin("LayerStack"); text_value(std::get<std::u16string>(board.get("LayerStackName", u"")), board); count(items.size());
@@ -879,17 +970,15 @@ void Output::classes(const Record& board, const PcbOutputOrder& order) {
     for (const auto& rule : order.classes()) {
         check_sections(rule, {"LayProperties", "AllowedVias", "RouteLayers", "LengthResults"});
         begin("NetClass"); text_value(rule.text("Name"), rule);
-        optional_fields(rule, {"Type", "HiddenID", "AllLayers", "CheckLength", "AllVias", "PerformDRC", "LengthDelta", "FixedLength", "Phase",
-            "Phase_ErrorLength", "MaxViasValue", "RouteMaxVias", "RouteMaxIncorrectWay", "RouteAllLayers", "MaxIncorrectWayValue",
-            "MaxUncoupledLength", "Tolerance"});
-        if (rule.has("RoutePriority")) field(rule, "RouteParity", "RoutePriority");
-        if (rule.has("PriorityValue")) field(rule, "ParityValue", "PriorityValue");
+        optional_fields(rule, {"Type", "AllLayers", "CheckLength", "AllVias", "PerformDRC", "Phase",
+            "Phase_ErrorLength", "LengthDelta", "FixedLength"});
         begin("LayProperties");
         for (const auto& property : order.layer_rows(rule, "LayProperties", "LayProperty", optional_boolean(rule, "AllLayers", false))) {
             begin("LayProperty");
-            optional_fields(property, {"Width", "Clearance", "DifClearance", "Neck_Width", "Neck_DifClearance", "Neck_MaxLength"});
-            if (property.has("MinWidth")) field(property, "MaxWidth", "MinWidth");
+            optional_fields(property, {"Width"});
             if (property.has("MaxWidth")) field(property, "MinWidth", "MaxWidth");
+            if (property.has("MinWidth")) field(property, "MaxWidth", "MinWidth");
+            optional_fields(property, {"Clearance", "DifClearance", "Neck_Width", "Neck_DifClearance", "Neck_MaxLength"});
             if (property.child_count("ClearanceDetails")) {
                 const auto details = property.child("ClearanceDetails");
                 begin("ClearDetails");
@@ -910,11 +999,16 @@ void Output::classes(const Record& board, const PcbOutputOrder& order) {
             begin("pt"); count(target->ordinal()); out.end();
         }
         out.end();
+        if (rule.has("RoutePriority")) field(rule, "RouteParity", "RoutePriority");
+        optional_fields(rule, {"RouteMaxVias", "RouteMaxIncorrectWay", "RouteAllLayers"});
+        if (rule.has("PriorityValue")) field(rule, "ParityValue", "PriorityValue");
+        optional_fields(rule, {"MaxViasValue", "MaxIncorrectWayValue", "MaxUncoupledLength", "Tolerance"});
         begin("RouteLayers");
         for (const auto& flag : order.layer_rows(rule, "RouteLayers", "Item")) {
             begin("pt"); out.boolean(optional_boolean(flag, "Enabled", true)); out.end();
         }
         out.end();
+        optional_fields(rule, {"HiddenID"});
         out.end();
     }
     out.end();
@@ -960,19 +1054,20 @@ void Output::nets(const Record& board, const PcbOutputOrder& order) {
     for (const auto& net : board.child("Nets").children("Net")) {
         check_sections(net, {"Pads", "TeardropParams", "Traces", "Teardrops"});
         begin("Net"); text_value(net.text("Name"), net);
+        optional_fields(net, {"Enabled", "ActivePoint", "ActiveLine"});
         field(net, "Number");
-        value("NetClass", order.class_number(net.target("Class")), net);
+        optional_fields(net, {"RouteMode", "Width", "Clearance"});
         value("ViaSize", via, net);
         value("ViaRing", (via - hole) / 2., net);
         value("ThroughVia", style.valid() && style.boolean("Through"), net);
-        optional_fields(net, {"Enabled", "Locked", "ShowLength", "CustomColor", "Highlighted", "RouteMode", "TraceColor",
-            "ActiveLine", "ActivePoint", "Width", "Clearance", "MeanderGap"});
         if (net.has("HideRatlines")) field(net, "HideConnections", "HideRatlines");
+        optional_fields(net, {"Locked", "ShowLength", "CustomColor", "TraceColor"});
+        value("NetClass", order.class_number(net.target("Class")), net);
+        optional_fields(net, {"Highlighted"});
         if (optional_integer(net, "HiddenId", -1) != -1)
             notices.add("net-update-key", "PCB ASC omits the persistent net key.", net, "Current net relationships remain.");
         if (optional_boolean(net, "AllowLoops", false))
             notices.add("net-loop-setting", "PCB ASC omits the net's loop permission.", net, "Current net relationships remain.");
-        teardrops(net);
         begin("Component");
         for (const auto& member : pcb_children(net, "Pads", "Item")) {
             const auto pad = member.target("Pad");
@@ -980,6 +1075,8 @@ void Output::nets(const Record& board, const PcbOutputOrder& order) {
             begin("pt"); out.integer(member.integer("ComponentIndex")); count(pad->ordinal() + 1); out.end();
         }
         out.end();
+        optional_fields(net, {"MeanderGap"});
+        teardrops(net);
         routes(net);
         out.end();
     }
@@ -999,6 +1096,22 @@ static std::u16string render_asc(const Document& document, const AscOutputContex
         const auto version = context.version.value_or(asc_default_write_version());
         if (!std::ranges::binary_search(asc_write_versions(), version))
             throw UnsupportedFileError("unsupported PCB ASC output revision", "pcb", "asc", version, "version");
+        if (document.schema() == pcb::schema()) {
+            const auto board = document.root().child("Board");
+            if (!board.child_count("Layers") || !board.child("Layers").child_count("Layer")) {
+                auto projected = document.clone();
+                auto target = projected.root().child("Board");
+                auto layers = target.child_count("Layers") ? target.child("Layers")
+                    : target.add("Layers", {"PcbCopperLayers", {}, {}});
+                (void)layers.add("Layer", new_layer(u"Top"));
+                (void)layers.add("Layer", new_layer(u"Bottom"));
+                const auto& diagnostics = context.diagnostics;
+                if (diagnostics.report) diagnostics.report->notices.push_back({"pcb-default-copper-layers", "asc",
+                    "Initialized Top and Bottom copper layers for the PCB ASC export.", {board.path()}, {},
+                    Severity::info, Operation::export_, diagnostics.file, diagnostics.label});
+                return detail::Output(context, stream).encode(projected, version);
+            }
+        }
         return detail::Output(context, stream).encode(document, version);
     } catch (const std::exception& error) {
         const auto& diagnostics = context.diagnostics;

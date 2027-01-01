@@ -9,23 +9,24 @@ class AscEncoder : private detail::AscFootprintOutput {
     const int version;
 
     void footprint(const Record& p) {
-        frame = detail::library_asc_frame(p);
+        const detail::LibraryFootprintSlots slots(p);
+        frame = FootprintFrame(p);
         out.begin("Pattern"); text_value(p.text("Name"), p); text_value(p.has("RefDes") ? p.text("RefDes") : std::u16string{}, p);
         optional_text(p, "Value"); fields(p, {"VariableParameter1", "VariableParameter2", "VariableParameter3", "VariableParameter4"});
         value("Width", Value{frame.width}, p); value("Height", Value{frame.height}, p);
-        fields(p, {"Spacing1", "Spacing2", "VariableParameter5", "Spacing3", "LockProperties", "PatternOrientation", "Number1", "Number2", "Type", "PadWidth", "PadHeight", "PadShape", "SurfacePad", "PadHole", "PadHoleH", "PadHoleType"});
-        point_rows(p, "PadPoints"); field(p, "PadShape_New", "PadShape"); value("PadAngle", Value{0.}, p);
-        fields(p, {"PadShape_X", "PadShape_Y", "PadCorner"}); field(p, "PadWidth_New", "PadWidth"); field(p, "PadHeight_New", "PadHeight"); pad_terminals(p);
+        fields(p, {"Spacing1", "Spacing2", "VariableParameter5", "Spacing3", "LockProperties", "PatternOrientation", "Number1", "Number2", "Type"});
+        default_pad(p);
         fields(p, {"PadMask_Percent", "PadMask_EdgeGap", "PadMask_SegmentGap", "PadMask_SegmentSide", "TopMask_State", "BotMask_State", "TopPaste_State", "BotPaste_State", "CustomSwell_New", "CustomShrink_New"});
         mask_segments(p);
-        pads(p);
-        drawings(p);
-        holes(p);
-        value("OriginX", Value{p.number("OriginX") - frame.center.x}, p); value("OriginY", Value{p.number("OriginY") - frame.center.y}, p);
+        pads(p, slots);
+        drawings(p, slots);
+        holes(p, slots);
+        const auto origin = frame.point(p.number("OriginX"), p.number("OriginY"));
+        value("OriginX", Value{origin.x}, p); value("OriginY", Value{origin.y}, p);
         fields(p, {"OriginCross", "OriginCircle", "OriginCommon", "OriginCourtyard", "Name_Description", "Name_Unique", "RecoveryCode", "RecoveryCode_Generator", "RecoveryCode_Model"});
-        field(p, "Manufacturer", "Pattern_Manufacturer"); groups(p); layers(p);
+        field(p, "Manufacturer", "Pattern_Manufacturer"); groups(p); layers(p, slots);
         user_fields(p);
-        dimensions(p); model(p); field(p, "Mounting"); optional_text(p, "Datasheet");
+        dimensions(p, slots); model(p); field(p, "Mounting"); optional_text(p, "Datasheet");
         field(p, "CategoryName", "Pattern_CategoryName"); field(p, "CategoryIndex", "Pattern_CategoryIndex");
         classifications(p, "Pattern_CategoryTypes", "CategoryTypeType");
         possible_names(p);

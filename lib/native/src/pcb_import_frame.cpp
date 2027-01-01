@@ -1,6 +1,8 @@
 #include "pcb_import_frame.hpp"
 #include "pcb_markings.hpp"
 
+#include <diptrace/detail/footprint_model.hpp>
+
 #include <cmath>
 #include <numbers>
 
@@ -27,7 +29,9 @@ PhysicalRows::PhysicalRows(LibraryImport& rows, Node pattern)
     : pads(children(rows, pattern, "Pads", "Pad")), drawings(children(rows, pattern, "Shapes", "Shape")),
       holes(children(rows, pattern, "Holes", "Hole")), dimensions(children(rows, pattern, "Dimensions", "Dimension")) {}
 
-std::optional<Bounds> footprint_bounds(LibraryImport& rows, const PhysicalRows& body, std::int64_t type, bool fiducials) {
+std::optional<Bounds> footprint_bounds(LibraryImport& rows, const PhysicalRows& body, std::int64_t type, bool fiducials,
+        std::optional<double> marking_axes_angle) {
+    const auto angle = marking_axes_angle.value_or(0.);
     std::optional<Bounds> result;
     const auto include = [&](const std::optional<Bounds>& bounds) {
         if (bounds) result = result ? result->united(*bounds) : *bounds;
@@ -41,9 +45,10 @@ std::optional<Bounds> footprint_bounds(LibraryImport& rows, const PhysicalRows& 
         geometry::Pad physical;
         physical.shape = shape;
         physical.position = xy(rows, pad, pad_type);
+        if (angle != 0.) physical.position = geometry::transform(physical.position, {}, angle);
         physical.width = rows.number(pad_type, pad, "PadWidth_New");
         physical.height = rows.number(pad_type, pad, "PadHeight_New");
-        physical.angle = rows.number(pad_type, pad, "PadAngle");
+        physical.angle = rows.number(pad_type, pad, "PadAngle") + angle;
         physical.corner = rows.number(pad_type, pad, "PadCorner");
         physical.surface = rows.boolean(pad_type, pad, "SurfacePad");
         physical.copper_offset = {rows.number(pad_type, pad, "PadShape_X"), rows.number(pad_type, pad, "PadShape_Y")};
@@ -52,10 +57,13 @@ std::optional<Bounds> footprint_bounds(LibraryImport& rows, const PhysicalRows& 
     }
     for (const auto item : body.drawings) {
         const auto shape = rows.integer(drawing_type, item, "Type");
-        if (shape > 0 && shape != 7) include(geometry::drawing_bounds(shape, points(rows, item, "Points_New")));
+        if (shape > 0 && shape != 7) include(rotated_footprint_drawing_bounds(shape, points(rows, item, "Points_New"), angle));
     }
-    for (const auto hole : body.holes) if (rows.boolean("Hole", hole, "Enabled"))
-        include(geometry::hole_bounds(xy(rows, hole, "Hole"), rows.number("Hole", hole, "Diam")));
+    for (const auto hole : body.holes) if (rows.boolean("Hole", hole, "Enabled")) {
+        const auto center = xy(rows, hole, "Hole");
+        if (marking_axes_angle) include(geometry::hole_bounds(geometry::transform(center, {}, angle), 0.));
+        else include(geometry::hole_bounds(center, rows.number("Hole", hole, "Diam")));
+    }
     return result;
 }
 
@@ -132,15 +140,18 @@ void shift_fixed_marking(LibraryImport& rows, Node node, std::string_view type, 
     rows.update(type, node, {{std::move(x), local_x}, {std::move(y), local_y}});
 }
 
-void rebase_placement(LibraryImport& rows, Node node, Node pattern, const PhysicalRows& body, Point delta, bool shift_origin) {
+void rebase_placement(LibraryImport& rows, Node node, Node pattern, const PhysicalRows& body, Point delta,
+        bool shift_origin, bool rotate_markings) {
     if (delta.x == 0. && delta.y == 0.) return;
     transform_footprint(rows, pattern, body, delta, false, shift_origin);
-    const auto position = geometry::transform(delta, xy(rows, node, component_type), rows.number(component_type, node, "Angle"));
+    const auto angle = rows.number(component_type, node, "Angle");
+    const auto position = geometry::transform(delta, xy(rows, node, component_type), angle);
     rows.update(component_type, node, {{"X", position.x}, {"Y", position.y}});
+    const auto marking_delta = rotate_markings ? delta : geometry::transform(delta, {}, angle);
     for (const auto label : pcb_marking_labels) for (const auto side : pcb_marking_sides)
-        shift_fixed_marking(rows, node, component_type, pcb_marking_prefix(label, "_", side), delta);
+        shift_fixed_marking(rows, node, component_type, pcb_marking_prefix(label, "_", side), marking_delta);
     for (const auto user : children(rows, node, "UserFields", "UserField")) for (const auto side : pcb_marking_sides)
-        shift_fixed_marking(rows, user, "PcbUserField", side, delta);
+        shift_fixed_marking(rows, user, "PcbUserField", side, marking_delta);
 }
 
 } // namespace diptrace::detail::pcb_placement_frame

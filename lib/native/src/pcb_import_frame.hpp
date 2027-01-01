@@ -17,11 +17,13 @@ struct PhysicalRows {
     PhysicalRows(LibraryImport&, Node pattern);
 };
 
-std::optional<geometry::Bounds> footprint_bounds(LibraryImport&, const PhysicalRows&, std::int64_t type, bool fiducials);
+std::optional<geometry::Bounds> footprint_bounds(LibraryImport&, const PhysicalRows&, std::int64_t type, bool fiducials,
+    std::optional<double> marking_axes_angle = {});
 enum class FootprintDomain { placed, cached };
 void transform_footprint(LibraryImport&, Node pattern, const PhysicalRows&, geometry::Point center, bool reflect,
     bool shift_origin, FootprintDomain domain = FootprintDomain::placed);
 void size_pattern(LibraryImport&, Node pattern, const std::optional<geometry::Bounds>&);
-void rebase_placement(LibraryImport&, Node component, Node pattern, const PhysicalRows&, geometry::Point delta, bool shift_origin);
+void rebase_placement(LibraryImport&, Node component, Node pattern, const PhysicalRows&, geometry::Point delta,
+    bool shift_origin, bool rotate_markings);
 
 } // namespace diptrace::detail::pcb_placement_frame

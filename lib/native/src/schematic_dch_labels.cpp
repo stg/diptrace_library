@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <unordered_set>
 
 namespace diptrace::detail {
 namespace {
@@ -58,6 +59,7 @@ std::int64_t other_edge(std::int64_t edge) {
 
 bool text_exceeds_body(LibraryImport& rows, Node part, geometry::Point size, const text::Layout& layout) {
     bool exceeds = false;
+    const geometry::Point edge{size.x / 2.1, size.y / 2.1};
     constexpr std::string_view type = "SymbolDrawing";
     for (const auto shape : rows.children(*rows.child(part, "Shapes"), "Shape")) {
         if (!rows.boolean(type, shape, "Enabled") || rows.integer(type, shape, "Type") != 10) continue;
@@ -74,7 +76,7 @@ bool text_exceeds_body(LibraryImport& rows, Node part, geometry::Point size, con
              false, rows.boolean(type, shape, "VectorFont"), family}, rows.number(type, shape, "TextAngle"),
             rows.number(type, shape, "LineSpacing"), -1, -1};
         const auto box = layout.bounds(drawing, text::DrawingKind::symbol);
-        exceeds |= box.left < -size.x / 2. || box.right > size.x / 2. || box.top < -size.y / 2. || box.bottom > size.y / 2.;
+        exceeds |= box.left < -edge.x || box.right > edge.x || box.top < -edge.y || box.bottom > edge.y;
     }
     return exceeds;
 }
@@ -203,6 +205,8 @@ void DchInput::modernize_labels(const DchPreamble& head, Node settings, std::spa
         style = {rows_.number("Settings", settings, "PartFontSize"), rows_.number("Schematic", head.schematic, "PartFontWidth"),
             rows_.number("Schematic", head.schematic, "PartFontScale"), false,
             rows_.boolean("Schematic", head.schematic, "PartFontVector"), context.font_name};
+        if (!style.vector && !context.font_name.empty())
+            rows_.update("Settings", settings, {{"MarkingFontName", std::u16string(context.font_name)}});
     }
     if (saved) for (const auto& symbol : symbols)
         instance_labels(rows_, symbol, *saved, rows_.children(*rows_.child(symbol.part, "UserFields"), "UserField"),
@@ -218,8 +222,27 @@ void normalize_placed_user_field_names(LibraryImport& rows, LibraryImport::Node 
     }
 }
 
-void DchInput::modernize_user_field_names(std::span<const DchPlacedSymbol> symbols) {
+void DchInput::modernize_user_fields(const DchPreamble& head, std::span<const DchPlacedSymbol> symbols) {
     for (const auto& symbol : symbols) normalize_placed_user_field_names(rows_, symbol.part);
+    if (!head.legacy_labels) return;
+
+    // Older DCH stores the two selected label choices, but has no global
+    // user-field table. Complete it from the enabled placed components.
+    const auto registry = rows_.child(head.schematic, "ShowUserfield_Global").value();
+    std::unordered_set<std::u16string> keys;
+    for (const auto row : rows_.children(registry, "pt"))
+        keys.insert(std::get<std::u16string>(rows_.get("GlobalUserField", row, "Value")));
+    for (const auto& symbol : symbols) {
+        if (!rows_.boolean("Part", symbol.part, "Enabled")) continue;
+        const auto fields = rows_.child(symbol.part, "UserFields").value();
+        for (const auto row : rows_.children(fields, "UserField")) {
+            auto name = std::get<std::u16string>(rows_.get("ComponentUserField", row, "Name"));
+            auto key = user_field_label_key(name);
+            if (keys.insert(key).second)
+                (void)rows_.append("GlobalUserField", registry, "pt", {{"Name", std::move(name)}, {"Value", std::move(key)},
+                    {"Show", std::int64_t{2}}, {"Align", std::int64_t{7}}});
+        }
+    }
 }
 
 void DchInput::shift_label_anchors(Node part, geometry::Point center) {

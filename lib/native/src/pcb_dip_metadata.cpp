@@ -118,6 +118,7 @@ void DipInput::panel_settings(Node board) {
     if (version_ >= 50) rows_.update("PcbPanel", panel,
         {{"CombinedRadius", input_.number()}, {"KeepMaterial", input_.boolean()}, {"BorderTabs", integer()}});
     else rows_.update("PcbPanel", panel, {{"CombinedRadius", 3.6}, {"KeepMaterial", false}, {"BorderTabs", std::int64_t{0}}});
+    if (version_ < 53) rows_.update("PcbPanel", panel, {{"PanelizeSingle", false}});
     if (version_ < 55) {
         const auto dx = rows_.number("Board", board, "PanelDX"), dy = rows_.number("Board", board, "PanelDY");
         rows_.update("PcbPanel", panel, {{"LeftGap", dx}, {"RightGap", dx}, {"TopGap", dy}, {"BottomGap", dy}});

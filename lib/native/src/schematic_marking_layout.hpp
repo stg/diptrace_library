@@ -6,11 +6,12 @@
 #include <diptrace/text.hpp>
 
 #include <array>
+#include <optional>
 #include <unordered_map>
 
 namespace diptrace::detail {
 
-std::u16string schematic_marking_family(const Record& design);
+std::optional<std::u16string> schematic_marking_family(const Record& design);
 
 [[nodiscard]] inline text::Style marking_metrics(const schematic::MarkingStyle& style) {
     return {style.font_size, style.font_width, style.font_scale, style.monospaced, style.vector, style.font_name};

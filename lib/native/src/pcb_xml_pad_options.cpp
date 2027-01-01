@@ -1,4 +1,5 @@
 #include "pcb_xml_input.hpp"
+#include "pcb_teardrop_fields.hpp"
 #include "xml_pad_mask.hpp"
 
 namespace diptrace::detail {
@@ -7,10 +8,12 @@ constexpr auto teardrop_type = "TeardropParameters";
 
 std::vector<NamedValue> teardrop_fields(XMLFields& fields) {
     std::vector<NamedValue> result;
-    result.reserve(10);
-    for (const auto name : {"PadVia", "Smd", "Trace", "TJunc"}) result.push_back({name, fields.integer(name, 0)});
-    for (const auto name : {"PadViaWidth", "PadViaLength", "SmdWidth", "SmdLength", "TraceLength", "TJuncLength"})
-        result.push_back({name, fields.number(name, 0.)});
+    result.reserve(pcb_teardrop_fields.size());
+    for (const auto& field : pcb_teardrop_fields) {
+        auto value = std::holds_alternative<std::int64_t>(field.default_value)
+            ? Value{fields.integer(field.name, 0)} : Value{fields.number(field.name, 0.)};
+        result.push_back({std::string(field.name), std::move(value)});
+    }
     return result;
 }
 } // namespace
@@ -62,7 +65,12 @@ bool PcbXmlInput::pad_options_record(Frame& row, const Frame& parent) {
         break;
     }
     case Tag::pad_teardrop: pad_options().teardrop = teardrop_fields(f); break;
-    case Tag::net_teardrop: rows_.update(teardrop_type, row.node, teardrop_fields(f)); break;
+    case Tag::net_teardrop: {
+        const auto values = teardrop_fields(f);
+        if (default_pcb_teardrop_fields(values)) rows_.assembler().erase_leaf(row.node);
+        else rows_.update(teardrop_type, row.node, values);
+        break;
+    }
     case Tag::pad_thermals: break;
     default: return false;
     }
@@ -74,6 +82,10 @@ void PcbXmlInput::apply_pad_options(Node pad, const PlacedPadOptions& input) {
     const auto segments = [&](std::string_view kind, const auto& source) {
         if (!source) return;
         const auto existing = rows_.child(pad, kind);
+        if (source->empty()) {
+            if (existing) rows_.assembler().erase_closed_subtrees(std::span{&*existing, 1});
+            return;
+        }
         const auto list = existing ? *existing : rows_.append("PasteSegments", pad, kind);
         if (existing) rows_.assembler().erase_closed_subtrees(rows_.children(list, "pt"));
         for (const auto& [x1, y1, x2, y2] : *source)
@@ -99,7 +111,8 @@ void PcbXmlInput::apply_pad_options(Node pad, const PlacedPadOptions& input) {
             resolved({row, thermal.layer.key, thermal.layer.position}, layer_keys_, "Layer", "pad thermal layer");
         }
     }
-    if (!input.teardrop.empty()) (void)rows_.append(teardrop_type, pad, "TeardropParams", input.teardrop);
+    if (!input.teardrop.empty() && !default_pcb_teardrop_fields(input.teardrop))
+        (void)rows_.append(teardrop_type, pad, "TeardropParams", input.teardrop);
 }
 
 } // namespace diptrace::detail

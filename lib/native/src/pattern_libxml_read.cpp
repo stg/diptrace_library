@@ -28,10 +28,14 @@ public:
         resources.emplace(detail::read_library_xml_resources(input, *this, library, new_pattern(),
             {"DipTrace-PatternLibrary", "libxml", deferred, detail::xml_physical_vocabulary(), context.diagnostics}));
         if (!resources->header.version) throw xml::Error({0, 1, 0}, "missing XML Version");
-        physical_width = detail::pattern_xml_physical_width(*resources->header.version);
+        const auto profile = detail::pattern_xml_profile(*resources->header.version);
+        physical_width = profile.physical_font_width;
+        resources->catalogue_by_name = profile.catalogue_by_name;
         update("PatternLibrary", library, {{"Name", resources->header.name}, {"Hint", resources->header.hint}});
         collection = append("Patterns", library, "Patterns");
         input.parse(*this);
+        if (profile.catalogue_by_name)
+            detail::normalize_library_xml_catalogue(*this, resources->categories, context.diagnostics, "libxml");
         if (used_styles.size() != resources->pad_styles.size() && context.diagnostics.report)
             context.diagnostics.report->notices.push_back({"unused-pad-styles", "libxml", "Removed unused pad-style declarations.", {},
                 "current data and available relationships retained", Severity::info, Operation::import_,

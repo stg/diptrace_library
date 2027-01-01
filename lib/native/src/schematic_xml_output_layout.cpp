@@ -18,8 +18,12 @@ constexpr std::string_view text_alignments[]{"Left", "Center", "Right"};
 
 void SchematicXmlEncoder::sheet_settings() {
     const auto pages = schematic_children(design_, "Pages", "Page");
-    const auto active = options_.active_sheet.value_or(static_cast<std::size_t>(design_.integer("ActiveSheet")));
+    const auto displayed = static_cast<std::size_t>(design_.integer("ActiveSheet"));
+    const auto active = options_.active_sheet.value_or(displayed);
     if (active >= pages.size()) throw ReferenceError("DCHXML active sheet must identify an existing page");
+    const auto document = design_.parent().value();
+    const auto display_scale = document.number("Scale");
+    const geometry::Point display_position{document.number("Xpos"), document.number("Ypos")};
     const auto settings = design_.child("Settings");
     out_.begin("SheetSettings");
     field("DisplayTitles", settings.boolean("DisplayTitles"));
@@ -33,14 +37,25 @@ void SchematicXmlEncoder::sheet_settings() {
         const auto type = page.integer("PageType");
         const auto block_id = page.integer("PageHiddenId");
         label("Type", xml_label(type, sheet_types));
-        if (type != 0) field("BlockId", block_id);
+        if (type != 0 || (version_ >= 52 && block_id != 0)) field("BlockId", block_id);
         else if (block_id != 0)
             notices_.add("normal-sheet-id", "DCHXML omits the saved identifier of a normal sheet.", page,
                 "The source identifier and all sheet references remain editable.");
-        const auto position = units_.xml_point({page.number("PageXPos"), page.number("PageyPos")});
-        field("XPos", position.x);
-        field("YPos", position.y);
-        field("Scale", page.number("PageScale"));
+        geometry::Point position{page.number("PageXPos"), page.number("PageyPos")};
+        auto scale = page.number("PageScale");
+        // XML stores a viewport per sheet. Save the current document view
+        // on the source's displayed sheet, even when opening another sheet
+        // is requested for the destination.
+        if (page.ordinal() == displayed && (position != display_position || scale * 100. != display_scale)) {
+            notices_.add("schematic-xml-active-viewport", "DCHXML saves the current viewport on its sheet.", page,
+                "The viewport last saved for this sheet is replaced in the XML output.", Severity::info);
+            position = display_position;
+            if (scale * 100. != display_scale) scale = display_scale / 100.;
+        }
+        const auto printed_position = units_.xml_point(position);
+        field("XPos", printed_position.x);
+        field("YPos", printed_position.y);
+        field("Scale", scale);
         for (const auto& [name, own] : {std::pair{"SheetWidth", "PageWidth"}, {"SheetHeight", "PageHeight"},
                 {"LeftMargin", "FLeft"}, {"TopMargin", "FTop"}, {"RightMargin", "FRight"}, {"BottomMargin", "FBottom"}})
             field(name, units_.from_shared(page.number(own)));

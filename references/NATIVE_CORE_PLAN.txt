@@ -1,15 +1,19 @@
-Native-core migration
-=====================
+Native-core migration record
+============================
 
 Status
 ------
 The source checkout and wheel use the C++20 core for all four families and
 all declared binary, ASC and XML profiles. See doc/CPP_API.md and doc/API.md
-for the current interfaces. Corpus acceptance and the independent platform
-build checks are tracked as distinct requirements below.
+for the current interfaces. The migration notes below record the port.
 
-Implementation notes from the port
-----------------------------------
+Run current fidelity comparisons against the native core, directly or through
+its Python bindings. Use observable DipTrace behavior and canonical
+conversions as the reference for format behavior. The archived Python source
+is available for historical context. Its runs belong to the migration record.
+
+Historical implementation notes from the port
+---------------------------------------------
 The C++20 target provides shared scalar wire
 codecs, compact storage, experimental C++ ownership/field/reference editing,
 shared geometry/text services, native pattern and component authoring catalogues,
@@ -533,15 +537,15 @@ should silently select different measurements. Derived measurement caches stay
 bounded and separate from authored data. Missing-font/fallback policy remains
 explicit; font files and earlier measurements are not preservation metadata.
 
-Migration and acceptance
-------------------------
+Original migration acceptance criteria
+--------------------------------------
 1. Pin a current four-family performance/fidelity baseline and public API contracts.
 2. Prove native record storage, handles and references against representative data.
 3. Complete a real native read/edit/write path, including normal model validation.
    Start with the standalone physical family, then reuse it for components;
    migrate schematic/PCB together where their shared infrastructure benefits.
-4. Port remaining formats, versions, rules and projections. Retain the released
-   Python implementation as a development oracle, not a mirrored production model.
+4. Port remaining formats, versions, rules and projections. During the port,
+   the released Python implementation served as a migration baseline.
 5. Run full applicable API/application checks, canonical comparisons and repeated
    geometry/reference stability checks; measure each family's large import/export
    time, retained model memory, peak memory, indexes, wrappers and debug overhead.

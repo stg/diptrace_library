@@ -10,15 +10,18 @@ bool PcbXmlInput::electrical_record(Frame& row) {
     switch (row.tag) {
     case Tag::net: {
         const auto mode = f.take("RouteMode");
+        const auto meander = f.take("MeanderGap");
         nets_.back().key = f.required("Id").integer();
         remember(net_keys_, row, nets_.back().key, "net", true);
         net_positions_.emplace(nets_.back().key, nets_.size() - 1);
         if (const auto key = f.integer("NetClass", -1); key != -1) net_classes_.push_back({node, key, row.position});
         rows_.update("PcbNet", node, {{"Name", f.text("Name", u"")}, {"Enabled", true},
-            {"RouteMode", mode ? mode->choice(pcb_xml_labels::route_modes) : 0}});
-        fields(row, node, "PcbNet", Measure::boolean, {"Locked", "HideRatlines", "ShowLength", "CustomColor", "AllowLoops", "Highlighted"});
+            {"RouteMode", mode ? mode->choice(pcb_xml_labels::route_modes) : 0},
+            {"Highlighted", f.boolean("Highlighted", false)}, {"MeanderGap", meander ? units_.to_shared(meander->number()) : -1.}});
+        fields(row, node, "PcbNet", Measure::boolean, {"Locked", "HideRatlines", "ShowLength", "CustomColor", "AllowLoops"});
         fields(row, node, "PcbNet", Measure::integer, {"TraceColor", "ActiveLine", "ActivePoint", "HiddenId"});
-        fields(row, node, "PcbNet", Measure::length, {"Width", "Clearance", "MeanderGap"});
+        if (const auto copy = f.take("Width")) nets_.back().routing_copy.width = std::get<double>(value(*copy, Measure::length));
+        if (const auto copy = f.take("Clearance")) nets_.back().routing_copy.clearance = std::get<double>(value(*copy, Measure::length));
         if (!rows_.child(node, "Pads")) (void)rows_.append("PcbNetMembers", node, "Pads");
         if (!rows_.child(node, "Traces")) (void)rows_.append("PcbTraces", node, "Traces");
         if (!rows_.child(node, "Teardrops")) (void)rows_.append("PcbTeardrops", node, "Teardrops");

@@ -57,8 +57,11 @@ enum class DrawingKind { footprint, symbol };
 class Layout {
 public:
     explicit Layout(std::shared_ptr<const SystemFontMetrics> system = {},
-                    const VectorFont& vector = builtin_vector_font(),
                     double resolution = 10, double font_scale = 1);
+    Layout(std::shared_ptr<const SystemFontMetrics> system, const VectorFont& vector,
+           double resolution = 10, double font_scale = 1);
+    // A receiving format may select a built-in profile without replacing an explicit vector font.
+    [[nodiscard]] Layout with_default_vector(VectorProfile profile) const;
     [[nodiscard]] geometry::Bounds bounds(const Drawing& drawing, DrawingKind kind) const;
     // Older footprint ASC boxes use just the first line and quarter-turn angle.
     // This is an output projection; it does not change authored text or angle.
@@ -71,6 +74,7 @@ private:
     std::shared_ptr<const SystemFontMetrics> system_;
     VectorFont vector_;
     double resolution_, font_scale_;
+    bool explicit_vector_ = true;
     [[nodiscard]] geometry::Bounds vector_bounds(const Drawing& drawing, bool legacy) const;
     [[nodiscard]] double point_size(double size, double divisor) const;
     [[nodiscard]] Metrics system_measure(std::u16string_view value, std::u16string_view family, double size) const;

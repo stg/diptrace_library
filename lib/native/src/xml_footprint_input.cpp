@@ -1,6 +1,8 @@
 #include "xml_footprint_input.hpp"
+#include "schematic_footprint_projection.hpp"
 #include "schematic_schema.hpp"
 
+#include <diptrace/detail/footprint_model.hpp>
 #include <diptrace/pattern.hpp>
 #include <diptrace/detail/library_xml_input.hpp>
 #include <diptrace/unicode.hpp>
@@ -38,6 +40,15 @@ struct Frame {
     Frame(Part p, std::string_view name, std::span<const xml::Attribute> attrs, xml::Position at)
         : part(p), tag(name), fields(attrs, vocabulary, name, at), position(at) {}
 };
+
+void append_schematic_drawing_boundary(LibraryImport& rows, Node drawings) {
+    (void)rows.append_tree(default_schematic_footprint_drawing(), drawings, "Shape");
+}
+
+void append_schematic_hole_boundary(LibraryImport& rows, Node holes) {
+    (void)rows.append("Hole", holes, "Hole", {{"Enabled", false}, {"Locked", false},
+        {"X", 0.}, {"Y", 0.}, {"Diam", 0.}, {"HoleDiam", 0.}});
+}
 }
 
 struct XmlFootprintInput::Impl final : private LocalFootprint, public xml::Events {
@@ -52,6 +63,8 @@ struct XmlFootprintInput::Impl final : private LocalFootprint, public xml::Event
     bool physical_width;
     bool schematic;
     bool pcb;
+    bool legacy_group_positions;
+    bool measured_schematic_body = true;
     std::string_view pad_type, hole_type, drawing_type, dimension_type, group_ref;
     bool complete = false;
     std::u16string pattern_key;
@@ -59,6 +72,7 @@ struct XmlFootprintInput::Impl final : private LocalFootprint, public xml::Event
     std::vector<Frame> frames;
     std::vector<geometry::Point> drawing_points;
     std::vector<std::u16string> drawing_lines;
+    std::optional<geometry::Bounds> arc_bounds;
     std::map<std::int64_t, std::int64_t> pad_ids, shape_ids, hole_ids;
     std::map<std::int64_t, std::optional<Node>> group_ids;
     std::size_t group_count = 0;
@@ -101,16 +115,33 @@ struct XmlFootprintInput::Impl final : private LocalFootprint, public xml::Event
     }
     std::vector<geometry::Point> polygon(Node owner, std::string_view kind) {
         std::vector<geometry::Point> result;
-        for (const auto row : build.children(one(owner, kind), "pt")) result.push_back({build.number("Point", row, "X"), build.number("Point", row, "Y")});
+        if (const auto points = build.child(owner, kind))
+            for (const auto row : build.children(*points, "pt"))
+                result.push_back({build.number("Point", row, "X"), build.number("Point", row, "Y")});
         return result;
     }
     void include_pad(Node node) {
-        const auto contour = polygon(node, "PadPoints_New"); geometry::Pad pad;
+        auto contour = polygon(node, "PadPoints_New"); geometry::Pad pad;
         pad.shape = build.integer(pad_type, node, "PadShape_New"); pad.position = {build.number(pad_type, node, "X"), build.number(pad_type, node, "Y")};
         pad.width = build.number(pad_type, node, "PadWidth_New"); pad.height = build.number(pad_type, node, "PadHeight_New");
         pad.angle = build.number(pad_type, node, "PadAngle"); pad.corner = build.number(pad_type, node, "PadCorner");
         pad.surface = build.boolean(pad_type, node, "SurfacePad"); pad.copper_offset = {build.number(pad_type, node, "PadShape_X"), build.number(pad_type, node, "PadShape_Y")};
-        pad.polygon = contour; include(geometry::pad_bounds(pad));
+        if (schematic) {
+            SchematicPadProjection view{pad.position, pad.width, pad.height, pad.corner, false, std::move(contour)};
+            if (!prepare_schematic_pad(view, pad.shape, pad.surface, pad.angle)) {
+                measured_schematic_body = false;
+                return;
+            }
+            pad.position = view.anchor;
+            pad.width = view.width;
+            pad.height = view.height;
+            pad.corner = view.corner;
+            pad.polygon = view.points;
+            include(schematic_pad_selection(pad, pad.shape == 20 ? build.number(pad_type, node, "PadHole") : 0.));
+        } else {
+            pad.polygon = contour;
+            include(geometry::pad_bounds(pad));
+        }
     }
     void pad(Frame& frame) {
         auto& f = frame.fields; std::u16string key; const auto& source = style(f, frame.position, &key);
@@ -121,13 +152,17 @@ struct XmlFootprintInput::Impl final : private LocalFootprint, public xml::Event
         if (schematic || pcb) data.push_back({"Id", public_id});
         if (schematic) data.push_back({"Number_New", static_cast<std::int64_t>(pads.size())});
         const auto node = build.append(pad_type, one(current, "Pads"), "Pad", data);
-        detail::apply_library_pad_style(build, node, true, source, pad_type);
-        if (const auto side = f.take("Side")) {
-            constexpr std::string_view sides[]{"Top", "Bottom"}; build.update(pad_type, node, {{"Sided", side->choice(sides) == 1}});
-        }
+        constexpr std::string_view sides[]{"Top", "Bottom"};
+        const auto side = f.take("Side");
+        const auto bottom = side && side->choice(sides) == 1;
+        const auto style_side = std::ranges::find(source.values, "Sided", &NamedValue::name);
+        const auto style_bottom = style_side != source.values.end() && std::get<bool>(style_side->value);
+        const bool reflect = !schematic && !pcb && side && bottom != style_bottom;
+        detail::apply_library_pad_style(build, node, true, source, pad_type, !schematic && !pcb, reflect);
+        if (side) build.update(pad_type, node, {{"Sided", bottom}});
         if (!explicit_standard) implicit_styles.push_back({node, std::move(key)});
         links.push_back({node, pad_type, f.integer("Group", -1), -1}); pads.push_back(node);
-        if (!schematic && !pcb) include_pad(node);
+        if (!pcb) include_pad(node);
     }
     void font(XMLFields& f, std::string_view type, Node node, bool integral_legacy) {
         const auto legacy = integral_legacy ? static_cast<double>(f.integer("FontSize", 6)) : f.number("FontSize", 6);
@@ -150,7 +185,10 @@ struct XmlFootprintInput::Impl final : private LocalFootprint, public xml::Event
         const auto line_width = f.take("LineWidth");
         const auto width = line_width ? units.to_shared(line_width->number()) : -1.;
         if (type != 7 && f.has("Lines")) error(frame.position, "geometric XML drawings cannot contain text lines");
-        if (!schematic && physical_catalogue && type <= 0) {
+        const auto inactive_library_drawing = !schematic && !pcb && type <= 0;
+        if ((pcb && physical_catalogue && type <= 0)
+                || (inactive_library_drawing && (type < 0 || !std::ranges::any_of(drawing_points,
+                    [](auto point) { return point != geometry::Point{}; })))) {
             shapes.push_back({});
             return;
         }
@@ -158,6 +196,7 @@ struct XmlFootprintInput::Impl final : private LocalFootprint, public xml::Event
         const auto collection = one(current, "Shapes");
         Node node = [&] {
             if (schematic) {
+                if (shapes.size() == 1) append_schematic_drawing_boundary(build, collection);
                 const auto shape = build.append_tree(default_schematic_footprint_drawing(), collection, "Shape");
                 build.update(row, shape, {{"Type", type}, {"Locked", locked}, {"Layer", layer}, {"AllLayers", all_layers}, {"Width", width}});
                 return shape;
@@ -183,30 +222,47 @@ struct XmlFootprintInput::Impl final : private LocalFootprint, public xml::Event
                 {"TextAlign", choice(f, "TextAlign", horz, 0, horz[2])}, {"LineSpacing", f.number("LineSpacing", 1.2)}});
         } else {
             build.update(row, node, {{"Width", width}});
-            if (!schematic && !pcb) include(geometry::drawing_bounds(type, drawing_points));
+            if (schematic) include(schematic_drawing_selection(type, drawing_points));
+            else if (!pcb) {
+                const auto bounds = geometry::drawing_bounds(type, drawing_points);
+                include(bounds);
+                if (type == 6 && bounds)
+                    arc_bounds = arc_bounds ? arc_bounds->united(*bounds) : bounds;
+            }
         }
-        links.push_back({node, row, group, selected}); shapes.push_back(node);
+        links.push_back({node, row, group, selected});
+        shapes.push_back(inactive_library_drawing ? std::nullopt : std::optional{node});
     }
     void hole(Frame& frame) {
         auto& f = frame.fields; const auto key = f.required("Id").integer(); id(hole_ids, key, holes.size(), frame.position);
         const auto p = point(f); const auto diameter = units.to_shared(f.number("Diam", 0));
-        const auto node = build.append(hole_type, one(current, "Holes"), "Hole", {{"Enabled", true}, {"Locked", f.boolean("Locked", false)},
+        const auto collection = one(current, "Holes");
+        if (schematic && holes.size() == 1) append_schematic_hole_boundary(build, collection);
+        const auto node = build.append(hole_type, collection, "Hole", {{"Enabled", true}, {"Locked", f.boolean("Locked", false)},
             {"X", p.x}, {"Y", p.y}, {"Diam", diameter}, {"HoleDiam", units.to_shared(f.number("HoleDiam", 0))}});
         links.push_back({node, hole_type, f.integer("Group", -1), -1}); holes.push_back(node);
-        if (!schematic && !pcb) include(geometry::hole_bounds(p, diameter));
+        if (!pcb) include(geometry::hole_bounds(p, diameter));
     }
     void group(Frame& frame) {
         auto& f = frame.fields; const bool identified = f.has("Id"); auto key = f.integer("Id", static_cast<std::int64_t>(group_count++));
         if (const auto alternative = f.take("Number")) {
             const auto number = alternative->integer(); if (identified && key != number) error(frame.position, "conflicting group keys"); key = number;
         }
-        const auto enabled = f.boolean("Enabled", true); const auto xy = point(f);
+        const auto enabled = f.boolean("Enabled", true);
+        const bool default_position = format == "elixml" && !legacy_group_positions;
+        const bool position_x = default_position || f.has("X");
+        const bool position_y = default_position || f.has("Y");
+        const auto xy = point(f);
         std::optional<Node> node;
         if (enabled) {
             const auto collection = one(current, "Pattern_Groups");
             if (schematic) node = build.append("LocalGroup", collection, "pt", {{"Enabled", true}, {"Id", active_group_count++}, {"X", xy.x}, {"Y", xy.y}});
             else if (pcb) node = build.append("PcbLocalGroup", collection, "pt", {{"Enabled", true}, {"X", xy.x}, {"Y", xy.y}});
-            else node = build.append("PatternLocalGroup", collection, "pt");
+            else {
+                node = build.append("PatternLocalGroup", collection, "pt");
+                if (position_x || position_y) group_positions.push_back({*node,
+                    position_x ? std::optional{xy.x} : std::nullopt, position_y ? std::optional{xy.y} : std::nullopt});
+            }
         }
         else notice("local-group-normalization", "Removed an inactive local group; members remain ungrouped.");
         if (!group_ids.emplace(key, node).second) error(frame.position, "duplicate group Id");
@@ -237,19 +293,27 @@ struct XmlFootprintInput::Impl final : private LocalFootprint, public xml::Event
         endpoints.push_back({node, selections[0], selections[1]}); dimensions.push_back(node);
     }
     void catalogue() {
-        if (bind_xml_catalogue(build, current, "Pattern", resources.categories, std::move(category_name), category_key,
-                one(current, "Pattern_CategoryTypes"), classifications))
-            notice("library-catalogue-normalization", "Resolved standalone classifications by name.");
+        const auto adaptation = bind_xml_catalogue(build, current, "Pattern", resources.categories, std::move(category_name),
+            category_key, one(current, "Pattern_CategoryTypes"), classifications, resources.catalogue_by_name);
+        if (adaptation == XMLCatalogueAdaptation::omitted_unnamed_classifications)
+            notice("unnamed-library-category", "XML import omits classification selections without a category name.", Severity::warning);
+        else if (adaptation == XMLCatalogueAdaptation::normalized)
+            notice("library-catalogue-normalization", "Normalized standalone XML catalogue selections.");
     }
     void endpoint(Node source, Endpoint value, std::string_view side) {
-        if (value.mode >= 0 && value.mode <= 2 && value.subobject >= 0) {
-            const auto& ids = value.mode == 0 ? pad_ids : value.mode == 1 ? shape_ids : hole_ids;
-            const auto found = ids.find(value.subobject);
+        const bool terminal_owner_key = !schematic && !pcb && value.mode == 3;
+        const auto key = terminal_owner_key ? value.object : value.subobject;
+        if ((terminal_owner_key || (value.mode >= 0 && value.mode <= 2)) && key >= 0) {
+            const auto& ids = value.mode == 1 ? shape_ids : value.mode == 2 ? hole_ids : pad_ids;
+            const auto found = ids.find(key);
             if (found == ids.end() || (value.mode == 1 && !shapes.at(static_cast<std::size_t>(found->second)))) {
-                build.update(dimension_type, source, {{"Attachment"+std::string(side), UnresolvedReference{{{"Connected", value.mode}, {"SubObject", value.subobject}, {"Point", value.point}}}}});
+                std::vector<NamedValue> selectors{{"Connected", value.mode}, {"SubObject", value.subobject}, {"Point", value.point}};
+                if (terminal_owner_key) selectors.push_back({"Object", value.object});
+                build.update(dimension_type, source, {{"Attachment"+std::string(side), UnresolvedReference{std::move(selectors)}}});
                 notice("unresolved-local-reference", "A dimension target is unavailable.", Severity::warning); return;
             }
-            value.subobject = found->second;
+            if (terminal_owner_key) value.object = found->second;
+            else value.subobject = found->second;
         }
         detail::bind_library_endpoint(build, source, value, side, *this, dimension_type, drawing_type);
     }
@@ -267,9 +331,14 @@ struct XmlFootprintInput::Impl final : private LocalFootprint, public xml::Event
         }
         for (const auto suffix : {"1", "2", "3"}) build.update("Pattern", node, {{"Spacing"+std::string(suffix), units.to_shared(f.number("Float"+std::string(suffix), 0))}});
         for (const auto suffix : {"1", "2"}) build.update("Pattern", node, {{"Number"+std::string(suffix), f.integer("Int"+std::string(suffix), 0)}});
-        if (f.has("RefDes")) build.update("Pattern", node, {{"RefDes", f.required("RefDes").text()}});
-        if (pcb) build.update("Pattern", node, {{"Value", f.text("Value", u"")}});
-        else if (!schematic && !physical_catalogue && f.has("Value")) build.update("Pattern", node, {{"Value", f.required("Value").text()}});
+        if (const auto prefix = f.take("RefDes")) {
+            auto value = prefix->text();
+            if (schematic || pcb || !value.empty()) build.update("Pattern", node, {{"RefDes", std::move(value)}});
+        }
+        if (!schematic && (pcb || !physical_catalogue) && f.has("Value"))
+            build.update("Pattern", node, {{"Value", f.required("Value").text()}});
+        else if (pcb)
+            build.assembler().remove_optional(node, build.field("Pattern", "Value"));
         if (schematic || physical_catalogue) pattern_key = f.required("PatternStyle").text();
         for (const auto name : {"Name_Description", "Name_Unique"}) build.update("Pattern", node, {{name, f.text(name, u"")}});
         build.update("Pattern", node, {{"Pattern_Manufacturer", f.text("Manufacturer", u"")}});
@@ -297,27 +366,46 @@ struct XmlFootprintInput::Impl final : private LocalFootprint, public xml::Event
         }
         for (const auto& item : endpoints) { endpoint(item.node, item.first, "1"); endpoint(item.node, item.second, "2"); }
         if (physical_catalogue)
+            // PCB footprint selections may have a key with no saved label.
             read_xml_classifications(build, current, "Pattern", *physical_catalogue, resources.categories,
-                std::move(category_name), category_key, one(current, "Pattern_CategoryTypes"), classifications);
+                std::move(category_name), category_key, one(current, "Pattern_CategoryTypes"), classifications, !pcb);
         else catalogue();
-        if (schematic) append_schematic_footprint_boundary(build, current);
-        else if (!pcb) center_library_footprint(build, node, *this);
+        if (schematic) {
+            if (measured_schematic_body && body)
+                build.update("Pattern", node, {{"Width", body->width() > 0. ? body->width() : .0001},
+                    {"Height", body->height() > 0. ? body->height() : .0001}});
+            (void)build.append_tree(schematic_xml_boundary_pad(), one(current, "Pads"), "Pad");
+            // Metadata alone does not define a drawing or hole address space.
+            if (pads.size() > 1 || shapes.size() > 1 || holes.size() > 1 || !endpoints.empty()) {
+                const auto drawings = one(current, "Shapes"), drills = one(current, "Holes");
+                if (shapes.size() == 1) append_schematic_drawing_boundary(build, drawings);
+                if (holes.size() == 1) append_schematic_hole_boundary(build, drills);
+                append_schematic_drawing_boundary(build, drawings);
+                append_schematic_hole_boundary(build, drills);
+            }
+        }
+        else if (!pcb) {
+            // Legacy component XML positions already use the centered group frame.
+            const auto center = body ? standalone_xml_footprint_center(*body, arc_bounds, units) : geometry::Point{};
+            center_library_footprint(build, node, *this, center, !legacy_group_positions);
+        }
     }
 
 public:
     Impl(LibraryImport& owner, Node pattern, const LibraryXMLResources& styles, bool use_physical_width,
          Diagnostics report, std::string_view file_format, std::set<std::u16string>& used, LibraryImport* inherited_catalogue,
-         XmlFootprintTarget target)
+         XmlFootprintTarget target, bool use_legacy_group_positions)
         : build(owner), current(pattern), resources(styles), units(styles.header.units),
           diagnostics(std::move(report)), format(file_format), used_styles(used), physical_catalogue(inherited_catalogue),
           physical_width(use_physical_width), schematic(target == XmlFootprintTarget::schematic_cache), pcb(target == XmlFootprintTarget::pcb_cache),
+          legacy_group_positions(use_legacy_group_positions),
           pad_type(schematic ? "Pad" : "LibraryPad"), hole_type(schematic ? "Hole" : "LibraryHole"),
           drawing_type(schematic ? "PatternDrawing" : "LibraryPatternDrawing"),
           dimension_type(schematic ? "Dimension" : "LibraryDimension"), group_ref(schematic ? "GroupRef" : "Group") {
         pads.push_back({});
         shapes.push_back({});
         holes.push_back({});
-        if (schematic) append_schematic_footprint_boundary(build, current);
+        if (schematic) (void)build.append_tree(schematic_xml_boundary_pad(), one(current, "Pads"), "Pad");
     }
     std::optional<Node> pad_by_key(std::int64_t key) const {
         const auto found = pad_ids.find(key);
@@ -479,17 +567,16 @@ public:
 };
 
 void append_schematic_footprint_boundary(LibraryImport& rows, LibraryImport::Node pattern) {
-    (void)rows.append_tree(default_schematic_pad(), rows.child(pattern, "Pads").value(), "Pad");
-    (void)rows.append_tree(default_schematic_footprint_drawing(), rows.child(pattern, "Shapes").value(), "Shape");
-    (void)rows.append("Hole", rows.child(pattern, "Holes").value(), "Hole", {{"Enabled", false}, {"Locked", false},
-        {"X", 0.}, {"Y", 0.}, {"Diam", 0.}, {"HoleDiam", 0.}});
+    (void)rows.append_tree(schematic_xml_boundary_pad(), rows.child(pattern, "Pads").value(), "Pad");
+    append_schematic_drawing_boundary(rows, rows.child(pattern, "Shapes").value());
+    append_schematic_hole_boundary(rows, rows.child(pattern, "Holes").value());
 }
 
 XmlFootprintInput::XmlFootprintInput(LibraryImport& build, Node pattern, const LibraryXMLResources& resources,
     bool physical_width, Diagnostics diagnostics, std::string_view format, std::set<std::u16string>& used,
-    LibraryImport* physical_catalogue, XmlFootprintTarget target)
+    LibraryImport* physical_catalogue, XmlFootprintTarget target, bool legacy_group_positions)
     : impl_(std::make_unique<Impl>(build, pattern, resources, physical_width,
-         std::move(diagnostics), format, used, physical_catalogue, target)) {}
+         std::move(diagnostics), format, used, physical_catalogue, target, legacy_group_positions)) {}
 XmlFootprintInput::~XmlFootprintInput() = default;
 const XMLVocabulary& xml_physical_vocabulary() { return vocabulary; }
 std::int64_t xml_pattern_drawing_type(const XMLValue& value) { return value.choice(drawing_types); }

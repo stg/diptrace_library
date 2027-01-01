@@ -3,6 +3,7 @@
 #include "schematic_saved_routes.hpp"
 
 #include <diptrace/conversion.hpp>
+#include <diptrace/detail/dch_compatibility.hpp>
 #include <diptrace/detail/library_import.hpp>
 #include <diptrace/wire.hpp>
 
@@ -97,7 +98,8 @@ struct DchTopology {
 // Consumers of subsequent blocks continue with the same cursor and rows.
 class DchInput {
 public:
-    explicit DchInput(std::span<const std::uint8_t> bytes);
+    explicit DchInput(std::span<const std::uint8_t> bytes, std::vector<DchCompatibilitySpan>* compatibility = nullptr,
+                      DchFootprintLayouts* footprint_layouts = nullptr);
     [[nodiscard]] int version() const noexcept { return version_; }
     [[nodiscard]] wire::Reader& cursor() noexcept { return input_; }
     [[nodiscard]] LibraryImport& rows() noexcept { return rows_; }
@@ -133,13 +135,17 @@ public:
     void modernize_geometry(std::span<const DchPlacedSymbol> symbols,
         std::span<const DchCachedDefinition> definitions);
     void modernize_cache(const DchPreamble& preamble, std::span<const DchPlacedSymbol> symbols);
-    void modernize_user_field_names(std::span<const DchPlacedSymbol> symbols);
+    void modernize_user_fields(const DchPreamble& head, std::span<const DchPlacedSymbol> symbols);
     void modernize_symbol_text(const DchPreamble& preamble, std::span<const DchPlacedSymbol> symbols);
     [[nodiscard]] Document finish_records();
     [[nodiscard]] Document finish_design(const DchPreamble& preamble, std::span<const DchPlacedSymbol> symbols,
                                          const Diagnostics& diagnostics = {});
 
 private:
+    void compatibility_field(DchCompatibilityField field, std::size_t begin) {
+        if (compatibility_) compatibility_->push_back({field, begin, input_.position()});
+    }
+
     void bind_hierarchy(const DchPreamble& preamble, std::span<const DchPlacedSymbol> symbols);
 
     static constexpr int differential_classes_since = 35;
@@ -153,12 +159,12 @@ private:
     void placed_pins(DchPlacedSymbol& symbol);
     void symbol_drawings(LibraryImport::Node part, bool placed);
     void shift_label_anchors(LibraryImport::Node part, geometry::Point center);
-    [[nodiscard]] DchFootprint footprint_parameters(LibraryImport::Node owner);
+    [[nodiscard]] DchFootprint footprint_parameters(LibraryImport::Node owner, DchFootprintOffsets* layout);
     void footprint_user_fields(LibraryImport::Node pattern);
     void default_pad_points(LibraryImport::Node pattern);
     void footprint_pads(LibraryImport::Node pattern);
-    void footprint_graphics(DchFootprint& footprint);
-    void footprint_drawings(DchFootprint& footprint, geometry::Point size);
+    void footprint_graphics(DchFootprint& footprint, DchFootprintOffsets* layout);
+    void footprint_drawings(DchFootprint& footprint, geometry::Point size, DchFootprintOffsets* layout);
     void footprint_dimensions(DchFootprint& footprint);
     void bind_footprint_dimensions(const DchFootprint& footprint);
     void footprint_model(LibraryImport::Node pattern);
@@ -167,14 +173,14 @@ private:
     void classifications(LibraryImport::Node owner, std::string_view kind);
     void cached_pins(LibraryImport::Node symbol);
     void discard_obsolete_groups(std::size_t member_collections);
-    [[nodiscard]] DchCachedDefinition cached_definition(LibraryImport::Node slot);
+    [[nodiscard]] DchCachedDefinition cached_definition(LibraryImport::Node slot, DchFootprintOffsets* layout);
     void synthesize_definition(LibraryImport::Node slot, LibraryImport::Node part);
     void restore_cached_symbol_size(LibraryImport::Node symbol);
     void differential_pairs(const DchPreamble& preamble, const DchTopology& topology);
     [[nodiscard]] Tuple marking_values(unsigned integers, bool placed);
     void drawing_text_properties(std::string_view type, LibraryImport::Node shape);
     LibraryImport::Node drawing_groups(LibraryImport::Node owner, std::string_view collection);
-    void extended_footprint(const DchFootprint& footprint, bool placed);
+    void extended_footprint(const DchFootprint& footprint, bool placed, DchFootprintOffsets* layout);
     void extended_symbol(LibraryImport::Node symbol, bool placed);
     void supplier(LibraryImport::Node symbol, bool placed);
     void advanced_simulation(LibraryImport::Node simulator);
@@ -185,6 +191,10 @@ private:
     wire::Reader input_;
     int version_;
     LibraryImport rows_;
+    std::vector<LibraryImport::Node> recovered_pin_pads_;
+    std::vector<LibraryImport::Node> unavailable_pin_pads_;
+    std::vector<DchCompatibilitySpan>* compatibility_;
+    DchFootprintLayouts* footprint_layouts_;
 };
 
 } // namespace diptrace::detail

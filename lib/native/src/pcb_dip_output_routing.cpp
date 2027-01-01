@@ -2,6 +2,7 @@
 #include "pcb_dip_wire.hpp"
 #include "pcb_import_pairs.hpp"
 #include "pcb_route_output.hpp"
+#include "pcb_teardrop_fields.hpp"
 
 #include <diptrace/detail/library_output.hpp>
 
@@ -240,8 +241,7 @@ void DipEncoder::trace_phases(const Record& trace) {
 void DipEncoder::initial_pairs() {
     for (const auto& net_class : order_.classes()) {
         numbers(net_class, {"Phase", "Phase_ErrorLength"});
-        for (const auto& rule : order_.layer_rows(net_class, "LayProperties", "LayProperty",
-                optional_boolean(net_class, "AllLayers", false)))
+        for (const auto& rule : order_.class_layer_rows(net_class))
             numbers(rule, {"Neck_Width", "Neck_DifClearance", "Neck_MaxLength"}, -1.);
     }
 
@@ -281,6 +281,13 @@ void DipEncoder::differential_sides(const Record& pair, bool tuning) {
 }
 
 void DipEncoder::routing_extensions() {
+    if (!board_.child_count("LastDRC")) {
+        const auto has_current = board_.child_count("DRC") != 0;
+        notices_.add("pcb-previous-rules-default", has_current
+            ? "DIP initializes the missing previous design-rule settings from the current rules."
+            : "DIP supplies defaults for the missing previous design-rule settings.",
+            board_, "The saved profile will be available after reopening.", Severity::info);
+    }
     drc_profile(last_drc_profile());
     for (const auto& pair : pcb_children(board_, "DifferentialPairs", "DifferentialPair")) {
         flags(pair, {"AutoPadPoints"});
@@ -394,9 +401,14 @@ void DipEncoder::length_rules() {
 }
 
 void DipEncoder::teardrop_parameters(const Record& owner) {
-    const auto params = owner.valid() && owner.child_count("TeardropParams") ? owner.child("TeardropParams") : Record{};
-    integers(params, {"PadVia", "Smd", "Trace", "TJunc"});
-    numbers(params, {"PadViaWidth", "PadViaLength", "SmdWidth", "SmdLength", "TraceLength", "TJuncLength"});
+    const bool live = owner.valid();
+    const auto params = live && owner.child_count("TeardropParams") ? owner.child("TeardropParams") : Record{};
+    for (const auto& field : pcb_teardrop_fields) {
+        if (const auto preset = std::get_if<double>(&field.default_value)) {
+            const auto implicit = live ? *preset : 0.;
+            out_.number(params.valid() ? optional_number(params, field.name, 0.) : implicit);
+        } else integer(params.valid() ? optional_integer(params, field.name, 0) : 0);
+    }
 }
 
 void DipEncoder::teardrops() {

@@ -110,6 +110,9 @@ void DipInput::layer_stack(const DipPreamble& head, const DipSettings& settings,
     const auto stack = rows_.append("PcbLayerStackItems", head.board, "LayerStackItems");
     if (version_ <= 42) {
         initialize_pcb_stack(rows_, head.board, stack);
+        for (const auto& placement : placements) for (const auto& pad : placement.pads)
+            if (pad) rows_.update("PcbPad", pad->pad, {{"SignalDelay", 0.}});
+        rows_.update("PcbSettings", settings.display, {{"StackLength", false}, {"SignalDelayLength", false}});
         return;
     }
     auto name = text();
@@ -141,7 +144,15 @@ void DipInput::layer_stack(const DipPreamble& head, const DipSettings& settings,
 
 std::vector<DipLengthScope> DipInput::length_rules(const DipPreamble& head, const DipBoardLayout& layout,
         std::span<DipPlacement> placements, std::span<const DipNetSlot> nets, const Diagnostics& diagnostics) {
-    if (version_ <= 42) return {};
+    if (version_ <= 42) {
+        const auto working = rows_.append("PcbLengthRule", head.board, "MainLengthRule",
+            {{"Name", u""}, {"FixedLength", -1.}, {"Delta", 7.62}});
+        (void)rows_.append("PcbLengthConnections", working, "Rules");
+        (void)rows_.append("PcbLengthRules", head.board, "LengthRules");
+        for (const auto& net : nets)
+            if (net.net) rows_.update("PcbNet", *net.net, {{"Highlighted", false}});
+        return {};
+    }
     const DipSavedPads pads(placements, input_.position());
     const auto by_net = index_dip_nets(nets, input_.position());
     const auto main = decode_length_rule(input_, head.classes.size());
@@ -195,7 +206,11 @@ std::vector<DipLengthScope> DipInput::length_rules(const DipPreamble& head, cons
 }
 
 void DipInput::meanders(std::span<const DipNetSlot> nets, const DipPairRouting& routing) {
-    if (version_ <= 43) return;
+    if (version_ <= 43) {
+        for (const auto& net : nets)
+            if (net.net) rows_.update("PcbNet", *net.net, {{"MeanderGap", -1.}});
+        return;
+    }
     const auto read_points = [&](std::optional<Node> collection, std::string_view kind, std::size_t count, bool side) {
         const auto points = collection ? rows_.children(*collection, kind) : std::vector<Node>{};
         for (std::size_t i = 0; i < count; ++i) {

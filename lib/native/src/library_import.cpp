@@ -83,8 +83,64 @@ RecordInit pattern_import_prototype(std::string_view type) {
     }
     return {std::string(type), {}, {}};
 }
+bool has_library_hole_data(bool enabled, bool locked, geometry::Point position, double diameter, double drill) {
+    // Empty boundary slots can carry a group index without owning a hole.
+    return enabled || locked || position.x != 0 || position.y != 0 || diameter != 0 || drill != 0;
+}
+bool FootprintModel3DFields::configured() const {
+    if (!file.empty() || !variable_file.empty() || offset != Vector{} || rotation != Vector{} ||
+        ipc_offset != geometry::Point{} || height != 0. || type != 0 || mirror || no_search || keep_pins ||
+        (units != 0 && units != -1)) return true;
+
+    // The vacant 3D block uses unit scale and stock gray, or a zero scale
+    // that can also carry a cleared color with the default unit selection.
+    if (scale == Vector{1., 1., 1.}) return color != default_color;
+    return scale != Vector{} || (color != default_color && (color != 0 || units != 0));
+}
+
+void append_footprint_model(LibraryImport& build, LibraryImport::Node pattern, const FootprintModel3DFields& fields) {
+    const auto model = build.append("Model3D", pattern, "Model3D", {
+        {"Model3DFile", fields.file}, {"Model3DFile_Variable", fields.variable_file},
+        {"Mirror", fields.mirror}, {"NoSearch", fields.no_search}, {"Units", fields.units},
+        {"IPC_XOff", fields.ipc_offset.x}, {"IPC_YOff", fields.ipc_offset.y}, {"AutoHeight", fields.height},
+        {"AutoColor", fields.color}, {"Type", fields.type}, {"KeepPins", fields.keep_pins},
+    });
+    const auto add_vector = [&](std::string_view kind, std::string_view type, const FootprintModel3DFields::Vector& values) {
+        (void)build.append(type, model, kind, {{"X", values[0]}, {"Y", values[1]}, {"Z", values[2]}});
+    };
+    add_vector("Offset", "ModelOffset", fields.offset);
+    add_vector("Rotate", "ModelRotate", fields.rotation);
+    add_vector("Zoom", "ModelZoom", fields.scale);
+}
+
+bool has_footprint_model_settings(LibraryImport& build, LibraryImport::Node model) {
+    static constexpr std::string_view type = "Model3D";
+    FootprintModel3DFields fields;
+    fields.file = std::get<std::u16string>(build.get(type, model, "Model3DFile"));
+    fields.variable_file = std::get<std::u16string>(build.get(type, model, "Model3DFile_Variable"));
+    fields.mirror = build.boolean(type, model, "Mirror");
+    fields.no_search = build.boolean(type, model, "NoSearch");
+    fields.units = build.integer(type, model, "Units");
+    fields.ipc_offset = {build.number(type, model, "IPC_XOff"), build.number(type, model, "IPC_YOff")};
+    fields.height = build.number(type, model, "AutoHeight");
+    fields.color = build.integer(type, model, "AutoColor");
+    fields.type = build.integer(type, model, "Type");
+    fields.keep_pins = build.boolean(type, model, "KeepPins");
+    const auto load_vector = [&](std::string_view kind, std::string_view vector_type, FootprintModel3DFields::Vector& values) {
+        if (const auto node = build.child(model, kind))
+            values = {build.number(vector_type, *node, "X"), build.number(vector_type, *node, "Y"),
+                      build.number(vector_type, *node, "Z")};
+    };
+    load_vector("Offset", "ModelOffset", fields.offset);
+    load_vector("Rotate", "ModelRotate", fields.rotation);
+    load_vector("Zoom", "ModelZoom", fields.scale);
+    return fields.configured();
+}
+
 void LocalFootprint::include(std::optional<geometry::Bounds> bounds) { if (bounds) body = body ? body->united(*bounds) : bounds; }
-void LocalFootprint::clear() { body.reset(); pads.clear(); shapes.clear(); holes.clear(); dimensions.clear(); pending.clear(); }
+void LocalFootprint::clear() {
+    body.reset(); pads.clear(); shapes.clear(); holes.clear(); dimensions.clear(); pending.clear(); group_positions.clear();
+}
 namespace {
 using Node = LibraryImport::Node;
 std::optional<Node> at(const std::vector<std::optional<Node>>& items, std::int64_t index) {
@@ -141,18 +197,41 @@ void bind_library_endpoint(LibraryImport& build, Node source, const LibraryEndpo
     build.update(dimension_type, source, {{reference, UnresolvedReference{std::move(selectors)}}});
     if (container) build.resolve(source, "AttachmentContainer" + std::string(side), *container);
 }
-void bind_local_footprint(LibraryImport& build, const LocalFootprint& objects, std::span<const Node> groups) {
+bool index_library_group(LibraryGroupKeys& groups, std::int64_t key, std::optional<Node> group) {
+    const auto [row, inserted] = groups.try_emplace(key, LibraryGroupKey{group});
+    if (!inserted) row->second = {{}, true};
+    return inserted;
+}
+
+bool bind_library_group(LibraryImport& build, Node source, std::string_view type,
+        std::int64_t key, const LibraryGroupKeys& groups) {
+    if (key < 0) return false;
+    if (const auto row = groups.find(key); row != groups.end() && !row->second.ambiguous) {
+        if (row->second.target) build.resolve(source, "Group", *row->second.target);
+        return false;
+    }
+    build.update(type, source, {{"Group", UnresolvedReference{{{"Index", key}}}}});
+    return true;
+}
+
+void bind_local_footprint(LibraryImport& build, const LocalFootprint& objects, const LibraryGroupKeys& groups,
+        const Diagnostics& diagnostics, std::string_view format) {
+    std::size_t unavailable = 0;
     for (const auto& link : objects.pending) {
-        if (link.group >= 0) {
-            if (static_cast<std::uint64_t>(link.group) >= groups.size()) throw std::invalid_argument("group selection is outside its collection");
-            build.resolve(link.source, "Group", groups[static_cast<std::size_t>(link.group)]);
-        }
+        if (bind_library_group(build, link.source, link.type, link.group, groups)) ++unavailable;
         if (link.pad >= 0) {
             const auto target = at(objects.pads, link.pad);
-            if (!target) throw std::invalid_argument("drawing pad selection is outside its active collection");
-            build.resolve(link.source, "Pad", *target);
+            if (target) build.resolve(link.source, "Pad", *target);
+            else if (build.integer(link.type, link.source, "Type") == 0)
+                build.update(link.type, link.source, {{"Pad", UnresolvedReference{{{"Index", link.pad}}}}});
+            else throw std::invalid_argument("drawing pad selection is outside its active collection");
         }
     }
+    if (diagnostics.report && unavailable)
+        diagnostics.report->notices.push_back({"unresolved-local-reference", std::string(format),
+            "Unavailable or ambiguous footprint group selections (" + std::to_string(unavailable) + ").", {},
+            "The original selectors remain available in the model.", Severity::warning, Operation::import_,
+            diagnostics.file, diagnostics.label});
 }
 std::optional<Node> select_catalogue_entry(LibraryImport& build, Node source, std::string_view reference,
         std::optional<Node> scope, std::string_view kind, std::int64_t key, std::u16string name, std::string_view category_owner) {
@@ -168,9 +247,15 @@ std::optional<Node> select_catalogue_entry(LibraryImport& build, Node source, st
         {{std::string(reference), UnresolvedReference{{{"Index", key}, {"Name", std::move(name)}}}}});
     return {};
 }
-void center_library_footprint(LibraryImport& build, Node p, const LocalFootprint& objects) {
-    const auto body = objects.body;
-    const auto c = body ? body->center() : geometry::Point{0, 0};
+void center_library_footprint(LibraryImport& build, Node p, const LocalFootprint& objects, bool shift_group_positions) {
+    center_library_footprint(build, p, objects, objects.body ? objects.body->center() : geometry::Point{}, shift_group_positions);
+}
+void center_library_footprint(LibraryImport& build, Node p, const LocalFootprint& objects, geometry::Point c,
+                             bool shift_group_positions) {
+    const auto group_shift = shift_group_positions ? c : geometry::Point{0, 0};
+    for (const auto& [group, x, y] : objects.group_positions)
+        build.update("PatternLocalGroup", group, {{"Position", Tuple{x ? Value{*x - group_shift.x} : Value{Null{}},
+                                                                    y ? Value{*y - group_shift.y} : Value{Null{}}}}});
     if (c.x == 0 && c.y == 0) return;
     std::vector<NamedValue> values; values.reserve(6);
     const auto shift = [&](std::string_view type, Node node, std::initializer_list<std::string_view> names) {
@@ -181,9 +266,12 @@ void center_library_footprint(LibraryImport& build, Node p, const LocalFootprint
     };
     shift("Pattern", p, {"OriginX", "OriginY"});
     for (const auto pad : objects.pads) if (pad) shift("LibraryPad", *pad, {"X", "Y"});
-    for (const auto hole : objects.holes) if (hole) shift("LibraryHole", *hole, {"X", "Y"});
-    for (const auto shape : objects.shapes) if (shape)
-        for (const auto point : build.children(*build.child(*shape, "Points_New"), "pt")) shift("Point", point, {"X", "Y"});
+    if (const auto holes = build.child(p, "Holes"))
+        for (const auto hole : build.children(*holes, "Hole")) shift("LibraryHole", hole, {"X", "Y"});
+    if (const auto drawings = build.child(p, "Shapes"))
+        for (const auto shape : build.children(*drawings, "Shape"))
+            if (const auto points = build.child(shape, "Points_New"))
+                for (const auto point : build.children(*points, "pt")) shift("Point", point, {"X", "Y"});
     for (const auto dimension : objects.dimensions) shift("LibraryDimension", dimension, {"X1", "Y1", "X2", "Y2", "XD", "YD"});
     shift("Model3D", *build.child(p, "Model3D"), {"IPC_XOff", "IPC_YOff"});
 }

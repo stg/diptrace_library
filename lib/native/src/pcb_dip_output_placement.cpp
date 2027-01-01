@@ -6,6 +6,7 @@
 #include "pcb_import_dimensions.hpp"
 
 #include <diptrace/detail/numeric.hpp>
+#include <diptrace/refdes.hpp>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -29,6 +30,19 @@ double dimension_or_marker(const Record& pad, std::string_view field) {
 }
 
 } // namespace
+
+void report_omitted_placed_pattern_prefix(const Record& component, const Record& pattern, const ExportNotices& notices) {
+    if (!notices.enabled() || !pattern.has("RefDes")) return;
+    const auto prefix = pattern.text("RefDes");
+    if (prefix.empty()) return;
+    if (prefix == split_refdes(component.text("RefDes")).prefix) {
+        notices.add("placed-pattern-reference-default", "Destination omits the default footprint reference prefix.", pattern,
+            "The placed reference designator supplies the same prefix.", Severity::info);
+    } else {
+        notices.add("placed-pattern-metadata", "Destination omits an independent footprint reference prefix.", pattern,
+            "The placed reference designator remains available.");
+    }
+}
 
 std::int64_t dip_output_quarters(double angle) {
     const auto coarse = round_integral((wire::number_ticks(angle) / 10'000.) / (std::numbers::pi / 2.));
@@ -127,7 +141,7 @@ const std::vector<PcbPlacementOutput>& DipEncoder::placements() {
         const auto rows = board_.child("Components").children("Component");
         placements_.reserve(rows.size());
         for (const auto& component : rows)
-            placements_.push_back(pcb_placement_output(component, show_fiducials, notices_));
+            placements_.push_back(pcb_placement_output(component, board_, show_fiducials, notices_));
         plan_captions();
     }
     return placements_;
@@ -264,7 +278,9 @@ void DipEncoder::pad_mask_states(const Record& pad, bool extended) {
 void DipEncoder::footprint_compatibility_point(const Record& owner, Point position, Point dimensions) {
     constexpr double limit = 100'000.;
     for (const auto& [coordinate, size] : {std::pair{position.x, dimensions.x}, {position.y, dimensions.y}}) {
-        const auto scaled = size != 0. ? coordinate / size : 0.;
+        // Derive the legacy ratio from the full coordinate and extent this file will store.
+        const auto saved_size = round_four_decimals(size);
+        const auto scaled = saved_size != 0. ? round_four_decimals(coordinate) / saved_size : 0.;
         const auto bounded = std::clamp(scaled, -limit, limit);
         if (scaled != bounded)
             notices_.add("footprint-compatibility-coordinate", "Bounded the legacy footprint coordinate.", owner,
@@ -273,7 +289,7 @@ void DipEncoder::footprint_compatibility_point(const Record& owner, Point positi
     }
 }
 
-void DipEncoder::footprint_drawing(const Record& drawing, Point dimensions, Point origin, bool placed) {
+void DipEncoder::footprint_drawing(const Record& drawing, Point dimensions, Point origin, bool placed, std::optional<Point> position) {
     const bool active = drawing.valid();
     const auto type = active ? drawing.integer("Type") : 0;
     integer(placed && type == 7 && optional_boolean(drawing, "MarkingGenerated", false) ? 700 : type);
@@ -282,7 +298,8 @@ void DipEncoder::footprint_drawing(const Record& drawing, Point dimensions, Poin
             drawing, "The drawing geometry is retained.");
     const auto points = pcb_children(drawing, "Points_New", "pt");
     const auto compatibility_point = [&](const Record& point) {
-        footprint_compatibility_point(drawing, {point.number("X") - origin.x, point.number("Y") - origin.y}, dimensions);
+        const auto logical = position ? *position : Point{point.number("X"), point.number("Y")};
+        footprint_compatibility_point(drawing, {logical.x - origin.x, logical.y - origin.y}, dimensions);
     };
     const auto control_count = type > 0 && type < 8 ? std::min<std::size_t>(points.size(), type == 6 ? 3 : 2) : 0;
     for (std::size_t i = 0; i < 3; ++i) {
@@ -401,11 +418,12 @@ void DipEncoder::model_extensions(const Record& model) {
 }
 
 void DipEncoder::placed_components() {
-    constexpr std::string_view footprint_text[]{"RefDes", "Value", "Datasheet", "Pattern_Manufacturer"};
+    constexpr std::string_view footprint_text[]{"Value", "Datasheet", "Pattern_Manufacturer"};
     for (const auto& placed : placements()) {
         placement_header(placed);
         const auto& pattern = placed.pattern;
         const auto via_layers = static_via_exclusions(placed.component);
+        report_omitted_placed_pattern_prefix(placed.component, pattern, notices_);
         if (options_.diagnostics.report && std::ranges::any_of(footprint_text, [&](const auto field) {
                 return pattern.has(field) && !pattern.text(field).empty();
             }))
@@ -429,7 +447,7 @@ void DipEncoder::placed_components() {
         const auto authored_shapes = optional_child(pattern, "Shapes");
         count(2 + (authored_shapes.valid() ? authored_shapes.child_count("Shape") : 0) + placed.captions.size());
         placed_drawing_slots(placed, [&](const Record& drawing) {
-            footprint_drawing(drawing, placed.dimensions, placed.shift, true);
+            footprint_drawing(drawing, placed.dimensions, placed.shift, true, placed.marking_position(drawing));
         }, [&](const PcbCaptionDrawing& caption) { caption_drawing(placed, caption); });
         array_count("Holes", "Hole");
         footprint_slots(pattern, "Holes", "Hole", [&](const Record& hole) { placed_hole(hole, placed.shift); });
@@ -464,12 +482,13 @@ void DipEncoder::placement_geometry(const PcbPlacementOutput& placed, const PcbP
     rounded_integer(optional_number(component, "MarkingFontSize", 5.));
     flags(component, {"MarkingFontAll"});
 
+    const auto marking_shift = placed.marking_shift();
     const auto marking = [&](const Record& owner, const std::string& name) {
         const auto align = optional_integer(owner, name + "Align", 0);
         integer(placed.hide_markings ? 2 : optional_integer(owner, name + "Show", 0));
         integers(owner, {name + "Align", name + "Horz", name + "Vert"});
-        out_.number(optional_number(owner, name + "X", 0.) - (align == 8 ? placed.shift.x : 0.));
-        out_.number(optional_number(owner, name + "Y", 0.) - (align == 8 ? placed.shift.y : 0.));
+        out_.number(optional_number(owner, name + "X", 0.) - (align == 8 ? marking_shift.x : 0.));
+        out_.number(optional_number(owner, name + "Y", 0.) - (align == 8 ? marking_shift.y : 0.));
         numbers(owner, {name + "Angle"});
     };
     for (const auto name : pcb_marking_labels) for (const auto side : pcb_marking_sides)
@@ -484,7 +503,7 @@ void DipEncoder::placement_geometry(const PcbPlacementOutput& placed, const PcbP
         pad_shape_extension(pad);
     });
     placed_drawing_slots(placed, [&](const Record& drawing) {
-        footprint_drawing_extension(drawing, placed.shift);
+        footprint_drawing_extension(drawing, placed.shift, placed.marking_position(drawing));
         integers(drawing, {"Group"}, -1);
         flags(drawing, {"MarkingGenerated"});
     }, [&](const PcbCaptionDrawing& caption) { caption_extension(placed, caption); });
@@ -517,10 +536,11 @@ void DipEncoder::pad_shape_extension(const Record& pad) {
     paste_geometry(pad);
 }
 
-void DipEncoder::footprint_drawing_extension(const Record& drawing, Point shift) {
+void DipEncoder::footprint_drawing_extension(const Record& drawing, Point shift, std::optional<Point> position) {
     for (const auto& point : pcb_children(drawing, "Points_New", "pt")) {
-        out_.number(point.number("X") - shift.x);
-        out_.number(point.number("Y") - shift.y);
+        const auto logical = position ? *position : Point{point.number("X"), point.number("Y")};
+        out_.number(logical.x - shift.x);
+        out_.number(logical.y - shift.y);
     }
     drawing_text_extensions(drawing);
     flags(drawing, {"AllLayers"});

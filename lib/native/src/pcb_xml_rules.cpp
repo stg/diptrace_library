@@ -1,5 +1,6 @@
 #include "pcb_xml_input.hpp"
 #include "pcb_dip_wire.hpp"
+#include "pcb_routing_priority.hpp"
 
 #include <algorithm>
 #include <map>
@@ -23,6 +24,7 @@ bool PcbXmlInput::rule_record(Frame& row) {
     using enum Measure;
     const auto node = row.node;
     auto& f = row.fields;
+    const std::int64_t default_priority = minimum_routing_priority_ ? 1 : 0;
     const auto optional_collection = [&](std::string_view type, std::string_view kind) {
         if (!rows_.child(node, kind)) (void)rows_.append(type, node, kind);
     };
@@ -48,8 +50,7 @@ bool PcbXmlInput::rule_record(Frame& row) {
         }
         rows_.update("PcbNetClass", node, values);
         if (!f.has("Autorouting")) rows_.update("PcbNetClass", node, {{"RouteAllLayers", true},
-            {"PriorityValue", std::int64_t{1}}, {"MaxViasValue", std::int64_t{10'000}}, {"MaxIncorrectWayValue", 30'000.}});
-        optional_collection("PcbClassLayerProperties", "LayProperties");
+            {"PriorityValue", default_priority}, {"MaxViasValue", std::int64_t{10'000}}, {"MaxIncorrectWayValue", 30'000.}});
         optional_collection("PcbAllowedVias", "AllowedVias");
         optional_collection("PcbRouteLayers", "RouteLayers");
         classes_.push_back(std::move(current));
@@ -86,8 +87,9 @@ bool PcbXmlInput::rule_record(Frame& row) {
     case Tag::autorouting:
         rows_.update("PcbNetClass", node, {{"RoutePriority", f.boolean("RoutePriority", false)},
             {"RouteMaxVias", f.boolean("RouteMaxVias", false)}, {"RouteMaxIncorrectWay", f.boolean("RouteMaxIncorrectWay", false)},
-            {"RouteAllLayers", f.boolean("RouteAllLayers", true)}, {"PriorityValue", f.integer("PriorityValue", 1)},
+            {"RouteAllLayers", f.boolean("RouteAllLayers", true)}, {"PriorityValue", f.integer("PriorityValue", default_priority)},
             {"MaxViasValue", f.integer("MaxViasValue", 10'000)}, {"MaxIncorrectWayValue", f.number("MaxIncorrectWayValue", 30'000.)}});
+        if (minimum_routing_priority_) normalize_pcb_routing_priority(rows_, node, diagnostics_, "dipxml");
         break;
     case Tag::route_layer:
         rows_.update("PcbRouteLayer", node, {{"Enabled", XMLValue(row.content, XMLRole::boolean, row.position).boolean()}});
@@ -106,6 +108,7 @@ void PcbXmlInput::finish_rules(std::span<const Node> layers) {
     for (std::size_t i = 0; i < layers.size(); ++i)
         layer_positions.emplace(std::get<std::u16string>(rows_.get("PcbCopperLayer", layers[i], "Name")), i);
     std::vector<Node> copies;
+    bool initialized = false;
     constexpr auto row_type = "PcbClassLayerProperty";
     for (std::size_t index = 0; index < classes_.size(); ++index) {
         const auto& input = classes_[index];
@@ -114,7 +117,27 @@ void PcbXmlInput::finish_rules(std::span<const Node> layers) {
             throw xml::Error(input.position, "PCB XML routing flags require one entry per copper layer");
         for (std::size_t layer = 0; layer < route_layers.size(); ++layer) rows_.resolve(route_layers[layer], "Layer", layers[layer]);
 
-        if (!input.uniform && (input.properties.size() != layers.size() || layer_positions.size() != layers.size()))
+        if (!rows_.child(input.node, "LayProperties")) {
+            // An omitted table asks the editor for initial rules. An explicit
+            // empty table leaves the class without rules.
+            const auto properties = rows_.append("PcbClassLayerProperties", input.node, "LayProperties");
+            const auto count = input.uniform ? std::size_t{1} : layers.size();
+            const auto width = default_trace_width_.value_or(0.);
+            const auto clearance = default_trace_clearance_.value_or(0.);
+            for (std::size_t i = 0; i < count; ++i) {
+                const auto primary = index == 0 && i == 0;
+                const auto rule = rows_.append(row_type, properties, "LayProperty", {
+                    {"Width", primary || input.differential ? width : -1.},
+                    {"Clearance", primary || input.differential ? clearance : -1.},
+                    {"DifClearance", input.differential ? clearance : -1.}, {"MinWidth", .03}, {"MaxWidth", 300.}});
+                if (!input.uniform) rows_.resolve(rule, "Layer", layers[i]);
+                (void)rows_.append("PcbClassClearanceDetails", rule, "ClearanceDetails");
+            }
+            initialized = true;
+            continue;
+        }
+        if (!input.uniform && !input.properties.empty() &&
+                (input.properties.size() != layers.size() || layer_positions.size() != layers.size()))
             throw xml::Error(input.position, "PCB XML properties require one rule per named copper layer");
         std::vector<bool> assigned(input.uniform ? 0 : layers.size());
         for (std::size_t ordinal = 0; ordinal < input.properties.size(); ++ordinal) {
@@ -130,16 +153,21 @@ void PcbXmlInput::finish_rules(std::span<const Node> layers) {
                 rows_.resolve(property.node, "Layer", layers[position]);
             }
             const bool defaults = index == 0 && position == 0;
-            const auto set = [&](std::string_view name, const std::optional<double>& preference, bool replace) {
-                if (preference && (replace || (input.differential && rows_.number(row_type, property.node, name) <= -1.)))
+            const auto fill = [&](std::string_view name, const std::optional<double>& preference) {
+                if (preference && rows_.number(row_type, property.node, name) <= 0.)
                     rows_.update(row_type, property.node, {{std::string(name), *preference}});
             };
-            set("Width", default_trace_width_, defaults);
-            set("Clearance", default_trace_clearance_, defaults);
-            set("DifClearance", default_trace_clearance_, false);
+            if (defaults || input.differential) {
+                fill("Width", default_trace_width_);
+                fill("Clearance", default_trace_clearance_);
+            }
+            if (input.differential) fill("DifClearance", default_trace_clearance_);
         }
     }
     if (!copies.empty()) rows_.assembler().erase_closed_subtrees(copies);
+    if (initialized && diagnostics_.report)
+        diagnostics_.report->notices.push_back({"pcb-xml-class-layer-defaults", "dipxml", "Initialized missing net-class layer rules.",
+            {}, "Explicitly empty rule tables remain empty.", Severity::info, Operation::import_, diagnostics_.file, diagnostics_.label});
 }
 
 void PcbXmlInput::begin_design_rule(Tag tag, Node node, xml::Position at) {

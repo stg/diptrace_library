@@ -1,4 +1,5 @@
 #include "pcb_xml_library.hpp"
+#include "pcb_import_placement.hpp"
 #include "pcb_static_via.hpp"
 
 #include <diptrace/detail/pattern_revision.hpp>
@@ -17,6 +18,7 @@ const RecordInit& pattern_defaults() {
         std::erase_if(pattern.values, [](const NamedValue& field) { return field.name == "Verification"; });
         pattern.values.insert(pattern.values.end(), {{"Width", 0.}, {"Height", 0.}, {"Pattern_CategoryIndex", -1},
             {"Pattern_CategoryName", u""}});
+        omit_empty_pcb_paste_segments(pattern);
         for (auto& child : pattern.children) {
             if (child.name == "InternalConnections") child.record.type = "LibraryInternalConnections";
             if (child.name == "Pattern_Groups") child.record.type = "PcbLocalGroups";
@@ -73,6 +75,9 @@ PcbXmlLibrary::Resources PcbXmlLibrary::read_resources(XmlSource bytes, LibraryI
         {"DipTrace-PatternLibrary", "dipxml", pattern_collections, xml_physical_vocabulary(), diagnostics, true},
         inherited, patterns_path, "PatternCategories");
     if (!patterns) throw xml::Error({0, 1, 0}, "missing PCB pattern library");
+    for (auto* library : {&*components, &*patterns}) {
+        for (auto& [name, style] : library->pad_styles) omit_empty_pcb_paste_segments(style);
+    }
     return {std::move(*components), std::move(*patterns)};
 }
 
@@ -223,7 +228,8 @@ void PcbXmlLibrary::bind_pins(Node part, const Pads& primary, xml::Position at) 
         else {
             rows_.update("LibraryPin", pin, {{"Pad", std::int64_t{-1}}});
             if (diagnostics_.report) diagnostics_.report->notices.push_back({"unavailable-symbol-pin-pad", "dipxml",
-                "Cleared a symbol pin assignment to an unavailable footprint pad.", {}, "The symbol pin remains unassigned.",
+                "Cleared a symbol pin assignment to an unavailable footprint pad.", {rows_.assembler().path(pin)},
+                "The symbol pin remains unassigned.",
                 Severity::warning, Operation::import_, diagnostics_.file, diagnostics_.label});
         }
     }

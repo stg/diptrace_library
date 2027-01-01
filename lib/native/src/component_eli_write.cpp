@@ -1,4 +1,5 @@
 #include "binary_footprint_output.hpp"
+#include "component_symbol_output.hpp"
 
 #include <diptrace/component.hpp>
 #include <diptrace/detail/binary_header.hpp>
@@ -13,12 +14,18 @@ namespace {
 using namespace diptrace::detail;
 #include "generated/component_revisions.inc"
 
+constexpr int eli_compact_symbol_members_since = 33;
+constexpr int eli_compact_dimensions_since = 33;
+
 class Encoder : private BinaryFootprintOutput {
     int version_;
+    geometry::Point symbol_center_{};
     Document default_library_ = new_library();
     Record default_footprint_ = default_library_.create(new_pattern());
 
-    void internal_connections(const Record& pattern, const LibraryPadSlots& slots) {
+    bool saves_inactive_symbol_members() const { return version_ < eli_compact_symbol_members_since; }
+
+    void internal_connections(const Record& pattern, const LibraryFootprintSlots& slots) {
         if (!pattern.child_count("InternalConnections")) { count(0); return; }
         const auto rows = pattern.child("InternalConnections").children("IntCon");
         const auto available = [](const Record& pair) {
@@ -37,14 +44,13 @@ class Encoder : private BinaryFootprintOutput {
     }
 
     void footprint(const std::optional<Record>& attachment, const Record& part, geometry::Point symbol_center,
-                   const LibraryPadSlots& slots) {
+                   const LibraryFootprintSlots& slots) {
         const auto& pattern = attachment ? *attachment : default_footprint_;
         // An absent attachment has zero size, including the generated payloads
         // for secondary parts. An authored footprint uses its own body frame.
         // Calculate the compatibility size from the geometry the reader will
         // receive. Rounding the live envelope alone can change it on resave.
-        const auto frame = attachment ? library_frame(pattern, coordinate) : LibraryFrame{{0, 0}, 0, 0};
-        center = frame.center;
+        const auto frame = footprint_frame(pattern);
         internal_connections(pattern, slots);
         integers(pattern, {"Type"});
         flags(pattern, {"VariableParameter1", "VariableParameter2", "VariableParameter3", "VariableParameter4"});
@@ -54,16 +60,16 @@ class Encoder : private BinaryFootprintOutput {
         numbers(pattern, {"Spacing3"});
         flags(pattern, {"LockProperties"});
         integers(pattern, {"PatternOrientation"});
-        out.number(frame.width);
-        out.number(frame.height);
+        out.number(attachment ? frame.width : 0.);
+        out.number(attachment ? frame.height : 0.);
         numbers(pattern, {"PadWidth", "PadHeight"});
         integers(pattern, {"PadShape"});
         flags(pattern, {"SurfacePad"});
         numbers(pattern, {"PadHole", "PadHoleH"});
         integers(pattern, {"PadHoleType"});
         optional_text(pattern, "Name");
-        out.number(pattern.number("OriginX") - center.x);
-        out.number(pattern.number("OriginY") - center.y);
+        out.number(position(pattern.number("OriginX"), true));
+        out.number(position(pattern.number("OriginY"), false));
         out.number(part.number("Origin_X") - symbol_center.x);
         out.number(part.number("Origin_Y") - symbol_center.y);
         points(pattern, "PadPoints");
@@ -77,7 +83,9 @@ class Encoder : private BinaryFootprintOutput {
         integers(pattern, {"TopMask_State", "BotMask_State", "TopPaste_State", "BotPaste_State"});
         numbers(pattern, {"CustomSwell_New", "CustomShrink_New", "PadMask_Percent", "PadMask_EdgeGap", "PadMask_SegmentGap", "PadMask_SegmentSide"});
         segments(pattern);
-        if (attachment) physical_arrays(pattern, slots); else physical_arrays(pattern);
+        const auto save_disabled_dimensions = version_ < eli_compact_dimensions_since;
+        if (attachment) physical_arrays(pattern, save_disabled_dimensions, slots);
+        else physical_arrays(pattern, save_disabled_dimensions);
         physical_groups(pattern);
         user_fields(pattern);
         model(pattern);
@@ -94,16 +102,17 @@ class Encoder : private BinaryFootprintOutput {
         report_library_omissions(notices, pattern, false);
     }
 
-    void pins(const Record& part, const LibraryPadSlots& slots) {
-        const auto rows = part.child_count("Pins") ? std::optional{part.child("Pins")} : std::nullopt;
-        count(rows ? rows->child_count("Pin") : 0);
-        if (!rows) return;
-        for (const auto& pin : rows->children("Pin")) {
+    void pins(const Record& part, const LibraryFootprintSlots& slots, std::size_t group_count) {
+        const auto rows = component_symbol_members(part, "Pins", "Pin", saves_inactive_symbol_members(), notices);
+        count(rows.size());
+        for (const auto& pin : rows) {
+            const auto coordinates = library_pin_in_symbol_frame(
+                {pin.number("X"), pin.number("Y")}, pin.boolean("Enabled"), symbol_center_);
             flags(pin, {"Enabled"});
             integers(pin, {"Type", "Orientation"});
             out.integer(integral(Value{slots.pin(notices, pin)}));
-            out.number(pin.number("X") - center.x);
-            out.number(pin.number("Y") - center.y);
+            out.number(coordinates.x);
+            out.number(coordinates.y);
             numbers(pin, {"Length"});
             texts(pin, {"Name", "StringNumber"});
             flags(pin, {"ShowName"});
@@ -115,7 +124,7 @@ class Encoder : private BinaryFootprintOutput {
             out.integer(integral(Value{rounded}));
             numbers(pin, {"NameFontWidth", "NameFontScale"});
             out.number(number(pin, "SignalDelay", 0));
-            out.integer(link(pin, "Group", 0));
+            out.integer(link(pin, "Group", 0, group_count));
             const auto mono = boolean(pin, "NameFontMono", false);
             if (extended_fonts) {
                 out.boolean(mono);
@@ -129,21 +138,26 @@ class Encoder : private BinaryFootprintOutput {
         }
     }
 
-    void drawings(const Record& part) {
-        const auto rows = part.child_count("Shapes") ? std::optional{part.child("Shapes")} : std::nullopt;
-        count(rows ? rows->child_count("Shape") : 0);
-        if (!rows) return;
-        for (const auto& shape : rows->children("Shape")) {
+    void drawings(const Record& part, std::size_t group_count) {
+        const auto rows = component_symbol_members(part, "Shapes", "Shape", saves_inactive_symbol_members(), notices);
+        count(rows.size());
+        for (const auto& shape : rows) {
             const bool is_text = shape.integer("Type") == 10;
             const auto size = is_text ? number(shape, "FontSize", 6) : 6.;
             flags(shape, {"Enabled"});
             integers(shape, {"Type"});
             out.integer(integral(Value{round_integral(size)}));
-            color(is_text ? integer(shape, "FontColor", 0) : 0, shape);
+            color(integer(shape, "FontColor", 0), shape);
             out.integer(integral(Value{is_text ? integer(shape, "FontType", 0) : 0}));
-            out.text(is_text && shape.has("FontName") ? shape.text("FontName") : std::u16string{});
+            out.text(shape.has("FontName") ? shape.text("FontName") : std::u16string{});
             out.number(is_text ? .3 : number(shape, "PenWidth", .3));
-            points(shape, "Points_New", true);
+            const auto vertices = shape.child_count("Points_New")
+                ? shape.child("Points_New").children("pt") : std::vector<Record>{};
+            count(vertices.size());
+            for (const auto& vertex : vertices) {
+                out.number(vertex.number("X") - symbol_center_.x);
+                out.number(vertex.number("Y") - symbol_center_.y);
+            }
             flags(shape, {"Locked"});
             out.boolean(!is_text || boolean(shape, "VectorFont", true));
             out.number(is_text ? number(shape, "FontWidth", -1) : -1.);
@@ -153,7 +167,7 @@ class Encoder : private BinaryFootprintOutput {
                 out.integer(integral(Value{is_text ? integer(shape, name, 0) : 0}));
             out.number(is_text ? number(shape, "LineSpacing", 1.2) : 1.2);
             text_lines(shape);
-            out.integer(link(shape, "Group", 0));
+            out.integer(link(shape, "Group", 0, group_count));
             if (is_text) report_font_projection(notices, shape, extended_fonts, extended_fonts);
             if (extended_fonts) {
                 out.boolean(is_text && boolean(shape, "FontMono", false));
@@ -171,15 +185,15 @@ class Encoder : private BinaryFootprintOutput {
             out.integer(integral(Value{static_cast<std::int64_t>(group.ordinal())}));
             const auto bounds = symbol_group_bounds(group, layout,
                 {.fractional_fonts = extended_fonts, .monospaced = extended_fonts});
-            const auto p = bounds ? bounds->center() : center;
-            out.number(p.x - center.x);
-            out.number(p.y - center.y);
+            const auto p = bounds ? bounds->center() : symbol_center_;
+            out.number(p.x - symbol_center_.x);
+            out.number(p.y - symbol_center_.y);
         }
     }
 
-    void metadata(const Record& part, const Record& component, bool primary, std::int64_t folder) {
+    void metadata(const Record& part, const Record& component, bool primary, bool shares_entry_header, std::int64_t folder) {
         symbol_groups(part);
-        if (primary) user_fields(component); else count(0);
+        user_fields(component_symbol_user_fields_owner(notices, part, component, primary));
         integers(part, {"ModelType"});
         texts(part, {"ModelString"});
         const auto body = part.child_count("ModelBody") ? std::optional{part.child("ModelBody")} : std::nullopt;
@@ -187,8 +201,10 @@ class Encoder : private BinaryFootprintOutput {
         if (body) for (const auto& line : body->children("Line")) texts(line, {"Text"});
         out.integer(integral(Value{folder}));
         verification(part);
-        texts(component, {"Datasheet", "Manufacturer", "Component_CategoryName"});
-        integers(component, {"Component_CategoryIndex"});
+        out.text(component_symbol_description(part, component, "Datasheet", primary, shares_entry_header));
+        out.text(component_symbol_description(part, component, "Manufacturer", primary, shares_entry_header));
+        out.text(primary ? component.text("Component_CategoryName") : std::u16string{});
+        out.integer(integral(primary ? component.get("Component_CategoryIndex") : Value{std::int64_t{-1}}));
         if (primary) classifications(component, "Component_CategoryTypes"); else count(0);
         const auto supplier_record = primary && component.child_count("Suppliers")
             ? std::optional{component.child("Suppliers")} : std::nullopt;
@@ -196,25 +212,30 @@ class Encoder : private BinaryFootprintOutput {
         supplier(supplier_record);
     }
 
-    void symbol_part(const Record& entry, const Record& part, bool primary, std::int64_t folder, const LibraryPadSlots& slots) {
+    void symbol_part(const Record& entry, const Record& part, bool primary, std::int64_t folder, const LibraryFootprintSlots& slots) {
         const auto bounds = symbol_body_bounds(part);
         const auto symbol_center = bounds ? bounds->center() : geometry::Point{0, 0};
+        const auto saved_body = symbol_body_bounds(part, {symbol_center, round_four_decimals});
         flags(part, {"Enabled"});
         integers(part, {"PartType"});
         texts(part, {"PartName"});
         integers(part, {"ShowNumbers", "Type", "Number1", "Number2"});
-        out.number(bounds ? bounds->width() : 0.);
-        out.number(bounds ? bounds->height() : 0.);
-        texts(entry, {"Name", "RefDes"});
+        out.number(saved_body ? saved_body->width() : 0.);
+        out.number(saved_body ? saved_body->height() : 0.);
+        const auto [name, refdes, shares_entry_header] = component_symbol_header(notices, part, entry, primary);
+        report_primary_symbol_description(notices, part, primary);
+        out.text(name);
+        out.text(refdes);
         texts(part, {"Value"});
         flags(part, {"LockProperties"});
         const auto attachment = primary && entry.child_count("Pattern")
             ? std::optional{entry.child("Pattern")} : std::nullopt;
         footprint(attachment, part, symbol_center, slots);
-        center = symbol_center;
-        pins(part, slots);
-        drawings(part);
-        metadata(part, entry, primary, folder);
+        symbol_center_ = symbol_center;
+        const auto group_count = part.child_count("Groups") ? part.child("Groups").child_count("pt") : 0;
+        pins(part, slots, group_count);
+        drawings(part, group_count);
+        metadata(part, entry, primary, shares_entry_header, folder);
     }
 
 public:
@@ -237,15 +258,17 @@ public:
         const auto entries = library.child_count("Components") ? std::optional{library.child("Components")} : std::nullopt;
         count(entries ? entries->child_count("Component") : 0);
         if (entries) for (const auto& entry : entries->children("Component")) {
-            const auto folder = local_position(notices, entry, "Folder", 0, folder_count);
             const auto pattern = entry.child_count("Pattern") ? std::optional{entry.child("Pattern")} : std::nullopt;
-            const auto pad_count = pattern && pattern->child_count("Pads") ? pattern->child("Pads").child_count("Pad") : 0;
-            const LibraryPadSlots slots(entry, pad_count, max_array_count - 2); // Include two boundary rows.
+            // Two slots are reserved for the boundary rows.
+            const LibraryFootprintSlots slots(pattern.value_or(Record{}), entry,
+                {.max_slots = max_array_count - 2, .inactive_pins = saves_inactive_symbol_members(),
+                 .inactive_dimensions = version_ < eli_compact_dimensions_since});
             const auto parts = entry.child("Parts");
             count(parts.child_count("Part"));
             bool primary = true;
             for (const auto& part : parts.children("Part")) {
-                symbol_part(entry, part, primary, folder, slots);
+                symbol_part(entry, part, primary, component_symbol_folder(notices, entry, part, primary, folder_count),
+                    slots);
                 primary = false;
             }
         }

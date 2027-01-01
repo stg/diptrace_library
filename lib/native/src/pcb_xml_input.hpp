@@ -162,6 +162,7 @@ class PcbXmlInput final : private xml::Events {
         Node node;
         xml::Position position;
         std::int64_t key = -1;
+        PcbNetRoutingCopy routing_copy{};
         std::vector<NetMember> members{};
         KeyPositions teardrops{};
         std::vector<std::optional<Node>> polygons{};
@@ -206,7 +207,7 @@ class PcbXmlInput final : private xml::Events {
     std::optional<XmlGridInput> grid_input_;
     std::vector<Frame> stack_;
     std::optional<Design> design_;
-    bool legacy_xml_43_ = false, current_xml_fields_ = true;
+    bool legacy_xml_43_ = false, current_xml_fields_ = true, minimum_routing_priority_ = true;
     KeyTable layer_keys_, non_signal_keys_, via_keys_, net_keys_, class_keys_, group_keys_;
     KeyTable drawing_keys_, pour_keys_;
     std::vector<std::int64_t> copper_keys_;

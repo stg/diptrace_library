@@ -60,6 +60,33 @@ void bind_simulation_ground(LibraryImport& rows, LibraryImport::Node simulator, 
     else if (key != -1)
         rows.update("Simulator", simulator, {{"GroundNet", UnresolvedReference{{{"Index", key}}}}});
 }
+const RecordInit& cleared_schematic_pad_slot() {
+    static const auto slot = [] {
+        auto pad = default_schematic_pad();
+        constexpr std::string_view mask_and_paste[]{
+            "CustomSwell_New", "CustomShrink_New", "PadMask_Percent",
+            "PadMask_EdgeGap", "PadMask_SegmentGap", "PadMask_SegmentSide"};
+        for (auto& field : pad.values)
+            if (std::ranges::find(mask_and_paste, field.name) != std::end(mask_and_paste)) field.value = 0.;
+        return pad;
+    }();
+    return slot;
+}
+
+const RecordInit& schematic_xml_boundary_pad() {
+    static const auto slot = [] {
+        auto pad = default_schematic_pad();
+        for (auto& field : pad.values) {
+            if (field.name == "Number_New") field.value = std::int64_t{-1};
+            else if (field.name == "Standard") field.value = true;
+            else if (field.name == "PadWidth_New" || field.name == "PadHeight_New"
+                     || field.name == "PadHole" || field.name == "PadHoleH") field.value = -1.;
+        }
+        return pad;
+    }();
+    return slot;
+}
+
 } // namespace diptrace::detail
 
 namespace diptrace::schematic {

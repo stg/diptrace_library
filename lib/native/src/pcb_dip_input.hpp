@@ -1,6 +1,7 @@
 #pragma once
 
 #include "binary_dimension_input.hpp"
+#include "pcb_import.hpp"
 #include "pcb_import_checks.hpp"
 #include "pcb_import_connections.hpp"
 #include "pcb_import_pairs.hpp"
@@ -14,6 +15,8 @@
 #include <map>
 
 namespace diptrace::detail {
+
+struct PcbDimensionImport;
 
 // File keys are held by the parser until their owners and targets exist.
 struct DipLayerSelection {
@@ -76,6 +79,7 @@ using DipTraceSlot = PcbImportTrace;
 struct DipNetSlot {
     std::optional<LibraryImport::Node> net, members;
     std::int64_t key = -1;
+    PcbNetRoutingCopy routing_copy;
     std::vector<DipPadKey> saved_members;
     std::vector<DipTraceSlot> traces;
     std::vector<std::optional<LibraryImport::Node>> teardrops;
@@ -171,7 +175,8 @@ public:
     DipSettings settings(const DipPreamble&, const DipBoardLayout&, LengthUnit fallback = LengthUnit::mm);
     void placement_metadata(std::span<const DipPlacement>, std::span<const DipPourSlot>);
     DipCacheDirectory begin_cache(const DipPreamble&, const Diagnostics& = {});
-    std::vector<DipCachedDefinition> cache_definitions(const DipCacheDirectory&);
+    std::vector<DipCachedDefinition> cache_definitions(const DipCacheDirectory&, const Diagnostics& = {});
+    void normalize_secondary_footprints(const DipCacheDirectory&);
     void modernize_legacy_cache(const DipPreamble&, const DipCacheDirectory&, std::span<const DipPlacement>,
         const Diagnostics&);
     DipPairRouting initial_pairs(const DipPreamble&, const DipSettings&, std::span<DipNetSlot>);
@@ -204,12 +209,13 @@ public:
         std::span<const DipBoardDimension> dimensions, std::span<const DipCachedDefinition>);
     void require_end() const;
     void normalize_traces(std::span<DipNetSlot>, DipPairRouting&, const Diagnostics& = {});
-    void bind_trace_endpoints(std::span<DipPlacement>, std::span<const DipNetSlot>, const DipPairRouting&);
+    void bind_trace_endpoints(std::span<DipPlacement>, std::span<const DipNetSlot>, const DipPairRouting&,
+        const Diagnostics& = {});
     void bind_differential_routes(const DipPreamble&, std::span<DipPlacement>, std::span<const DipNetSlot>,
         const DipPairRouting&, const Diagnostics& = {});
-    void bind_dimensions(const DipPreamble&, const DipBoardLayout&, std::span<const DipPlacement>,
-        std::span<const DipNetSlot>, std::span<const DipPourSlot>, std::span<DipBoardDimension>,
-        std::span<const DipCachedDefinition>, const Diagnostics& = {});
+    void bind_footprint_dimensions(std::span<DipPlacement>, std::span<DipCachedDefinition>, PcbDimensionImport&);
+    void bind_board_dimensions(const DipPreamble&, const DipBoardLayout&, std::span<const DipPlacement>,
+        std::span<const DipNetSlot>, std::span<const DipPourSlot>, std::span<DipBoardDimension>, PcbDimensionImport&);
     void bind_design_checks(const DipPreamble&, const DipBoardLayout&, std::span<DipPlacement>,
         std::span<const DipNetSlot>, std::span<const DipPourSlot>, const DipPairRouting&,
         std::span<const DipLengthScope>, const DipSettings&, const Diagnostics& = {});
@@ -220,6 +226,8 @@ public:
     void modernize_thermal_spokes(const DipPreamble&, std::span<const DipPlacement>,
         std::span<const DipNetSlot>, std::span<const DipPourSlot>, const Diagnostics& = {});
     [[nodiscard]] int version() const noexcept { return version_; }
+    [[nodiscard]] std::size_t empty_geometric_lines() const noexcept { return empty_geometric_lines_; }
+    [[nodiscard]] std::size_t inactive_drawing_strokes() const noexcept { return inactive_drawing_strokes_; }
     [[nodiscard]] wire::Reader& cursor() noexcept { return input_; }
     [[nodiscard]] LibraryImport& rows() noexcept { return rows_; }
 
@@ -227,6 +235,8 @@ private:
     wire::Reader input_;
     const int version_;
     LibraryImport rows_;
+    std::size_t empty_geometric_lines_{};
+    std::size_t inactive_drawing_strokes_{};
 
     std::int64_t integer() { return input_.integer(); }
     std::int64_t color() { return input_.color(); }
@@ -246,7 +256,7 @@ private:
     std::vector<BinaryDimension> footprint_dimensions(std::optional<LibraryImport::Node>, bool cached);
     void placed_model(std::optional<LibraryImport::Node> pattern);
     void bind_cache_links(const DipCacheDirectory&, std::span<const LibraryImport::Node> slots);
-    DipCachedDefinition cached_definition(LibraryImport::Node slot);
+    DipCachedDefinition cached_definition(LibraryImport::Node slot, bool shares_primary_pads, const Diagnostics&);
     std::vector<std::optional<LibraryImport::Node>> cached_pads(LibraryImport::Node pattern);
     void cached_pins(LibraryImport::Node symbol);
     void cached_symbol_drawings(LibraryImport::Node symbol);

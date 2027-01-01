@@ -47,20 +47,23 @@ void DipInput::routing_settings(const DipPreamble& head, Node display) {
     (void)rows_.append("PcbRoutingSettings", display, "Routing",
         {{"Router", router}, {"PadClearance", input_.number()}, {"BoardClearance", input_.number()},
          {"ViaSize", input_.number()}, {"ViaApply", integer()}, {"FanoutLength", input_.number()}, {"ViaHole", input_.number()}});
-    // Both saved widths address the default class's first rule. This block
-    // owns the current value in the binary format, then becomes an alias.
+    const auto fill = [&](Node rule, const char* field, double value) {
+        if (rows_.number("PcbClassLayerProperty", rule, field) <= 0.)
+            rows_.update("PcbClassLayerProperty", rule, {{field, value}});
+    };
     for (std::size_t i = 0; i < head.classes.size(); ++i) {
         const auto net_class = head.classes[i].net_class;
         const auto properties = rows_.child(net_class, "LayProperties");
         if (!properties) continue;
         const auto rules = rows_.children(*properties, "LayProperty");
-        if (i == 0 && !rules.empty())
-            rows_.update("PcbClassLayerProperty", rules.front(), {{"Width", width}, {"Clearance", clearance}});
+        if (i == 0 && !rules.empty()) {
+            fill(rules.front(), "Width", width);
+            fill(rules.front(), "Clearance", clearance);
+        }
         if (rows_.integer("PcbNetClass", net_class, "Type") != 1) continue;
         for (const auto rule : rules) for (const auto& [field, value] : {std::pair{"Width", width},
                 {"Clearance", clearance}, {"DifClearance", clearance}})
-            if (rows_.number("PcbClassLayerProperty", rule, field) <= -1.)
-                rows_.update("PcbClassLayerProperty", rule, {{field, value}});
+            fill(rule, field, value);
     }
 }
 
@@ -160,7 +163,10 @@ void DipInput::grid_and_clearance(const DipSettings& settings, std::span<const D
 std::vector<DipCheckSlot> DipInput::check_results(const DipPreamble& head, Node drc) {
     const auto errors = rows_.append("PcbDesignErrors", head.board, "DesignErrors");
     std::vector<DipCheckSlot> slots;
-    if (version_ <= 34) return slots;
+    if (version_ <= 34) {
+        rows_.update("PcbDesignRules", drc, {{"RealTimeMode", std::int64_t{0}}, {"DRCDone", false}});
+        return slots;
+    }
     rows_.update("PcbDesignRules", drc, {{"RealTimeMode", integer()}, {"DRCDone", input_.boolean()}});
     for (auto count = input_.count("design errors"); count; --count) {
         const auto enabled = input_.boolean();

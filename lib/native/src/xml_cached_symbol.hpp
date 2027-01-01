@@ -42,7 +42,9 @@ private:
     const Diagnostics& diagnostics_;
     std::string_view pin_type_, drawing_type_, group_field_;
     XmlCachedVariant variant_;
-    Node pins_, drawings_, groups_, model_, users_, supplier_, categories_;
+    Node pins_, drawings_, groups_, model_, users_;
+    std::optional<Node> supplier_;
+    Node categories_;
     std::vector<xml_symbol::Frame> frames_;
     std::map<std::int64_t, std::optional<Node>> group_keys_;
     std::vector<GroupUse> group_uses_;

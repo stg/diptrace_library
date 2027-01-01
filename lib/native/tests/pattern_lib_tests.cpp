@@ -3,6 +3,7 @@
 #include <diptrace/detail/footprint_model.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <fstream>
 #include <iostream>
 #include <iterator>
@@ -132,9 +133,31 @@ void receiving_geometry_cache() {
         check(normalized(pattern::write_lib(restored)) == normalized(bytes));
     }
 }
+void half_tick_footprint_frame() {
+    auto document = pattern::new_library();
+    const auto p = add(document, document.root().child("Library").child("Patterns"), "Pattern", pattern::new_pattern());
+    const auto pad = [&](std::u16string number, double x, double width) {
+        auto row = add(document, p.child("Pads"), "Pad", pattern::new_pad(std::move(number), u"", x, 0.));
+        row.update({{"PadWidth_New", width}, {"PadHeight_New", .5}, {"PadShape_New", std::int64_t{2}},
+            {"SurfacePad", true}, {"Standard", false}});
+    };
+    pad(u"1", -3.0002, 6.0517);
+    pad(u"2", -8.5336, 3.9184);
+    const auto shape = add(document, p.child("Shapes"), "Shape", pattern::new_drawing(1));
+    for (const auto x : {1.3784, 4.9407})
+        (void)add(document, shape.child("Points_New"), "pt", {"Point", {{"X", x}, {"Y", .1234}}, {}});
+
+    for (int pass = 0; pass < 3; ++pass) {
+        document = pattern::read_lib(pattern::write_lib(document));
+        const auto footprint = document.root().child("Library").child("Patterns").child("Pattern");
+        const auto vertex = footprint.child("Shapes").child("Shape").child("Points_New").child("pt", 1);
+        check(std::abs(vertex.number("X") - footprint.number("OriginX") - 4.9407) < 1e-10);
+    }
+}
 void verify() {
     complex_relationships();
     receiving_geometry_cache();
+    half_tick_footprint_frame();
     auto document = fixture();
     auto pattern_row = document.root().child("Library").child("Patterns").child("Pattern");
     const auto pad = pattern_row.child("Pads").child("Pad");

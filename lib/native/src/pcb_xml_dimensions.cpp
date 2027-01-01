@@ -59,11 +59,12 @@ void PcbXmlEncoder::dimensions() {
         if (!row.boolean("Enabled")) throw ReferenceError("DIPXML requires an enabled dimension at " + row.path());
         out_.begin("Dimension");
         out_.attribute("Id", row.ordinal());
-        fields(row, {"Enabled", "Selected", "Locked", "PanelExclude"}, Form::attribute);
+        for (const auto flag : {"Selected", "Locked", "PanelExclude"})
+            if (optional_boolean(row, flag, false)) copy(row, flag, {}, Form::attribute);
         enumeration(row, "Type", dimension_types, Form::attribute);
         enumeration(row, "Layer", layers, Form::attribute);
         out_.attribute("NonSignal", document_layer(row, custom_drawing_layer));
-        copy(row, "Group", "GroupId", Form::attribute);
+        if (row.integer("GroupId") != -1) copy(row, "Group", "GroupId", Form::attribute);
         for (const auto side : {"1", "2"}) {
             const auto [mode, object, member, point] = dimension_endpoint(row, side);
             out_.attribute(std::string("Connected") + side, xml_label(mode, connections, "None"));
@@ -78,7 +79,7 @@ void PcbXmlEncoder::dimensions() {
         }
         length(row, "ArrowSize", {}, Form::attribute);
         enumeration(row, "Units", unit_names, Form::attribute);
-        enumeration(row, "PointerMode", pointer_modes, Form::attribute);
+        if (row.integer("PointerMode") != 0) enumeration(row, "PointerMode", pointer_modes, Form::attribute);
         copy(row, "FontVector", "VectorFont", Form::attribute);
         fields(row, {"FontScale", "ShowUnits", "Angle", "ExternalRadius"}, Form::attribute);
         const auto stroke = optional_number(row, "FontWidth", -2.);

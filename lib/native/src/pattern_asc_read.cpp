@@ -12,8 +12,8 @@ class AscDecoder : private detail::AscFootprintInput {
     std::vector<Category> selections;
 
 public:
-    explicit AscDecoder(asc::Reader input)
-        : AscFootprintInput(std::move(input), pattern::schema(), detail::pattern_import_prototype, false) {}
+    AscDecoder(asc::Reader input, const Diagnostics& diagnostics)
+        : AscFootprintInput(std::move(input), pattern::schema(), detail::pattern_import_prototype, false, diagnostics) {}
     Document decode() {
         input.begin(u"Source");
         if (input.text() != u"DipTrace-ComLibrary") throw UnsupportedFileError("not a pattern ASC library", "pattern", "asc");
@@ -50,7 +50,7 @@ Document read_asc(std::u16string_view input, const AscInputContext& context) {
     return read_asc(asc::Reader(input), context);
 }
 Document read_asc(asc::Reader input, const AscInputContext& context) {
-    try { return AscDecoder(std::move(input)).decode(); }
+    try { return AscDecoder(std::move(input), context.diagnostics).decode(); }
     catch (const std::exception& error) {
         if (context.diagnostics.report) context.diagnostics.report->notices.push_back({"import-failed", "asc", error.what(), {},
             "input was not modified", Severity::error, Operation::import_, context.diagnostics.file, context.diagnostics.label});

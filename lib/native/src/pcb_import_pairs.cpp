@@ -129,6 +129,41 @@ std::optional<Node> PcbImportPairScopes::target(LibraryImport& rows, const PcbIm
     return {};
 }
 
+std::optional<Node> PcbImportPairScopes::recover_separate_endpoint(LibraryImport& rows, const PcbImportTrace& trace,
+        std::size_t endpoint, Side scope, const PcbImportTrace* peer) {
+    const auto& end = trace.ends[endpoint];
+    if (address_ != SeparateTraceAddress::position || end.kind != segment_end || end.member != -1 || end.point != -1
+            || !trace.points || !peer || !peer->points)
+        return {};
+    const auto* segment = pcb_saved_at(scope.pair->segments, end.object);
+    if (!segment || !segment->segment || segment->centers.empty()) return {};
+
+    const auto vertices = rows.children(*trace.points, "Point");
+    const auto peer_vertices = rows.children(*peer->points, "Point");
+    if (vertices.empty() || peer_vertices.empty()) return {};
+    const auto position = endpoint == 0 ? 0 : vertices.size() - 1;
+    const auto point = vertices[position];
+    for (std::size_t i = 0; i < peer->ends.size(); ++i) {
+        const auto& link = peer->ends[i];
+        if (link.kind != separate_end || link.point != static_cast<std::int64_t>(position)) continue;
+        const auto* selected = pcb_saved_at(scope.pair->separate[scope.index], link.member);
+        if (!selected || &selected->route != &trace) continue;
+        const auto peer_point = i == 0 ? peer_vertices.front() : peer_vertices.back();
+        if (rows.number("PcbTracePoint", point, "X") == rows.number("PcbTracePoint", peer_point, "X")
+                && rows.number("PcbTracePoint", point, "Y") == rows.number("PcbTracePoint", peer_point, "Y"))
+            return point;
+    }
+    return {};
+}
+
+void report_recovered_separate_endpoints(std::size_t count, std::string_view format, const Diagnostics& diagnostics) {
+    if (!count || !diagnostics.report) return;
+    diagnostics.report->notices.push_back({"incomplete-differential-endpoint", std::string(format),
+        "Recovered separate trace endpoints with incomplete segment selectors (" + std::to_string(count) + ").", {},
+        "Each ordinary peer identifies the coincident endpoint on its separate trace. The missing segment point is unavailable.",
+        Severity::warning, Operation::import_, diagnostics.file, diagnostics.label});
+}
+
 void clear_removed_pcb_pair_traces(PcbImportPair& pair, std::span<const PcbImportKey> removed) {
     if (removed.empty()) return;
     const auto was_removed = [&](std::int64_t net, std::int64_t slot) {

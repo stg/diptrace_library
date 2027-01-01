@@ -97,6 +97,11 @@ or conflicting imported selections remain explicit; a similarly named entry is
 not chosen by guesswork. Physical classifications inside an attached component
 pattern have their own scope.
 
+The component's `Folder` is used for its first symbol. A secondary symbol
+can select a folder of its own through `SymbolFolder`. Its current position
+is available as `SymbolSubfolderIndex`. The shared `SubfolderIndex`
+accessor still refers to the component's folder.
+
 ## Construct a small library
 
 ```python
@@ -125,6 +130,8 @@ Imports normalize the local symbol and footprint frames, adjusting their
 origins along with the geometry. Raw coordinates can therefore differ from
 another serialization while describing the same definition. These local
 coordinates are separate from a component's eventual placement in a design.
+An unpositioned disabled symbol pin keeps its zero coordinate pair when the
+symbol frame changes.
 
 Constructors supply editable records and initial defaults. Attaching a record
 establishes its types and relationships immediately. Collection `.add()` is

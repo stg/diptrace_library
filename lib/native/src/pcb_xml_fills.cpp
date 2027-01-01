@@ -300,7 +300,6 @@ void PcbXmlEncoder::write_pour_fills(std::span<const Record> pours) {
         payload.number(pour.ordinal());
         payload.put('\n');
         write_segments(payload, lines, units_, false);
-        write_segments(payload, spokes, units_, true);
         for (const auto& polygon : polygons) {
             const auto points = pcb_children(polygon, "Points", "pt");
             payload.put('P');
@@ -313,6 +312,7 @@ void PcbXmlEncoder::write_pour_fills(std::span<const Record> pours) {
             }
             payload.put('\n');
         }
+        write_segments(payload, spokes, units_, true);
     }
     out_.begin("CopperPourFillsZ");
     out_.text(payload.finish());

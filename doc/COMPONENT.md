@@ -11,9 +11,11 @@ named below their field. Calculated and forwarded fields are listed separately.
 The main hierarchy is `/Library/{Categories,Subfolders,Components}`.
 A component owns its shared descriptions, user fields, supplier data,
 parts and optional physical pattern. Each part owns its symbol pins,
-drawings, groups, value and simulation data. Shared part accessors refer
-to the component rather than storing independent copies. Pin-to-pad
-selections refer to the component's physical pattern.
+drawings, groups, value and simulation data. Secondary parts can own
+separate descriptions and a separate user field list. The first
+part uses the component descriptions and user fields in all three
+formats. Shared part accessors refer to the component.
+Pin-to-pad selections refer to the component's physical pattern.
 
 Symbol text is authored template content. Selecting a placement field
 does not replace that text with a placed component's current value.
@@ -322,6 +324,11 @@ For relationship ownership, scope, lifecycle and validation see the
 | ModelString | text | yes | no | — | — | stored |
 | Verification | tuple | yes | no | `(False, False, False, False, False, False, False)` | — | stored. Seven compatibility verification states in their established order. |
 | ↳ items | boolean | — | — | — | — | 7 items |
+| SymbolName | text | no | no | — | — | stored. Separate secondary symbol name; absent uses the component name |
+| SymbolRefDes | text | no | no | — | — | stored. Separate secondary symbol reference prefix; absent uses the component prefix |
+| SymbolDatasheet | text | no | no | — | — | stored. Separate secondary symbol datasheet, including an explicit empty value |
+| SymbolManufacturer | text | no | no | — | — | stored. Separate secondary symbol manufacturer, including an explicit empty value |
+| SymbolFolder | reference | yes | yes | — | — | relationship to `LibrarySubfolder` |
 
 | Calculated or forwarded field | Access |
 | --- | --- |
@@ -334,6 +341,7 @@ For relationship ownership, scope, lifecycle and validation see the
 | SubfolderIndex | writable view |
 | Width | read-only |
 | Height | read-only |
+| SymbolSubfolderIndex | read-only |
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -341,6 +349,7 @@ For relationship ownership, scope, lifecycle and validation see the
 | Shapes | [LibrarySymbolDrawings](#librarysymboldrawings) | 0..1 |
 | Groups | [PatternLocalGroups](#patternlocalgroups) | 0..1 |
 | ModelBody | [ModelBody](#modelbody) | 0..1 |
+| UserFields | [UserFields](#userfields) | 0..1 |
 
 ## LibraryParts
 
@@ -675,6 +684,9 @@ For relationship ownership, scope, lifecycle and validation see the
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
 | Enabled | boolean | yes | no | `True` | — | stored |
+| Position | tuple | no | no | — | — | stored. Explicit X/Y position of a footprint group |
+| ↳ X | number | no | yes | — | shared length |  |
+| ↳ Y | number | no | yes | — | shared length |  |
 
 | Calculated or forwarded field | Access |
 | --- | --- |

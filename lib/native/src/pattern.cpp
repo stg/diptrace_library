@@ -4,6 +4,8 @@
 #include <diptrace/detail/footprint_model.hpp>
 #include <diptrace/detail/dimension_model.hpp>
 
+#include <algorithm>
+
 namespace diptrace::detail {
 #include "generated/pattern_schema.inc"
 }
@@ -15,7 +17,12 @@ void set(RecordInit& record, std::string_view name, Value value) {
 }
 }
 std::shared_ptr<const Schema> schema() {
-    static const auto value = std::make_shared<Schema>(detail::pattern_definitions());
+    static const auto value = [] {
+        auto records = detail::pattern_definitions();
+        const auto group = std::ranges::find(records, "PatternLocalGroup", &RecordDefinition::name);
+        group->fields.push_back(detail::footprint_group_position_field());
+        return std::make_shared<Schema>(std::move(records));
+    }();
     return value;
 }
 Document new_library(std::u16string name, std::u16string hint) {

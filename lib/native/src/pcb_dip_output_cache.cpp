@@ -254,7 +254,9 @@ void DipEncoder::cached_symbol(const Record& part, const Record& pin_pattern, co
             notices_.add("unresolved-cache-pin", "Retained the unavailable pad selection.", pin,
                 "Assign a current pad from the slot's physical definition.");
         } else if (normal && enabled && layout.occupied(key)) {
-            throw ReferenceError("DIP cached pin number would silently bind to a pad");
+            notices_.add("unresolved-cache-pin", "DIP omits a cached pin number that would select a pad.", pin,
+                "The pin remains unassigned.");
+            key = -1;
         }
         integer(key);
         numbers(pin, {"X", "Y", "Length"});
@@ -332,6 +334,7 @@ void DipEncoder::cached_definition(const Record& definition, const Record& pin_p
     cached_symbol(part, pin_pattern, pin_layout);
     count(0); // Current symbol groups are written in the geometry extension.
     user_fields(part);
+    report_cached_user_field_label_omissions(notices_, part);
     integers(part, {"ModelType"});
     texts(part, {"ModelString"});
     named_text_rows(part, "ModelBody", "Line", "Text");

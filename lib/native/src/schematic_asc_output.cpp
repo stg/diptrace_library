@@ -64,6 +64,7 @@ std::u16string SchematicAscEncoder::encode(const Document& document) {
         .monospaced = optional_boolean(settings, "PartFontMono", false),
     });
     records_ = SchematicOutputRecords(design, options_.compact_inactive, &notices);
+    records_.project_inherited_cache_pad_numbers(design, notices);
     const SchematicKeyPlan keys(design, &records_, &notices);
     project_dir_ = options_.project_dir.value_or(design.text("ProjectDir"));
     user_fields_ = project_user_field_choices(design, options_.refresh_user_fields, options_.additional_user_fields, &notices);

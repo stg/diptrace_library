@@ -1,4 +1,5 @@
 """Consistent terminal messages without making the library print anything."""
+from collections import Counter
 import sys
 
 
@@ -29,8 +30,9 @@ class Console:
     Argument syntax and usage errors remain argparse's responsibility.
     """
 
-    def __init__(self, report_level="warning"):
+    def __init__(self, report_level="warning", *, summarize_notices=False):
         self.minimum = LEVELS[report_level]
+        self.summarize_notices = summarize_notices
 
     def _write(self, level, message):
         stream = sys.stdout if level == "info" else sys.stderr
@@ -45,14 +47,21 @@ class Console:
             self._write(severity, message)
 
     def report(self, report, *, include_errors=True):
+        groups = Counter() if self.summarize_notices else None
         for notice in report.notices:
             severity = notice.severity
             severity = severity if isinstance(severity, str) else severity.name
-            if severity == "error" and not include_errors:
+            if LEVELS[severity] < self.minimum or (severity == "error" and not include_errors):
                 continue
             source = notice.label or notice.file
             message = f"{source}: {notice.message}" if source else notice.message
-            self.diagnostic(severity, message)
+            if groups is None:
+                self.diagnostic(severity, message)
+            else:
+                groups[severity, notice.rule, message] += 1
+        if groups is not None:
+            for (severity, _, message), count in groups.items():
+                self.diagnostic(severity, f"{message} ({count} notices)" if count > 1 else message)
 
     def failure(self, action, error, *, report=None):
         # A report's terminal error describes the exception about to be shown.

@@ -148,7 +148,11 @@ DipPairRouting DipInput::initial_pairs(const DipPreamble& head, const DipSetting
             if (back > dip_unavailable_phase) rows_.update("PcbTracePoint", point, {{"PhaseBack", back}});
         }
     }
-    if (!has_pairs) return routing;
+    if (!has_pairs) {
+        (void)rows_.append("PcbDifferentialPairs", head.board, "DifferentialPairs");
+        (void)rows_.append("PcbRemovedDifferentialPairs", head.board, "RemovedDifferentialPairs");
+        return routing;
+    }
     for (const auto& saved : settings.results) {
         const auto type = integer(), layer = integer(), first = integer(), second = integer();
         if (!saved.error) continue;

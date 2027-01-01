@@ -105,8 +105,14 @@ void system_layout() {
     service->invalid = false;
     const auto previous = service->calls.size();
     drawing.style.vector = true;
-    (void)layout.bounds(drawing, DrawingKind::footprint);
+    const auto earlier = layout.bounds(drawing, DrawingKind::footprint);
+    const auto current = layout.with_default_vector(VectorProfile::current);
+    check(current.bounds(drawing, DrawingKind::footprint).height() > earlier.height());
     check(previous == service->calls.size());
+    const Layout explicit_vector(service, builtin_vector_font(VectorProfile::earlier));
+    check(explicit_vector.with_default_vector(VectorProfile::current).bounds(drawing, DrawingKind::footprint) == earlier);
+    drawing.style.vector = false;
+    check(current.bounds(drawing, DrawingKind::footprint) == layout.bounds(drawing, DrawingKind::footprint));
 }
 void record_layout() {
     auto number = [](std::string name) { return FieldDefinition{std::move(name), FieldKind::number, true}; };

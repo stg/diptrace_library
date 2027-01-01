@@ -1,6 +1,7 @@
 #pragma once
 
 #include <diptrace/detail/library_xml_input.hpp>
+#include <diptrace/detail/pattern_revision.hpp>
 #include <array>
 
 namespace diptrace::detail {
@@ -15,12 +16,13 @@ struct ComponentXmlAttachment {
 };
 
 std::span<const std::array<int, 2>> component_xml_input_families_query();
-bool component_xml_physical_width(std::string_view declaration);
+LibraryXMLProfile component_xml_profile(std::string_view declaration);
 
 // Resolve shared physical definitions into separate editable attachments. The
 // input source, the typed style table and the declaration keys are borrowed or
 // transient. Connections and pin selections are completed by the caller.
-void read_component_xml_attachments(XmlSource input, LibraryImport& build,
+// Returns whether the input profile derives absent group axes from its members.
+bool read_component_xml_attachments(XmlSource input, LibraryImport& build,
     const LibraryXMLHeader& outer, std::span<ComponentXmlAttachment> attachments,
     std::span<const std::u16string> inactive_selections, const Diagnostics& diagnostics);
 

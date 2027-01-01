@@ -142,16 +142,31 @@ void unavailable_without_footprint() {
     auto pin = e.document.create(component::new_pin());
     e.first.child("Pins").append("Pin", pin);
     pin.set("Pad", UnresolvedReference{{{"Index", std::int64_t{23}}}});
+    auto other = e.second.child("Pins").add("Pin", component::new_pin());
+    other.set("Pad", UnresolvedReference{{{"Index", std::int64_t{5}}}});
     e.owner.set("Folder", UnresolvedReference{{{"Index", std::int64_t{8}}}});
     check(pin.integer("PadId") == 23 && !e.owner.child_count("Pattern"));
     rejects<ReferenceError>([&] { (void)pin.target("Pad"); });
     for (const auto format : {Format::eli, Format::asc, Format::elixml}) {
-        const auto reopened = read(write(e.document, format));
+        ConversionReport imported, exported;
+        const auto reopened = read(write(e.document, format, {.diagnostics = {&exported}}), {.diagnostics = {&imported}});
         const auto component = reopened.root().child("Library").child("Components").child("Component");
         const auto saved_pin = component.child("Parts").child("Part").child("Pins").child("Pin");
         check(std::holds_alternative<UnresolvedReference>(component.get("Folder")) && component.integer("SubfolderIndex") == 8);
         check(std::holds_alternative<UnresolvedReference>(saved_pin.get("Pad")) && saved_pin.integer("PadId") == 23);
-        check(!component.child_count("Pattern"));
+        check(component.child("Parts").child("Part", 1).child("Pins").child("Pin").integer("PadId") == 5
+            && !component.child_count("Pattern"));
+        const auto check_pending = [&](const ConversionReport& report, Operation operation) {
+            std::size_t notices = 0;
+            for (const auto& notice : report.notices) if (notice.rule == "component-pad-selectors-without-footprint") {
+                check(notice.operation == operation && notice.severity == Severity::info
+                    && notice.paths == std::vector<std::string>{component.path()});
+                ++notices;
+            }
+            check(notices == 1);
+        };
+        check_pending(imported, Operation::import_);
+        check_pending(exported, Operation::export_);
     }
     auto shape = e.document.create(component::new_drawing());
     e.first.child("Shapes").append("Shape", shape);
@@ -161,6 +176,7 @@ void unavailable_without_footprint() {
     auto cloned = e.document.clone();
     cloned.validate();
     pin.remove("Pad");
+    other.remove("Pad");
     e.owner.append("Pattern", pattern);
     check(pin.integer("Number") == -1 && e.owner.child("Pattern") == pattern);
     e.document.validate();
@@ -194,8 +210,8 @@ void unavailable_slot_among_active_pads() {
     for (const auto format : {Format::eli, Format::asc}) {
         auto document = e.document.clone();
         for (int cycle = 0; cycle < 2; ++cycle) {
-            ConversionReport report;
-            document = read(write(document, format, {.diagnostics = {&report}}));
+            ConversionReport report, imported;
+            document = read(write(document, format, {.diagnostics = {&report}}), {.diagnostics = {&imported}});
             const auto owner = document.root().child("Library").child("Components").child("Component");
             const auto saved = owner.child("Pattern");
             const auto saved_pads = saved.child("Pads");
@@ -209,6 +225,13 @@ void unavailable_slot_among_active_pads() {
                 && saved_missing.integer("UnresolvedPadId") == 2);
             check(std::holds_alternative<UnresolvedReference>(saved_second_missing.get("Pad"))
                 && saved_second_missing.integer("UnresolvedPadId") == 4);
+            bool reported = false;
+            for (const auto& notice : imported.notices) if (notice.rule == "unresolved-local-reference") {
+                check(!reported && notice.operation == Operation::import_ && notice.severity == Severity::warning
+                    && notice.paths == std::vector<std::string>{saved_missing.path(), saved_second_missing.path()});
+                reported = true;
+            }
+            check(reported);
             check(first_pins.child("Pin", 1).target("Pad") == last);
             check(saved.child("InternalConnections").child("IntCon").target("Pad2") == last);
             const auto saved_dimension = saved.child("Dimensions").child("Dimension");
@@ -221,6 +244,42 @@ void unavailable_slot_among_active_pads() {
     }
     check(assigned.target("Pad") == third && missing.integer("UnresolvedPadId") == 2
         && pads.child_count("Pad") == 3);
+}
+
+void subfolder_selector_diagnostics() {
+    for (const bool with_table : {false, true}) {
+        Example e;
+        const UnresolvedReference indexed{{{"Index", std::int64_t{7}}}};
+        if (with_table) {
+            const auto folder = e.library.child("Subfolders").add("Folder",
+                {"LibrarySubfolder", {{"Name", u"Available"}}, {}});
+            auto assigned = e.components.add("Component", component::new_component(u"Assigned"));
+            assigned.set("Folder", folder);
+        }
+        e.owner.set("Folder", indexed);
+        for (const auto format : {Format::eli, Format::asc, Format::elixml}) {
+            ConversionReport exported, imported;
+            const auto saved = read(write(e.document, format, {.diagnostics = {&exported}}),
+                                    {.diagnostics = {&imported}});
+            const auto library = saved.root().child("Library");
+            const auto owners = library.child("Components");
+            const auto owner = owners.child("Component");
+            check(owner.get("Folder") == Value{indexed});
+            rejects<ReferenceError>([&] { (void)owner.target("Folder"); });
+            if (with_table)
+                check(owners.child("Component", 1).target("Folder") == library.child("Subfolders").child("Folder"));
+            const auto rule = with_table ? "unresolved-local-reference" : "component-subfolder-selectors-without-table";
+            std::size_t reports = 0;
+            for (const auto& notice : imported.notices)
+                if (notice.rule == rule) {
+                    ++reports;
+                    check(notice.operation == Operation::import_
+                        && notice.severity == (with_table ? Severity::warning : Severity::info)
+                        && notice.paths == std::vector<std::string>{owner.path()});
+                } else check(notice.rule != "unresolved-local-reference");
+            check(reports == 1);
+        }
+    }
 }
 
 void asc_footprint_keeps_relative_coordinates() {
@@ -251,27 +310,38 @@ void xml_pin_name_terminators() {
     auto pins = e.first.child("Pins");
     auto first = pins.add("Pin", component::new_pin());
     auto second = pins.add("Pin", component::new_pin());
+    auto third = pins.add("Pin", component::new_pin());
     const std::u16string embedded{u"Signal\0extra", 12};
     const std::u16string terminated{u"Clock\0", 6};
+    const std::u16string mixed{u"\0A\1\u03a9\U0001f600\ufffeZ", 8};
     first.set("Name", embedded);
     second.set("Name", terminated);
+    third.set("Name", mixed);
 
-    ConversionReport report;
-    const auto saved = read(write(e.document, Format::elixml, {.diagnostics = {&report}}));
-    const auto reopened = saved.root().child("Library").child("Components").child("Component")
-        .child("Parts").child("Part").child("Pins");
-    check(reopened.child("Pin").text("Name") == u"Signal" && reopened.child("Pin", 1).text("Name") == u"Clock");
-    check(first.text("Name") == embedded && second.text("Name") == terminated);
-    std::size_t warnings = 0, infos = 0;
-    for (const auto& notice : report.notices) if (notice.rule == "pin-name-terminator") {
-        warnings += notice.severity == Severity::warning;
-        infos += notice.severity == Severity::info;
+    for (const auto profile : component::xml_write_versions()) {
+        const bool current = profile == "5.3.5.1";
+        ConversionReport report;
+        const auto saved = component::read_elixml(component::write_elixml(e.document,
+            {std::string(profile), LengthUnit::mm, {&report}}));
+        const auto reopened = saved.root().child("Library").child("Components").child("Component")
+            .child("Parts").child("Part").child("Pins");
+        check(reopened.child("Pin").text("Name") == (current ? u"Signalextra" : u"Signal")
+            && reopened.child("Pin", 1).text("Name") == u"Clock"
+            && reopened.child("Pin", 2).text("Name") == (current ? u"A\u03a9\U0001f600Z" : u""));
+        check(first.text("Name") == embedded && second.text("Name") == terminated && third.text("Name") == mixed);
+        std::size_t warnings = 0, infos = 0;
+        const std::string_view rule = current ? "pin-name-xml-characters" : "pin-name-terminator";
+        for (const auto& notice : report.notices) if (notice.rule == rule) {
+            warnings += notice.severity == Severity::warning;
+            infos += notice.severity == Severity::info;
+        }
+        check(warnings == 2 && infos == 1);
     }
-    check(warnings == 1 && infos == 1);
     const auto binary = read(write(e.document, Format::eli));
     const auto saved_pins = binary.root().child("Library").child("Components").child("Component")
         .child("Parts").child("Part").child("Pins");
-    check(saved_pins.child("Pin").text("Name") == embedded && saved_pins.child("Pin", 1).text("Name") == terminated);
+    check(saved_pins.child("Pin").text("Name") == embedded && saved_pins.child("Pin", 1).text("Name") == terminated
+        && saved_pins.child("Pin", 2).text("Name") == mixed);
 }
 }
 
@@ -281,6 +351,7 @@ int main() {
         symbol_and_footprint();
         unavailable_without_footprint();
         unavailable_slot_among_active_pads();
+        subfolder_selector_diagnostics();
         asc_footprint_keeps_relative_coordinates();
         xml_pin_name_terminators();
         std::cout << checks << " component model checks passed\n";

@@ -1,6 +1,9 @@
 #include "xml_footprint_output.hpp"
+#include "pcb_xml_vocabulary.hpp"
 
 #include <diptrace/detail/numeric.hpp>
+
+#include <iterator>
 
 namespace diptrace::detail {
 namespace {
@@ -18,8 +21,9 @@ void XmlFootprintOutput::optional_text(const Record& owner, std::string_view nam
 }
 
 void XmlFootprintOutput::symbol_pin(const Record& row, geometry::Point center, std::int64_t pad, std::int64_t group,
-                                    std::u16string_view name) {
+                                    std::u16string_view name, std::optional<std::size_t> key) {
     out.begin("Pin");
+    if (key) out.attribute("Id", static_cast<std::int64_t>(*key));
     point({row.number("X") - center.x, row.number("Y") - center.y});
     attr(row, "Locked");
     out.attribute("Type", xml_label(row.integer("Type"), pin_types));
@@ -31,7 +35,9 @@ void XmlFootprintOutput::symbol_pin(const Record& row, geometry::Point center, s
     attr(row, "ShowName");
     point({row.number("PinNumXShift"), row.number("PinNumYShift")}, "NumXShift", "NumYShift");
     point({row.number("PinNameXShift"), row.number("PinNameYShift")}, "NameXShift", "NameYShift");
-    out.attribute("SignalDelay", optional_number(row, "SignalDelay", 0));
+    const auto delay = optional_number(row, "SignalDelay", 0);
+    const bool omit_zero_delay = pcb_ && (profile.version == "4.3.0.5" || profile.version == "4.9.5.0");
+    if (!omit_zero_delay || delay != 0.) out.attribute("SignalDelay", delay);
     attr(row, "NumOrientation", "PinNumRotate");
     attr(row, "NameOrientation", "PinNameRotate");
     if (group >= 0) out.attribute("Group", group);
@@ -54,12 +60,14 @@ void XmlFootprintOutput::symbol_pin(const Record& row, geometry::Point center, s
             "the source font choice remains editable");
 }
 
-void XmlFootprintOutput::symbol_drawing(const Record& shape, geometry::Point center, std::int64_t group) {
+void XmlFootprintOutput::symbol_drawing(const Record& shape, geometry::Point center, std::int64_t group,
+                                        std::optional<std::size_t> key) {
     const auto type = shape.integer("Type");
     const bool text = type == 10;
     out.begin("Shape");
+    if (key) out.attribute("Id", static_cast<std::int64_t>(*key));
     out.attribute("Type", xml_label(type, drawing_types));
-    attr(shape, "Locked");
+    if (!key || !profile.current_fields || optional_boolean(shape, "Locked", false)) attr(shape, "Locked");
     if (text) {
         out.attribute("FontVector", optional_boolean(shape, "VectorFont", true));
         font_size(optional_number(shape, "FontSize", 6), optional_boolean(shape, "FontMono", false));
@@ -82,16 +90,17 @@ void XmlFootprintOutput::symbol_drawing(const Record& shape, geometry::Point cen
             out.begin("Lines");
             for (const auto& line : lines) field(line, "Item", "Text");
             out.end();
-        } else if (!text && !lines.empty())
-            notices.add("non-text-drawing-content", "XML omits text on a geometric drawing.", shape,
-                "source text remains editable");
+        } else if (!lines.empty()) {
+            omitted_drawing_lines(shape, lines, type > 0 && type < std::ssize(drawing_types));
+        }
     }
     if (shape.child_count("Points_New")) {
         const auto points = shape.child("Points_New").children("pt");
         if (!points.empty()) {
+            const auto element = pcb_ ? pcb_xml_labels::drawing_vertex_element(profile.version) : (key ? "Point" : "Item");
             out.begin("Points");
             for (const auto& p : points) {
-                out.begin("Item");
+                out.begin(element);
                 point({p.number("X") - center.x, p.number("Y") - center.y});
                 out.end();
             }

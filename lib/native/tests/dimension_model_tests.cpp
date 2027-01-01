@@ -114,8 +114,10 @@ void verify() {
     terminal.move_to(pad, "PadTerminal", 0);
     check(dimension.integer("SubObject1") == 0 && dimension.integer("Point1") == 1);
     rejects<ReferenceError>([&] { terminal.set("Type", std::int64_t{0}); });
-    rejects<ReferenceError>([&] { dimension.set("Enabled", false); });
-    check(dimension.boolean("Enabled"));
+    dimension.set("Enabled", false);
+    check(!dimension.boolean("Enabled") && dimension.target("Attachment1") == polygon_vertex &&
+          dimension.target("Attachment2") == hole);
+    dimension.set("Enabled", true);
     rejects<ReferenceError>([&] { dimension.move_to(other.child("Dimensions"), "Dimension"); });
     rejects<ReferenceError>([&] { pad.move_to(other.child("Pads"), "Pad"); });
     attach(dimension, "1", missing({{"Connected", std::int64_t{1}}, {"Point", std::int64_t{99}}}), Null{}, poly);

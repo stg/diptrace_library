@@ -5,12 +5,13 @@
 #include <numbers>
 
 namespace diptrace::detail {
+namespace {
 
-bool matches_pad_defaults(LibraryImport& rows, LibraryImport::Node p, LibraryImport::Node pad,
+template<class Rows, class Node>
+bool matches_defaults(Rows& rows, const Node& p, const Node& pad,
         std::string_view pt, std::string_view pp, bool mirrored, std::optional<double> style_drill) {
-    using Node = LibraryImport::Node;
-    const auto near = [&](std::string_view left_type, Node left, std::string_view left_field,
-                          std::string_view right_type, Node right, std::string_view right_field, double tolerance, double sign = 1.) {
+    const auto near = [&](std::string_view left_type, const Node& left, std::string_view left_field,
+                          std::string_view right_type, const Node& right, std::string_view right_field, double tolerance, double sign = 1.) {
         const auto a = rows.get(left_type, left, left_field), b = rows.get(right_type, right, right_field);
         if (std::holds_alternative<Null>(a) || std::holds_alternative<Null>(b))
             return std::holds_alternative<Null>(a) && std::holds_alternative<Null>(b);
@@ -20,7 +21,7 @@ bool matches_pad_defaults(LibraryImport& rows, LibraryImport::Node p, LibraryImp
         };
         return std::abs(real(a) - sign * real(b)) <= tolerance;
     };
-    const auto same_points = [&](Node left, std::string_view left_kind, Node right, std::string_view right_kind,
+    const auto same_points = [&](const Node& left, std::string_view left_kind, const Node& right, std::string_view right_kind,
                                  double sign, double tolerance) {
         const auto a = rows.child(left, left_kind), b = rows.child(right, right_kind);
         const auto aa = a ? rows.children(*a, "pt") : std::vector<Node>{}, bb = b ? rows.children(*b, "pt") : std::vector<Node>{};
@@ -73,6 +74,28 @@ bool matches_pad_defaults(LibraryImport& rows, LibraryImport::Node p, LibraryImp
         if (type == 3 && !same_points(actual[i], "ShapePoints", expected[i], "ShapePoints", sign, .003)) return false;
     }
     return true;
+}
+
+struct RecordRows {
+    Value get(std::string_view, const Record& row, std::string_view field) const { return row.get(field); }
+    std::int64_t integer(std::string_view, const Record& row, std::string_view field) const { return row.integer(field); }
+    bool boolean(std::string_view, const Record& row, std::string_view field) const { return row.boolean(field); }
+    double number(std::string_view, const Record& row, std::string_view field) const { return row.number(field); }
+    auto children(const Record& row, std::string_view kind) const { return row.children(kind); }
+    std::optional<Record> child(const Record& row, std::string_view kind) const {
+        return row.child_count(kind) ? std::optional{row.child(kind)} : std::nullopt;
+    }
+};
+} // namespace
+
+bool matches_pad_defaults(LibraryImport& rows, LibraryImport::Node pattern, LibraryImport::Node pad,
+        std::string_view pattern_type, std::string_view pad_type, bool mirrored, std::optional<double> style_drill) {
+    return matches_defaults(rows, pattern, pad, pattern_type, pad_type, mirrored, style_drill);
+}
+
+bool matches_pad_defaults(const Record& pattern, const Record& pad, bool mirrored) {
+    const RecordRows rows;
+    return matches_defaults(rows, pattern, pad, {}, {}, mirrored, {});
 }
 
 } // namespace diptrace::detail

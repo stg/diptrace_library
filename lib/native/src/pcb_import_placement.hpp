@@ -4,7 +4,9 @@
 
 #include <diptrace/conversion.hpp>
 #include <diptrace/detail/library_import.hpp>
+#include <diptrace/text.hpp>
 
+#include <array>
 #include <map>
 
 namespace diptrace::detail {
@@ -20,6 +22,23 @@ class ExportNotices;
 [[nodiscard]] std::int64_t project_pcb_placement_kind(const Record& component, const ExportNotices&);
 bool hide_pcb_standalone_markings(LibraryImport&, LibraryImport::Node component);
 bool initialize_pcb_standalone_origin(LibraryImport&, LibraryImport::Node pattern);
+void omit_empty_pcb_paste_segments(RecordInit&);
+struct PcbAutomaticRefdes {
+    std::size_t component;
+    geometry::Point dimensions, center;
+    double axes_angle;
+    std::array<std::optional<std::size_t>, 2> drawings;
+    geometry::Point printed_center{};
+};
+
+std::vector<PcbAutomaticRefdes> complete_pcb_markings(LibraryImport&, LibraryImport::Node board,
+    std::string_view format, const Diagnostics&);
+void rebuild_pcb_automatic_refdes(const Document&, std::span<const PcbAutomaticRefdes>,
+    const Diagnostics&, std::optional<int> dip_version = {}, const text::Layout* layout = nullptr);
+void declare_pcb_marking_lines(RecordDefinition&);
+void declare_pcb_marking_line(RecordDefinition&);
+void pcb_marking_dependents(const ValidationView&, const Record& drawing, std::span<const NamedValue>,
+    std::vector<Record>&);
 
 using PcbHierarchyBlocks = std::map<std::int64_t, std::optional<LibraryImport::Node>>;
 

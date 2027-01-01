@@ -73,8 +73,14 @@ bool library_xml_physical_width(std::string_view declaration, std::span<const st
         const std::array<int, 4>& defaults, const std::array<int, 4>& since, std::string_view family, std::string_view format) {
     return xml_application(declaration, families, defaults, family, format).compare(since) >= 0;
 }
-bool pattern_xml_physical_width(std::string_view declaration) {
-    return library_xml_physical_width(declaration, library_xml_input_families,
+LibraryXMLProfile library_xml_profile(std::string_view declaration, std::span<const std::array<int, 2>> families,
+        const std::array<int, 4>& defaults, const std::array<int, 4>& physical_width_since,
+        std::string_view family, std::string_view format) {
+    const auto application = xml_application(declaration, families, defaults, family, format);
+    return {application.compare(physical_width_since) >= 0, application.compare({5, 3, 0, 0}) >= 0};
+}
+LibraryXMLProfile pattern_xml_profile(std::string_view declaration) {
+    return library_xml_profile(declaration, library_xml_input_families,
         library_xml_default_input, library_xml_physical_width_since, "pattern", "libxml");
 }
 } // namespace diptrace::detail

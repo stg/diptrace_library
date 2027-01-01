@@ -201,11 +201,6 @@ Repair repair_junction(Record& wire, std::size_t side) {
     }
     const auto host_points = segment.start.parent()->children("pt");
     const auto host = segment.start.parent()->parent().value();
-    for (std::size_t end = 0; end != 2; ++end)
-        if (host.integer(mode_fields[end]) == 0
-                && !coherent_pin(host, end, position(end == 0 ? host_points.front() : host_points.back())))
-            return Repair::host_pin;
-
     std::array endpoints{points.child("pt"), points.child("pt", 1)};
     const auto a = position(segment.start);
     const auto b = position(segment.end);
@@ -219,14 +214,20 @@ Repair repair_junction(Record& wire, std::size_t side) {
     const auto old_hint = endpoints[1].integer("Dir");
     if (old_hint < 0 || old_hint > 1)
         return joined[0] != other[0] && joined[1] != other[1] ? Repair::hint : Repair::unchanged;
-    if (mode == 0 && !coherent_pin(wire, 1 - side, other)) return Repair::branch_pin;
-
     auto route = branch_path(joined, other, a, b, axis, old_hint, mode == 0);
     const auto target = trim_overlapping_lead(route, host_points, end_index);
     if (side == 1) std::ranges::reverse(route);
     const auto direction = [&](std::size_t i) -> std::int64_t { return route[i][0] == route[i - 1][0]; };
     if (route.size() == 2 && target == segment && route.front() == position(endpoints[0])
             && route.back() == position(endpoints[1]) && old_hint == direction(1)) return Repair::unchanged;
+
+    // Pin geometry can stop a proposed edit. A route left as saved has no
+    // junction repair to defer, even if a stored pin coordinate differs.
+    for (std::size_t end = 0; end != 2; ++end)
+        if (host.integer(mode_fields[end]) == 0
+                && !coherent_pin(host, end, position(end == 0 ? host_points.front() : host_points.back())))
+            return Repair::host_pin;
+    if (mode == 0 && !coherent_pin(wire, 1 - side, other)) return Repair::branch_pin;
 
     std::vector<Dependent> dependents;
     if (!collect_dependents(endpoints, route, dependents)) return Repair::dependent;

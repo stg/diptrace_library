@@ -48,10 +48,10 @@ std::vector<PcbImportPairedPad> read_paired_pads(Reader input) {
 } // namespace
 
 void RouteInput::pair_records(Node board, std::optional<Reader> input, bool archived) {
-    if (!input) return;
-    const auto kind = archived ? "RemovedDifferentialPair" : "DifferentialPair";
     const auto collection = rows_.append(archived ? "PcbRemovedDifferentialPairs" : "PcbDifferentialPairs",
         board, archived ? "RemovedDifferentialPairs" : "DifferentialPairs");
+    if (!input) return;
+    const auto kind = archived ? "RemovedDifferentialPair" : "DifferentialPair";
     while (input->next_kind() == Kind::open) {
         input->begin(archived ? u"RemovedDifferentialPair" : u"DifferentialPair");
         const auto at = input->position();

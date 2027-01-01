@@ -1,5 +1,7 @@
 #include <diptrace/detail/library_xml_input.hpp>
+#include <diptrace/component.hpp>
 #include <diptrace/pattern.hpp>
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <iostream>
@@ -48,7 +50,7 @@ void verify() {
       <PadStyles>
         <PadStyle Name="First" Hole=".1"><MainStack Shape="rectangle" Width="1" Height=".5" Corner="25" XOff="2" YOff="3"><Points><Point X="0" Y="1"/></Points></MainStack>
           <Terminals><Terminal X=".5" Y=".25" Angle=".31" Shape="" Width=".2" Height=".4"/></Terminals>
-          <MaskPaste Segment_EdgeGap=".02" CustomShrink=".1"><TopSegments><Item X1="0" Y1="1" X2="2" Y2="3"/></TopSegments></MaskPaste>
+          <MaskPaste Segment_EdgeGap=".02" Segment_Side="0" CustomShrink=".1"><TopSegments><Item X1="0" Y1="1" X2="2" Y2="3"/></TopSegments></MaskPaste>
         </PadStyle>
         <PadStyle Name="Inherited"><MainStack/></PadStyle>
         <PadStyle Name="Empty"><MainStack/><MaskPaste/></PadStyle>
@@ -65,7 +67,8 @@ void verify() {
     check(number(first, "PadWidth") == 76.2 && number(first, "PadHeight") == 38.1 && number(first, "PadCorner") == 25);
     check(number(first, "PadShape_X") == 152.4 && std::abs(number(first, "PadShape_Y")+228.6) < 1e-12);
     check(number(first, "PadHole") == .1*76.2 && number(first, "PadHoleH") == number(first, "PadHole"));
-    check(number(first, "PadMask_EdgeGap") == .02*76.2 && number(first, "PadMask_SegmentGap") == 0 && number(first, "CustomSwell_New") == -1000);
+    check(number(first, "PadMask_EdgeGap") == .02*76.2 && number(first, "PadMask_SegmentGap") == .6 &&
+        number(first, "PadMask_SegmentSide") == 0 && number(first, "CustomSwell_New") == -1000);
     check(number(first, "CustomShrink_New") == .1*76.2 && std::get<std::int64_t>(field(first, "PadShape")) == 2);
     const auto& point = child(first, "PadPoints").children.front().record;
     check(number(point, "Y") == -76.2);
@@ -74,7 +77,9 @@ void verify() {
     check(std::get<std::int64_t>(field(terminal, "Type")) == -1 && child(terminal, "ShapePoints").children.empty());
     check(number(child(first, "PadMask_TopSegments").children.front().record, "Y1") == -76.2);
     check(number(resources.pad_styles.at(u"Inherited"), "PadMask_EdgeGap") == .9);
-    check(number(resources.pad_styles.at(u"Empty"), "PadMask_EdgeGap") == 0);
+    const auto& empty = resources.pad_styles.at(u"Empty");
+    check(number(empty, "PadMask_Percent") == 50 && number(empty, "PadMask_EdgeGap") == .9 &&
+        number(empty, "PadMask_SegmentGap") == .6 && number(empty, "PadMask_SegmentSide") == 3);
     check(report.notices.size() == 1 && report.notices.front().severity == Severity::info && report.notices.front().operation == Operation::import_);
     input.output.update("PatternLibrary", input.library, {{"Name", resources.header.name}, {"Hint", resources.header.hint}});
     const auto pattern = input.output.append_tree(pattern::new_pattern(u"Styled"), *input.output.child(input.library, "Patterns"), "Pattern");
@@ -110,8 +115,63 @@ void verify() {
     (void)existing.read("<Library Type='DipTrace-PatternLibrary'/>");
     check(existing.output.finish().root().child("Library").child_count("Categories") == 1);
 }
+
+void catalogue_profiles() {
+    constexpr std::string_view catalogue = R"xml(<Categories><Category Index="7"><Name>Connectors</Name>
+      <Types><Type Index="3"><Name>Header</Name><SubTypes><SubType Index="0"><Name>Existing</Name></SubType>
+      </SubTypes></Type></Types></Category></Categories>)xml";
+    constexpr std::string_view selected = R"xml(<Category Index="7"><Name>Connectors</Name><CategoryTypes>
+      <CategoryType><Type Index="3">Header</Type><SubType Index="18">New subtype</SubType></CategoryType>
+      </CategoryTypes></Category>)xml";
+    for (const bool footprint : {false, true}) {
+        const auto empty = footprint ? pattern::write_libxml(pattern::new_library())
+                                     : component::write_elixml(component::new_library());
+        check(empty.find("<Categories") == empty.npos);
+        const auto read_document = [&](std::string_view xml) {
+            return footprint ? pattern::read_libxml(xml) : component::read_elixml(xml);
+        };
+        const auto versions = footprint ? pattern::xml_write_versions() : component::xml_write_versions();
+        for (const auto version : versions) {
+            const auto type = footprint ? "DipTrace-PatternLibrary" : "DipTrace-ComponentLibrary";
+            auto source = std::string("<Library Type=\"") + type + "\" Version=\"" + std::string(version) + "\">" + std::string(catalogue);
+            if (footprint) {
+                source += "<PadStyles><PadStyle Name=\"P\"><MainStack/></PadStyle></PadStyles>"
+                          "<Patterns><Pattern><Name>Example</Name><DefPad Style=\"P\"/>";
+            } else source += "<Components><Component><Part><Name>Example</Name>";
+            source += selected;
+            source += footprint ? "</Pattern></Patterns></Library>" : "</Part></Component></Components></Library>";
+            const bool legacy = version != "5.3.5.1";
+            const auto verify_selection = [&](const Document& doc) {
+                const auto library = doc.root().child("Library");
+                const auto owner = footprint ? library.child("Patterns").child("Pattern") : library.child("Components").child("Component");
+                const auto selection = owner.child(footprint ? "Pattern_CategoryTypes" : "Component_CategoryTypes").child("CategoryType");
+                const auto category = library.child("Categories").child("Category");
+                const auto type = category.child("Type");
+                check(owner.target("Category") == category && category.integer("Index") == (legacy ? 7 : 0));
+                check(type.integer("Index") == (legacy ? 3 : 0));
+                check(selection.target("TypeDefinition") == type && type.child_count("Subtype") == (legacy ? 1 : 2));
+                check(selection.text("SubType") == u"New subtype" && selection.integer("SubTypeIndex") == (legacy ? 18 : 1));
+                check(legacy ? std::holds_alternative<UnresolvedReference>(selection.get("SubTypeDefinition"))
+                             : selection.target("SubTypeDefinition") == type.child("Subtype", 1));
+            };
+            const auto doc = read_document(source);
+            verify_selection(doc);
+            ConversionReport report;
+            const xml::OutputContext options{.version = std::string(version), .diagnostics = {&report}};
+            const auto bytes = footprint ? pattern::write_libxml(doc, options) : component::write_elixml(doc, options);
+            const auto pads = bytes.find("<PadStyles"), categories = bytes.find("<Categories");
+            check(pads < categories);
+            if (footprint) check(categories < bytes.find("<Patterns"));
+            else check(bytes.find("</Library>") < categories && categories < bytes.find("<Components"));
+            verify_selection(read_document(bytes));
+            check(std::ranges::none_of(report.notices, [](const auto& notice) {
+                return notice.rule == "catalogue-selection-by-name" || notice.rule == "library-catalogue-selection";
+            }));
+        }
+    }
+}
 }
 int main() {
-    try { verify(); std::cout << checks << " XML library resource checks passed\n"; return 0; }
+    try { verify(); catalogue_profiles(); std::cout << checks << " XML library resource checks passed\n"; return 0; }
     catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
 }

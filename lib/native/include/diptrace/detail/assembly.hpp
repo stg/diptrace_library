@@ -57,8 +57,14 @@ public:
     [[nodiscard]] std::optional<std::size_t> target_ordinal(Node node, Field field) const;
     [[nodiscard]] bool unresolved(Node node, Field field) const;
     [[nodiscard]] std::vector<Node> children(Node node, std::string_view kind = {}) const;
+    [[nodiscard]] std::string path(Node node) const;
     void update(Node node, std::vector<FieldValue>& values);
     void remove_optional(Node node, Field field);
+    // Reorder all children of an unpublished collection, keeping their identities.
+    void reorder_children(Node parent, std::span<const Node> order);
+    // Split a homogeneous collection into an empty sibling of the same type.
+    // Preserve child identities while giving the suffix its own ordinals.
+    void move_collection_suffix(Node source, Node destination, std::size_t first);
     // Construction leaves in a reference domain cannot be erased.
     void erase_leaf(Node node);
     // Import modernization can discard a batch of disjoint owned subtrees.

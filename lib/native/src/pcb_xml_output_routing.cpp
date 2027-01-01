@@ -1,6 +1,7 @@
 #include "pcb_xml_encoder.hpp"
 #include "pcb_import_pairs.hpp"
 #include "pcb_route_output.hpp"
+#include "pcb_teardrop_fields.hpp"
 #include "pcb_xml_vocabulary.hpp"
 
 namespace diptrace::detail {
@@ -17,12 +18,8 @@ Record ancestor(Record row, unsigned depth) {
 
 } // namespace
 
-void PcbXmlEncoder::differential_pairs(bool removed) {
-    const auto section = removed ? "RemovedDifferentialPairs" : "DifferentialPairs";
-    const auto kind = removed ? "RemovedDifferentialPair" : "DifferentialPair";
-    const auto pairs = pcb_children(board_, section, kind);
-    if (pairs.empty()) return;
-    if (!removed) for (const auto& pair : pairs) {
+void PcbXmlEncoder::index_differential_pairs(std::span<const Record> pairs) {
+    for (const auto& pair : pairs) {
         if (!pair.boolean("Enabled")) throw std::invalid_argument("DIPXML requires an active differential pair at " + pair.path());
         for (std::size_t side = 0; side < pair_net_fields.size(); ++side) {
             const auto net = pair.target(pair_net_fields[side]);
@@ -31,6 +28,12 @@ void PcbXmlEncoder::differential_pairs(bool removed) {
             if (!inserted) entry->second.pair = {};
         }
     }
+}
+
+void PcbXmlEncoder::differential_pairs(std::span<const Record> pairs, bool removed) {
+    if (pairs.empty() && (removed || !writes_empty_board_sections())) return;
+    const auto section = removed ? "RemovedDifferentialPairs" : "DifferentialPairs";
+    const auto kind = removed ? "RemovedDifferentialPair" : "DifferentialPair";
     out_.begin(section);
     for (const auto& pair : pairs) {
         if (!pair.target("PosNet") || !pair.target("NegNet"))
@@ -72,11 +75,13 @@ void PcbXmlEncoder::differential_pairs(bool removed) {
     out_.end();
 }
 
-void PcbXmlEncoder::route_point_position(const Record& point) {
+void PcbXmlEncoder::route_point_position(const Record& point, bool explicit_via) {
     const auto xy = units_.xml_point({point.number("X"), point.number("Y")});
     out_.attribute("X", xy.x);
     out_.attribute("Y", xy.y);
-    fields(point, {"Lay", "ViaStyle"}, Form::attribute);
+    copy(point, "Lay", {}, Form::attribute);
+    const auto via = point.integer("ViaStyle");
+    if (explicit_via || via >= 0) out_.attribute("ViaStyle", via);
 }
 
 void PcbXmlEncoder::route_shield_group(const Record& row, std::string_view field) {
@@ -145,8 +150,10 @@ void PcbXmlEncoder::check_differential_endpoint(const Record& route, const Recor
 }
 
 void PcbXmlEncoder::nets() {
+    const auto nets = pcb_children(board_, "Nets", "Net");
+    if (nets.empty() && !writes_empty_board_sections()) return;
     out_.begin("Nets");
-    for (const auto& net : pcb_children(board_, "Nets", "Net")) {
+    for (const auto& net : nets) {
         if (!net.boolean("Enabled")) throw std::invalid_argument("DIPXML requires an active net at " + net.path());
         out_.begin("Net");
         out_.attribute("Id", net.ordinal());
@@ -156,11 +163,14 @@ void PcbXmlEncoder::nets() {
         for (const auto flag : {"Locked", "HideRatlines", "ShowLength", "Highlighted", "CustomColor"})
             if (optional_boolean(net, flag, false)) out_.attribute(flag, true);
         copy(net, "TraceColor", {}, Form::attribute);
-        if (current()) copy(net, "AllowLoops", {}, Form::attribute);
-        else if (optional_boolean(net, "AllowLoops", false))
-            notices_.add("net-loop-policy", "Destination omits the net's loop permission.", net, "Current routing geometry is retained.");
-        if (!initial_profile()) copy(net, "HiddenId", {}, Form::attribute);
-        else if (optional_integer(net, "HiddenId", -1) != -1)
+        if (optional_boolean(net, "AllowLoops", false)) {
+            if (current()) out_.attribute("AllowLoops", true);
+            else notices_.add("net-loop-policy", "Destination omits the net's loop permission.", net,
+                "Current routing geometry is retained.");
+        }
+        const auto hidden_id = optional_integer(net, "HiddenId", -1);
+        if (!initial_profile()) out_.attribute("HiddenId", hidden_id);
+        else if (hidden_id != -1)
             notices_.add("persistent-net-id", "Destination omits the persistent net identifier.", net, "Board references still target the saved net.");
         if (optional_number(net, "MeanderGap", -1.) != -1.) length(net, "MeanderGap", {}, Form::attribute);
         copy(net, "Name");
@@ -178,9 +188,6 @@ void PcbXmlEncoder::nets() {
         out_.end();
         teardrops(net);
         out_.end();
-        if (optional_number(net, "Width", -1.) != -1. || optional_number(net, "Clearance", -1.) != -1.)
-            notices_.add("net-route-preferences", "Destination omits independent net width and clearance preferences.", net,
-                "Net-class rules remain available.");
         if (optional_integer(net, "ActiveLine", -1) != -1 || optional_integer(net, "ActivePoint", -1) != -1)
             notices_.add("active-route-selection", "Destination omits the active routing selection.", net,
                 "The net remains editable.", Severity::info);
@@ -258,7 +265,8 @@ void PcbXmlEncoder::trace(const Record& route) {
 void PcbXmlEncoder::trace_point(const Record& point, bool separate, std::array<std::int64_t, 2> membership) {
     out_.begin("Point");
     out_.attribute("Id", point.ordinal());
-    route_point_position(point);
+    // Older editors can assign a default via to an endpoint whose XML selector is omitted.
+    route_point_position(point, /*explicit_via=*/separate || !current());
     if (const auto jumper = optional_integer(point, "Jumper", 0); jumper != 0) out_.attribute("Jumper", jumper);
     const auto meander = optional_integer(point, "Meander", 0);
     const auto angle = optional_number(point, "MeanderAngle", 0.);
@@ -280,6 +288,7 @@ void PcbXmlEncoder::trace_point(const Record& point, bool separate, std::array<s
         for (const auto name : {"PhaseFwd", "PhaseBack"}) {
             const bool supplied = !std::holds_alternative<Null>(point.get(name, Null{}));
             const auto value = supplied ? point.number(name) : pcb_xml_unavailable_phase;
+            if (value == 0.) continue;
             const auto display = current() ? units_.from_shared(value) : value;
             if (supplied && !pcb_xml_phase_available(value, current()))
                 throw std::invalid_argument("DIPXML phase length is outside its available range at " + point.path());
@@ -312,11 +321,15 @@ void PcbXmlEncoder::teardrops(const Record& net) {
 void PcbXmlEncoder::teardrop_parameters(const Record& owner) {
     if (!owner.child_count("TeardropParams")) return;
     const auto params = owner.child("TeardropParams");
+    if (std::ranges::all_of(pcb_teardrop_fields, [&](const auto& field) {
+        return params.has(field.name) && params.get(field.name) == field.default_value;
+    }) && params.field_names().size() == pcb_teardrop_fields.size()) return;
     out_.begin("TeardropParams");
-    for (const auto name : {"PadVia", "Smd", "Trace", "TJunc"})
-        out_.attribute(name, optional_integer(params, name, 0));
-    for (const auto name : {"PadViaWidth", "PadViaLength", "SmdWidth", "SmdLength", "TraceLength", "TJuncLength"})
-        out_.attribute(name, optional_number(params, name, 0.));
+    for (const auto& field : pcb_teardrop_fields) {
+        if (std::holds_alternative<std::int64_t>(field.default_value))
+            out_.attribute(field.name, optional_integer(params, field.name, 0));
+        else out_.attribute(field.name, optional_number(params, field.name, 0.));
+    }
     out_.end();
 }
 

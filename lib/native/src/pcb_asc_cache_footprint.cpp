@@ -97,7 +97,9 @@ void CacheFootprintRows::pads(Node pattern, Reader input) {
         const auto pad = rows_.append("LibraryPad", collection, "Pad", values);
         members_.pads.push_back(pad);
         bind_cached_group(rows_, pad, "LibraryPad", groups_, group);
-        points(pad, outline, "PadPoints_New");
+        // An empty cached ASC contour contains no geometry or pad selections.
+        if (outline && outline->next_kind() == Kind::close) outline->end();
+        else points(pad, outline, "PadPoints_New");
         terminals(pad, terminals_input);
         paste(pad, top, "PadMask_TopSegments");
         paste(pad, bottom, "PadMask_BotSegments");
@@ -173,7 +175,6 @@ void CacheFootprintRows::dimensions(Node pattern, Reader input, const Diagnostic
         auto fields = index_fields(input);
         input.end();
         const auto enabled = take(fields, u"Enabled");
-        if (enabled && !read_field(*enabled, &Reader::boolean)) continue;
         const auto group = key(fields, u"Group");
         const auto endpoint = [&](std::u16string_view side) {
             const std::u16string suffix(side);
@@ -181,7 +182,8 @@ void CacheFootprintRows::dimensions(Node pattern, Reader input, const Diagnostic
                 key(fields, u"SubObject" + suffix, 0), key(fields, u"Point" + suffix, 0)};
         };
         const std::array ends{endpoint(u"1"), endpoint(u"2")};
-        Values values{{"Enabled", true}, {"Anchor1", Null{}}, {"Anchor2", Null{}}};
+        Values values{{"Enabled", !enabled || read_field(*enabled, &Reader::boolean)}, {"Anchor1", Null{}}, {"Anchor2", Null{}}};
+        if (!fields.contains(u"FontMono")) values.push_back({"FontMono", false});
         read_named_fields(rows_, fields, "LibraryDimension", values);
         const auto row = rows_.append("LibraryDimension", list, "Dimension", values);
         bind_cached_group(rows_, row, "LibraryDimension", groups_, group);

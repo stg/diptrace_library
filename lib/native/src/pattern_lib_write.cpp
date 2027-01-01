@@ -7,6 +7,7 @@
 
 namespace diptrace::pattern {
 namespace {
+constexpr int lib_compact_dimensions_since = 26;
 class Encoder : private detail::BinaryFootprintOutput {
     const detail::LibraryRevision& revision;
 
@@ -22,7 +23,7 @@ class Encoder : private detail::BinaryFootprintOutput {
     }
     void metadata(const Record& p) {
         for (const auto name : {"Name", "RefDes", "Value"}) optional_text(p, name);
-        out.number(p.number("OriginX") - center.x); out.number(p.number("OriginY") - center.y);
+        out.number(position(p.number("OriginX"), true)); out.number(position(p.number("OriginY"), false));
         flags(p, {"OriginCross", "OriginCircle"}); integers(p, {"OriginCommon", "OriginCourtyard"});
         texts(p, {"Name_Description", "Name_Unique", "RecoveryCode"}); flags(p, {"RecoveryCode_Generator", "RecoveryCode_Model"}); out.text(p.text("Pattern_Manufacturer"));
         physical_groups(p, true);
@@ -51,10 +52,12 @@ public:
         if (revision.extended_fonts) write_revision_token();
         detail::write_categories(out, library.child("Categories"));
         for (const auto& p : patterns.children("Pattern")) {
-            const auto frame = detail::library_frame(p, coordinate);
-            center = frame.center;
+            const auto frame = footprint_frame(p);
             parameters(p, frame.width, frame.height);
-            physical_arrays(p);
+            const auto saves_inactive_dimensions = revision.version < lib_compact_dimensions_since;
+            const detail::LibraryFootprintSlots slots(p, {}, {.max_slots = max_array_count - 2,
+                                                           .inactive_dimensions = saves_inactive_dimensions});
+            physical_arrays(p, saves_inactive_dimensions, slots);
             metadata(p);
         }
         return std::move(out).finish();

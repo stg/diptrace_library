@@ -45,6 +45,7 @@ struct DchInputContext {
     Diagnostics diagnostics;
     std::shared_ptr<const text::Layout> text_layout;
     std::int64_t default_marking_size = 2;
+    // System marking family for legacy schematics without a saved choice.
     std::u16string marking_font_name;
 };
 [[nodiscard]] std::span<const int> dch_read_versions() noexcept;

@@ -74,6 +74,9 @@ int main() {
         auto hole = first.child("Holes").child("Hole"), dimension = first.child("Dimensions").child("Dimension");
         auto group = first.child("Pattern_Groups").child("pt"), connection = first.child("InternalConnections").child("IntCon");
         check(detail::footprint_body_bounds(first) == geometry::Bounds{-6, 0, 12, 21});
+        hole.set("Enabled", false);
+        check(detail::footprint_body_bounds(first) == geometry::Bounds{0, 0, 12, 21});
+        hole.set("Enabled", true);
         for (auto* member : {&pad, &drawing, &hole, &dimension}) member->set("Group", group);
         check(group.number("X") == 3 && group.number("Y") == 10.5);
         drawing.set("Pad", pad); connection.set("Pad1", pad); connection.set("Pad2", pad);

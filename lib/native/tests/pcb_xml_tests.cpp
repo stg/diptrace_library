@@ -94,6 +94,103 @@ constexpr std::string_view fixture = R"xml(<?xml version="1.0" encoding="UTF-8"?
 Document read(std::string_view xml, const Diagnostics& diagnostics = {}) {
     return pcb::read_dipxml(xml, {.diagnostics = diagnostics});
 }
+
+void omitted_class_layer_rules() {
+    constexpr auto input = R"xml(<Source Type="DipTrace-PCB" Version="5.3.5.1" Units="mm"><Board>
+      <CopperLayers><Lay Id="11"><Name>Top</Name></Lay><Lay Id="37"><Name>Bottom</Name></Lay></CopperLayers>
+      <Settings><Routing><TraceWidth>0.37</TraceWidth><TraceClearance>0.24</TraceClearance></Routing></Settings>
+      <NetClasses>
+        <NetClass Id="18" AllLayers="N"><Name>Default</Name></NetClass>
+        <NetClass Id="19" AllLayers="Y"><Name>Uniform</Name></NetClass>
+        <NetClass Id="20" AllLayers="N" Type="Differential Pair"><Name>Pair</Name></NetClass>
+        <NetClass Id="21" AllLayers="N"><Name>Empty</Name><LayProperties/></NetClass>
+      </NetClasses><Components/>
+      <Nets><Net Id="7" NetClass="21"><Name>Independent</Name></Net></Nets>
+    </Board></Source>)xml";
+    ConversionReport report;
+    const auto document = read(input, Diagnostics{&report});
+    const auto check = [](const Document& design) {
+        const auto board = design.root().child("Board"), classes = board.child("NetClasses"), layers = board.child("Layers");
+        const auto defaults = classes.child("NetClass").child("LayProperties");
+        const auto top = defaults.child("LayProperty"), bottom = defaults.child("LayProperty", 1);
+        require(defaults.child_count("LayProperty") == 2 && top.target("Layer") == layers.child("Layer")
+            && bottom.target("Layer") == layers.child("Layer", 1) && near(top.number("Width"), 1.11)
+            && near(top.number("Clearance"), .72)
+            && bottom.number("Width") == -1. && bottom.number("Clearance") == -1.,
+            "an omitted layered table initializes inherited rules with current layer references");
+        const auto uniform = classes.child("NetClass", 1).child("LayProperties").child("LayProperty");
+        require(!uniform.target("Layer") && uniform.number("Width") == -1. && near(uniform.number("MinWidth"), .03)
+            && near(uniform.number("MaxWidth"), 300.), "an omitted uniform table initializes one unscoped rule");
+        const auto pair = classes.child("NetClass", 2).child("LayProperties");
+        require(pair.child_count("LayProperty") == 2 && near(pair.child("LayProperty", 1).number("DifClearance"), .72),
+            "differential classes initialize their differential clearance");
+        const auto empty = classes.child("NetClass", 3);
+        require(empty.child("LayProperties").child_count("LayProperty") == 0
+            && board.child("Nets").child("Net").target("Class") == empty,
+            "a deliberately empty rule table and its net assignment survive");
+    };
+    check(document);
+    check(read(pcb::write_dipxml(document)));
+    require(std::ranges::count_if(report.notices, [](const auto& notice) {
+        return notice.rule == "pcb-xml-class-layer-defaults" && notice.severity == Severity::info;
+    }) == 1, "DIPXML reports its initialization of omitted rules");
+}
+
+void differential_class_routing_fallback() {
+    constexpr auto input = R"xml(<Source Type="DipTrace-PCB" Version="5.3.5.1" Units="mm"><Board>
+      <Settings><Routing><TraceWidth>0.4</TraceWidth><TraceClearance>0.2</TraceClearance></Routing></Settings>
+      <NetClasses>
+        <NetClass Id="0" Type="Normal" AllLayers="Y"><Name>Default</Name><LayProperties>
+          <LayProperty Width="0.5" Clearance="0.3"/></LayProperties></NetClass>
+        <NetClass Id="1" Type="Differential Pair" AllLayers="Y"><Name>Fallback</Name><LayProperties>
+          <LayProperty Width="-0.33333" Clearance="0" DifClearance="-0.2"/></LayProperties></NetClass>
+        <NetClass Id="2" Type="Differential Pair" AllLayers="Y"><Name>Active</Name><LayProperties>
+          <LayProperty Width="0.6" Clearance="0.7" DifClearance="0.8"/></LayProperties></NetClass>
+        <NetClass Id="3" Type="Normal" AllLayers="Y"><Name>Ordinary</Name><LayProperties>
+          <LayProperty Width="-0.2" Clearance="0"/></LayProperties></NetClass>
+      </NetClasses>
+      <Nets><Net Id="7" NetClass="1"><Name>Pair net</Name></Net></Nets>
+    </Board></Source>)xml";
+    const auto property = [](const Document& document, std::size_t index) {
+        return document.root().child("Board").child("NetClasses").child("NetClass", index)
+            .child("LayProperties").child("LayProperty");
+    };
+    auto design = read(input);
+    require(near(property(design, 0).number("Width"), 1.5) && near(property(design, 0).number("Clearance"), .9),
+        "positive default rules take precedence over routing fallbacks");
+    auto inherited = property(design, 1);
+    require(near(inherited.number("Width"), 1.2) && near(inherited.number("Clearance"), .6)
+        && near(inherited.number("DifClearance"), .6), "all nonpositive pair properties use the supplied fallback");
+    require(near(property(design, 2).number("Width"), 1.8) && near(property(design, 2).number("Clearance"), 2.1)
+        && near(property(design, 2).number("DifClearance"), 2.4) && near(property(design, 3).number("Width"), -.6)
+        && property(design, 3).number("Clearance") == 0., "active pair and independent ordinary rules keep their values");
+
+    inherited.update({{"Width", -1.}, {"Clearance", 0.}, {"DifClearance", 0.}});
+    constexpr std::string_view warning = "xml-differential-class-fallback";
+    for (const int version : pcb::xml_write_versions()) {
+        ConversionReport report;
+        const auto output = pcb::write_dipxml(design, {.version = version, .diagnostics = Diagnostics{&report}});
+        const auto saved = read(output);
+        const auto board = saved.root().child("Board");
+        require(near(property(saved, 0).number("Width"), 1.5) && near(property(saved, 0).number("Clearance"), .9)
+            && property(saved, 1).number("Width") == -1. && property(saved, 1).number("Clearance") == 0.
+            && property(saved, 1).number("DifClearance") == 0. && near(property(saved, 2).number("Width"), 1.8)
+            && board.child("Nets").child("Net").target("Class") == board.child("NetClasses").child("NetClass", 1),
+            "DIPXML preserves the fallback separately from the positive default and the net's class target");
+        require(std::ranges::none_of(report.notices, [&](const auto& notice) { return notice.rule == warning; }),
+            "an exact shared fallback is lossless");
+        require(pcb::write_dipxml(saved, {.version = version}) == output, "the encoded fallback is stable");
+    }
+    inherited.set("DifClearance", -1.);
+    ConversionReport report;
+    const auto conflict = read(pcb::write_dipxml(design, {.diagnostics = Diagnostics{&report}}));
+    require(property(conflict, 1).number("Clearance") == -1. && property(conflict, 1).number("DifClearance") == -1.
+        && inherited.number("Clearance") == 0., "a conflicting shared fallback projects on export only");
+    require(std::ranges::count_if(report.notices, [&](const auto& notice) {
+        return notice.rule == warning && notice.severity == Severity::warning;
+    }) == 1, "distinct nonpositive clearance values produce one loss warning");
+}
+
 std::string change(std::string_view from, std::string_view to) {
     std::string changed(fixture);
     changed.replace(changed.find(from), from.size(), to);
@@ -120,7 +217,7 @@ constexpr std::string_view library = R"xml(<Library Type="DipTrace-ComponentLibr
     <PadStyles><PadStyle Name="S" Type="Surface" Side="Top"><MainStack Shape="Rectangle" Width="12" Height="24"/></PadStyle>
       <PadStyle Name="Spare" Type="Surface"><MainStack Shape="Ellipse" Width="20" Height="10"/></PadStyle></PadStyles>
     <Patterns><Pattern PatternStyle="P" RefDes="J" Type="Free" Width="50" Height="30">
-      <Name>Package</Name><Value>Default</Value><DefPad Style="S"/><Category Index="23"/>
+      <Name>Package</Name><Value>Default</Value><DefPad Style="S"/><Category Index="23"><Name>Packages</Name></Category>
       <Groups><Item Id="78" X="5" Y="-6"/></Groups>
       <Pads><Pad Id="17" Style="S" X="10" Y="-20" Group="78"><Number>1</Number></Pad>
         <Pad Id="41" Style="S" X="-10" Y="20"><Number>2</Number></Pad></Pads>
@@ -130,6 +227,78 @@ constexpr std::string_view library = R"xml(<Library Type="DipTrace-ComponentLibr
     </Pattern><Pattern PatternStyle="unused" Type="Fiducial"><Name>Independent package</Name><DefPad Style="S"/></Pattern></Patterns>
   </Library>
 </Library>)xml";
+
+void drawing_vertex_elements() {
+    struct PointElements : xml::Events {
+        std::string_view drawing_element;
+        std::vector<std::string> path;
+        std::array<int, 3> drawings{};
+        std::array<int, 3> boundaries{};
+
+        void start(std::string_view name, std::span<const xml::Attribute>, xml::Position) override {
+            if (path.size() >= 4 && path.back() == "Points") {
+                const auto& parent = path[path.size() - 2];
+                if (parent == "Shape") {
+                    const auto& owner = path[path.size() - 4];
+                    require(name == drawing_element, "drawings use their DIPXML profile's vertex element");
+                    if (owner == "Board") ++drawings[0];
+                    else if (owner == "Pattern") ++drawings[1];
+                    else if (owner == "Part") ++drawings[2];
+                } else if (parent == "BoardOutline" || parent == "CopperPour" || parent == "Polygon") {
+                    require(name == "Point", "board, pour and vector boundaries retain their own element");
+                    ++boundaries[parent == "BoardOutline" ? 0 : (parent == "CopperPour" ? 1 : 2)];
+                }
+            }
+            path.emplace_back(name);
+        }
+        void end(std::string_view, xml::Position) override { path.pop_back(); }
+        void text(std::string_view, xml::Position) override {}
+    };
+
+    const auto source = read(change("<Board>", std::string(library) + "<Board>"));
+    const auto original = source.root().child("Board").child("Shapes").child("Shape").child("Points").child("pt");
+    for (const int version : {54, 58, 60, 62}) {
+        PointElements elements;
+        elements.drawing_element = version == 54 ? "Item" : "Point";
+        const auto output = pcb::write_dipxml(source, {.version = version});
+        xml::parse(output, elements);
+        require(std::ranges::all_of(elements.drawings, [](int count) { return count > 0; })
+            && std::ranges::all_of(elements.boundaries, [](int count) { return count > 0; }),
+            "the fixture exercises all three drawing and boundary scopes");
+        const auto reopened = read(output).root().child("Board");
+        const auto drawing = reopened.child("Shapes").child("Shape").child("Points").child("pt");
+        require(near(drawing.number("X"), original.number("X")) && near(drawing.number("Y"), original.number("Y")),
+            "the board drawing keeps its coordinates when reopened");
+    }
+}
+
+void board_drawing_default_attributes() {
+    const auto design = read(R"xml(<Source Type="DipTrace-PCB" Version="5.3.5.1" Units="mm"><Board>
+      <Shapes>
+        <Shape Id="0" Type="Line" Enabled="Y" Locked="N" Selected="N" PanelExclude="N" Angle="0" NetId="-1" Group="-1">
+          <Points><Point X="0" Y="0"/><Point X="1" Y="1"/></Points></Shape>
+        <Shape Id="1" Type="Line" Locked="Y" Selected="Y" PanelExclude="Y" Angle="0.25" NetId="7" Group="2">
+          <Points><Point X="3" Y="4"/><Point X="5" Y="6"/></Points></Shape>
+      </Shapes><Groups><Group Id="2"/></Groups><Nets><Net Id="7"><Name>Signal</Name></Net></Nets>
+    </Board></Source>)xml");
+    for (const int version : {54, 58, 60, 62}) {
+        const auto output = pcb::write_dipxml(design, {.version = version});
+        const auto start = output.find("<Shape Id=\"0\"");
+        const auto defaults = std::string_view(output).substr(start, output.find('>', start) - start);
+        require(defaults.find(" AllLayers=\"N\"") != defaults.npos, "drawing output declares its layer scope");
+        for (const auto attribute : {" Enabled=", " Selected=", " Locked=", " PanelExclude=", " Angle=", " NetId=", " Group="})
+            require(defaults.find(attribute) == defaults.npos, "drawing output omits reconstructable default attributes");
+        const auto saved = read(output).root().child("Board");
+        const auto shapes = saved.child("Shapes"), first = shapes.child("Shape"), second = shapes.child("Shape", 1);
+        require(first.boolean("Enabled") && !first.boolean("Selected") && !first.boolean("Locked")
+            && !first.boolean("PanelExclude") && first.number("TextAngle") == 0.
+            && !first.target("Net") && !first.target("Group"), "omitted drawing attributes reopen at the defaults");
+        require(second.boolean("Selected") && second.boolean("Locked") && second.boolean("PanelExclude")
+            && second.number("TextAngle") == .25 && second.target("Net") == saved.child("Nets").child("Net")
+            && second.target("Group") == saved.child("Groups").child("Group"),
+            "drawing output retains authored attributes and their reference targets");
+    }
+}
 
 void board_settings() {
     ConversionReport report;
@@ -181,13 +350,118 @@ void board_settings() {
         "only real custom layers own visibility and unused display choices are reported");
 }
 
+void board_outline_selection_presence() {
+    auto design = read(R"xml(<Source Type="DipTrace-PCB" Version="5.3.5.1" Units="mm"><Board>
+      <BoardOutline><Points><Point X="0" Y="0"/><Point X="30" Y="0"/><Point X="30" Y="40"/></Points></BoardOutline>
+    </Board></Source>)xml");
+    auto board = design.root().child("Board");
+    require(!board.has("Selected"), "an outline without a saved selection keeps it absent");
+    for (const int version : {54, 62}) {
+        const auto output = pcb::write_dipxml(design, {.version = version});
+        require(output.find("<BoardOutline>") != output.npos, "DIPXML omits default outline flags");
+        const auto reopened = read(output);
+        require(!reopened.root().child("Board").has("Selected"), "repeated XML saves keep outline selection absent");
+    }
+    for (const bool selected : {false, true}) {
+        board.set("Selected", selected);
+        for (const int version : {54, 62}) {
+            const auto reopened = read(pcb::write_dipxml(design, {.version = version}));
+            const auto outline = reopened.root().child("Board");
+            require(outline.has("Selected") && outline.boolean("Selected") == selected,
+                "XML saves preserve both explicit outline selection values");
+        }
+    }
+    board.set("Locked", true);
+    board.set("PanelExclude", true);
+    const auto locked = read(pcb::write_dipxml(design)).root().child("Board");
+    require(locked.boolean("Locked") && locked.boolean("PanelExclude"), "nondefault outline flags are retained");
+}
+
+void empty_board_collections() {
+    const auto design = read(R"xml(<Source Type="DipTrace-PCB" Version="5.3.5.1" Units="mm"><Board>
+      <Components/><Nets/>
+    </Board></Source>)xml");
+    for (const int version : {54, 58, 60, 62}) {
+        const auto output = pcb::write_dipxml(design, {.version = version});
+        const auto start = output.find("<Board>");
+        require(start != output.npos && output.find("<Components", start) == output.npos,
+            "DIPXML omits an empty board placement collection");
+        for (const auto tag : {"Nets", "Ratlines", "DifferentialPairs", "CopperPours", "Shapes"})
+            require((output.find(std::string("<") + tag, start) != output.npos) == (version == 58),
+                "the 4.9.5.0 PCB XML profile emits empty routing and drawing collections");
+        const auto board = read(output).root().child("Board");
+        for (const auto tag : {"Components", "Nets", "DifferentialPairs", "RemovedDifferentialPairs"})
+            require(board.child(tag).child_count() == 0, "board import initializes empty editable collections");
+    }
+}
+
+void xml_via_spans() {
+    const auto design = read(R"xml(<Source Type="DipTrace-PCB" Version="5.3.5.1" Units="mm"><Board>
+      <CopperLayers><Lay Id="0"><Name>Top</Name></Lay><Lay Id="1"><Name>Inner</Name></Lay>
+        <Lay Id="2"><Name>Bottom</Name></Lay></CopperLayers>
+      <ViaStyles><ViaStyle Id="0" Size="0.8" HoleSize="0.4"><Name>Through</Name></ViaStyle>
+        <ViaStyle Id="1" Size="0.5" HoleSize="0.25" Lay1="0" Lay2="1"><Name>Blind</Name></ViaStyle></ViaStyles>
+    </Board></Source>)xml");
+    for (const int version : {54, 58, 60, 62}) {
+        const auto output = pcb::write_dipxml(design, {.version = version});
+        const auto start = output.find("<ViaStyle Id=\"0\"");
+        const auto tag = std::string_view(output).substr(start, output.find('>', start) - start);
+        require(tag.find(" Lay1=") == tag.npos && tag.find(" Lay2=") == tag.npos,
+            "DIPXML omits layer selectors for through vias");
+        const auto board = read(output).root().child("Board");
+        const auto styles = board.child("ViaStyles"), blind = styles.child("ViaStyle", 1);
+        require(styles.child("ViaStyle").boolean("Through") && !blind.boolean("Through")
+            && blind.target("SpanTo") == board.child("Layers").child("Layer", 1), "blind via selectors retain their layer targets");
+    }
+}
+
+void xml_class_clearance_presence() {
+    auto design = read(R"xml(<Source Type="DipTrace-PCB" Version="5.3.5.1" Units="mm"><Board>
+      <ClassToClass Enabled="N"><CTC_Cells/></ClassToClass>
+    </Board></Source>)xml");
+    auto board = design.root().child("Board");
+    for (const int version : {54, 58, 60, 62}) {
+        for (const bool enabled : {false, true}) {
+            board.set("ClassToClass", enabled);
+            const auto output = pcb::write_dipxml(design, {.version = version});
+            const auto saved = read(output).root().child("Board");
+            require(output.find("<CTC_Cells") == output.npos && saved.boolean("ClassToClass") == enabled
+                && saved.child("ClassClearances").child_count("Cell") == 0,
+                "DIPXML omits an empty clearance cell list and keeps its enabled flag");
+        }
+    }
+
+    auto authored = read(fixture);
+    auto authored_board = authored.root().child("Board");
+    authored_board.set("ClassToClass", false);
+    const auto output = pcb::write_dipxml(authored, {.version = 62});
+    const auto saved = read(output).root().child("Board");
+    const auto cells = saved.child("ClassClearances").children("Cell");
+    require(output.find("<CTC_Cells>") != output.npos && !saved.boolean("ClassToClass") && cells.size() == 3
+        && std::ranges::any_of(cells, [](const auto& cell) {
+            const auto value = cell.get("Clearance", Null{});
+            const auto* length = std::get_if<double>(&value);
+            return length && near(*length, .381);
+        }), "DIPXML keeps an authored clearance matrix while disabled");
+}
+
 void layer_references() {
-    const auto design = read(fixture);
+    ConversionReport imported;
+    const auto design = read(change("Width=\"15\" AllowLoops=\"Y\"",
+        "Width=\"15\" AllowLoops=\"Y\" Highlighted=\"Y\" MeanderGap=\"5\""), {&imported});
     const auto board = design.root().child("Board"), layers = board.child("Layers"), nets = board.child("Nets");
     const auto plane = layers.child("Layer", 1);
     auto ground = nets.child("Net", 1);
     require(plane.integer("Type") == 1 && near(plane.number("HoleRing"), .762) && plane.target("Net") == ground
-        && plane.integer("Number") == 1 && near(ground.number("Width"), 1.143), "XML layer and net keys resolve without numeric truncation");
+        && plane.integer("Number") == 1, "XML layer and net keys resolve without numeric truncation");
+    require(near(ground.number("Width"), .8382) && near(ground.number("Clearance"), .3048)
+        && std::ranges::any_of(imported.notices, [](const auto& notice) {
+            return notice.rule == "pcb-net-class-routing-copy" && notice.severity == Severity::info;
+        }), "XML net routing dimensions follow the board rules despite a stale width copy");
+    const auto signal = nets.child("Net");
+    require(!signal.boolean("Highlighted") && signal.number("MeanderGap") == -1.
+        && ground.boolean("Highlighted") && near(ground.number("MeanderGap"), .381),
+        "implicit net settings and explicit display-unit values are distinct");
     ground.move_to(nets, "Net", 0);
     ground.set("Name", u"Ground plane");
     require(plane.target("Net") == ground && plane.integer("NetNumber") == 0, "layer preserves identity during net edits");
@@ -204,7 +478,7 @@ void layer_references() {
     const auto top_rule = std::ranges::find_if(per_layer, [&](const Record& row) { return row.target("Layer") == top; });
     const auto routing = board.child("Settings").child("Routing");
     require(board.target("DefaultClass") == standard && nets.child("Net", 1).target("Class") == pair
-        && top_rule != per_layer.end() && near(top_rule->number("Width"), .762) && near(routing.number("TraceWidth"), .762)
+        && top_rule != per_layer.end() && near(top_rule->number("Width"), .8382) && near(routing.number("TraceWidth"), .8382)
         && near(routing.number("TraceClearance"), .3048)
         && near(top_rule->child("ClearanceDetails").number("TraceToPad"), .6096), "class rules follow layer names and share routing defaults");
     const auto pair_rules = pair.child("LayProperties");
@@ -218,10 +492,32 @@ void layer_references() {
         && reopened.child("Points").child("pt").boolean("Arc"), "XML board facts survive editing and native DIP output");
 }
 
+void xml_copper_layer_defaults() {
+    auto design = read(fixture);
+    auto plane = design.root().child("Board").child("Layers").child("Layer", 1);
+    plane.set("Enabled", false);
+    plane.set("Locked", true);
+    for (const int version : {54, 58, 60, 62}) {
+        const auto output = pcb::write_dipxml(design, {.version = version});
+        const auto start = output.find("<Lay Id=\"0\"");
+        const auto top_tag = std::string_view(output).substr(start, output.find('>', start) - start);
+        require(top_tag.find(" Enabled=") == top_tag.npos && top_tag.find(" Locked=") == top_tag.npos
+            && top_tag.find(" NetId=") == top_tag.npos, "DIPXML omits ordinary copper-layer defaults");
+        const auto saved = read(output).root().child("Board");
+        const auto layers = saved.child("Layers"), top = layers.child("Layer"), inner = layers.child("Layer", 1);
+        require(top.boolean("Enabled") && !top.boolean("Locked") && !top.target("Net"),
+            "omitted copper-layer defaults are restored when read");
+        require(!inner.boolean("Enabled") && inner.boolean("Locked")
+            && inner.target("Net") == saved.child("Nets").child("Net", 1),
+            "nondefault copper-layer state and the assigned net are written and restored");
+    }
+}
+
 void design_rules() {
     const auto design = read(fixture);
     const auto board = design.root().child("Board"), layers = board.child("Layers"), classes = board.child("NetClasses");
-    const auto drc = board.child("DRC"), last = board.child("LastDRC");
+    const auto drc = board.child("DRC");
+    auto last = board.child("LastDRC");
     const auto clearances = drc.child("LayClearances"), sizes = drc.child("LaySizes");
     const auto current = clearances.child("LayClearance", 1), previous = last.child("LayClearances");
     const auto matrix = board.child("ClassClearances"), cell = matrix.child("Cell", 1);
@@ -241,6 +537,25 @@ void design_rules() {
         && previous.child_count("LayClearance") == 1 && !previous.child("LayClearance").target("Layer")
         && near(previous.child("LayClearance").number("SameTraceToTrace"), .2286)
         && near(last.child("LaySizes").child("LaySize").number("MinTrace"), .3048), "the prior profile keeps its slot-zero rule and no current UI state");
+    last.set("Name", std::u16string{u"Last used rules"});
+    const auto xml = pcb::write_dipxml(design, {.version = 62});
+    require(xml.find(" Name=\"Manufacturing\"") != xml.npos && xml.find(" Name=\"Last used rules\"") != xml.npos
+        && xml.find("<Name>Manufacturing</Name>") == xml.npos && xml.find("<Name>Last used rules</Name>") == xml.npos,
+        "current DIPXML puts both profile names on the corresponding DRC attributes");
+    const auto xml_board = read(xml).root().child("Board");
+    require(xml_board.child("DRC").text("Name") == u"Manufacturing"
+        && xml_board.child("LastDRC").text("Name") == u"Last used rules",
+        "both current DIPXML profile names reopen independently");
+    for (const auto revision : {54, 58, 60}) {
+        ConversionReport legacy_report;
+        const auto legacy = pcb::write_dipxml(design, {.version = revision, .diagnostics = Diagnostics{&legacy_report}});
+        const auto legacy_drc = read(legacy).root().child("Board").child("DRC");
+        require(legacy.find("Manufacturing") == legacy.npos && legacy_drc.text("Name").empty()
+            && drc.text("Name") == u"Manufacturing" && legacy_drc.boolean("CheckCopperPours")
+            && std::ranges::any_of(legacy_report.notices, [](const auto& notice) {
+                return notice.rule == "drc-profile-name" && notice.severity == Severity::warning;
+            }), "legacy DIPXML reports its active profile-name loss and preserves the rules and source name");
+    }
     require(board.boolean("ClassToClass") && cell.target("Class1") == pair && cell.target("Class2") == classes.child("NetClass")
         && std::holds_alternative<Null>(matrix.child("Cell").get("Clearance"))
         && near(matrix.child("Cell", 2).number("Clearance"), .381)
@@ -327,6 +642,32 @@ void board_drawings() {
         "DIP writes the boundary as unfilled without changing the source pour");
 }
 
+void board_xml_monospace_style_scope() {
+    auto design = read(fixture);
+    auto board = design.root().child("Board");
+    auto text = board.child("Shapes").child("Shape");
+    const auto check = [&](bool vector, bool mono) {
+        text.update({{"VectorFont", vector}, {"FontMono", mono}});
+        board.update({{"PatternFontVector", vector}, {"CompFontMono", mono}});
+        const auto output = pcb::write_dipxml(design, {.version = 62});
+        const auto shape_offset = output.find("<Shape Id=\"0\"");
+        const auto markings_offset = output.find("<Markings>");
+        require(shape_offset != output.npos && markings_offset != output.npos, "board text and markings were emitted");
+        const auto shape = output.substr(shape_offset, output.find('>', shape_offset)-shape_offset);
+        const auto markings = output.substr(markings_offset, output.find("</Markings>", markings_offset)-markings_offset);
+        require((shape.find("FontMono=") != shape.npos) == (vector || mono)
+            && (markings.find("<FontMono>") != markings.npos) == (vector || mono),
+            "DIPXML emits vector settings and saved choices, leaving unused system-font defaults absent");
+        const auto saved = read(output).root().child("Board");
+        require(saved.child("Shapes").child("Shape").boolean("FontMono") == mono
+            && std::get<bool>(saved.get("CompFontMono", false)) == mono,
+            "DIPXML reopens the original monospace choices");
+    };
+    check(true, false);
+    check(false, false);
+    check(false, true);
+}
+
 void compressed_pour_fills() {
     const auto source = [](std::string_view payload) {
         return change("<CopperPours>", "<CopperPourFillsZ>" + std::string(payload) + "</CopperPourFillsZ><CopperPours>");
@@ -351,7 +692,10 @@ void compressed_pour_fills() {
     };
     verify(document);
     const auto current = pcb::write_dipxml(document);
-    require(current.find("<CopperPourFillsZ>") != current.npos, "current PCB XML writes compressed fill");
+    const auto fill_section = current.find("<CopperPourFillsZ>");
+    require(fill_section != current.npos && current.find("</CopperPours>") < fill_section
+        && current.find('<', current.find("</CopperPourFillsZ>") + std::string_view("</CopperPourFillsZ>").size())
+            == current.find("</Board>"), "current PCB XML writes compressed fill at the end of the board");
     verify(read(current));
 
     ConversionReport report;
@@ -415,8 +759,188 @@ void embedded_library() {
     const auto saved = reopened.child("CacheLib").child("Slots").child("Slot");
     const auto saved_primary = saved.child("Definition");
     require(saved_primary.child("Part").text("Name") == u"Primary symbol" && saved.target("PinDefinition") == saved_primary
+        && !saved.child("Definition", 1).child_count("Pattern")
         && saved.child("Definition", 1).child("Part").child("Pins").child("Pin").target("Pad") == saved_primary.child("Pattern").child("Pads").child("Pad", 1),
-        "DIP projection stores primary first and keeps cross-variant pad links");
+        "DIP keeps the primary attachment and cross-variant pad links without adding a footprint to the secondary unit");
+}
+
+void cached_supplier_presence() {
+    const auto input = change("<Board>", std::string(library) + "<Board>");
+    constexpr std::string_view primary = "<Name>Primary symbol</Name>";
+    const auto with_supplier = [&](std::string_view fields) {
+        auto source = input;
+        source.insert(source.find(primary) + primary.size(), fields);
+        return read(source);
+    };
+    const auto parts = [](const Document& doc) {
+        return doc.root().child("Board").child("CacheLib").child("Slots").child("Slot").children("Definition");
+    };
+    const auto no_assignment = [&](const Document& doc) {
+        for (const auto& definition : parts(doc))
+            require(!definition.child("Part").child_count("Suppliers"), "an unassigned supplier stays absent");
+    };
+    const auto omitted = read(input);
+    const auto empty = with_supplier("<Suppliers/>");
+    const auto blank = with_supplier("<Suppliers><Manufacturer/><Supplier/></Suppliers>");
+    no_assignment(omitted);
+    no_assignment(empty);
+    no_assignment(blank);
+
+    const auto populated = with_supplier(R"xml(<Suppliers>
+      <PartNumber>ABC-1</PartNumber><Manufacturer>Example Maker</Manufacturer><Pattern>Header</Pattern>
+      <Supplier>Example Supply</Supplier><Currency>EUR</Currency>
+    </Suppliers>)xml");
+    const auto check_assignment = [&](const Document& doc) {
+        const auto definitions = parts(doc);
+        const auto supplier = definitions[0].child("Part").child("Suppliers");
+        require(supplier.text("PartNumber") == u"ABC-1" && supplier.text("Manufacturer") == u"Example Maker"
+            && supplier.text("Pattern") == u"Header" && supplier.text("Supplier") == u"Example Supply"
+            && supplier.text("Currency") == u"EUR", "the assigned supplier retains every DIPXML field");
+        require(!definitions[1].child("Part").child_count("Suppliers"), "an assignment stays on its own variant");
+    };
+    check_assignment(populated);
+    for (const int version : {54, 58, 60, 62}) {
+        const auto output = pcb::write_dipxml(omitted, {.version = version});
+        require(output == pcb::write_dipxml(empty, {.version = version})
+            && output == pcb::write_dipxml(blank, {.version = version}), "blank and absent suppliers write identically");
+        no_assignment(read(output));
+        check_assignment(read(pcb::write_dipxml(populated, {.version = version})));
+    }
+}
+
+void empty_pad_contours() {
+    std::string input = R"(<Source Type="DipTrace-PCB" Version="5.3.5.1" Units="mm">)";
+    input += library;
+    input += R"xml(<Board><Components><Component Id="1" RefDes="J1" PatternStyle="P"/></Components></Board></Source>)xml";
+    input.insert(input.find("</PadStyles>"), R"xml(<PadStyle Name="Custom" Type="Surface" Side="Top">
+      <MainStack Shape="Polygon" Width="12" Height="24"><Points>
+        <Item X="-6" Y="-12"/><Item X="6" Y="-12"/><Item X="-6" Y="12"/>
+      </Points></MainStack></PadStyle>)xml");
+    constexpr std::string_view old_pad = R"(<Pad Id="41" Style="S")";
+    input.replace(input.find(old_pad), old_pad.size(), R"(<Pad Id="41" Style="Custom")");
+    const auto check = [](const Document& design) {
+        const auto board = design.root().child("Board");
+        const auto slot = board.child("CacheLib").child("Slots").child("Slot");
+        const auto definition = slot.child("Definition");
+        const auto cached = definition.child("Pattern").child("Pads");
+        const auto placed = board.child("Components").child("Component").child("Pattern").child("Pads");
+        for (const auto& pads : {cached, placed}) {
+            require(!pads.child("Pad").child_count("PadPoints_New"), "an empty contour stays absent on the ordinary pad");
+            require(pads.child("Pad", 1).child("PadPoints_New").child_count("pt") == 3,
+                "the adjacent custom pad keeps its contour");
+        }
+        require(definition.child("Part").child("Pins").child("Pin").target("Pad") == cached.child("Pad")
+            && slot.child("Definition", 1).child("Part").child("Pins").child("Pin").target("Pad") == cached.child("Pad", 1),
+            "both cached pin targets stay bound to the same physical pads");
+    };
+    const auto omitted = read(input);
+    check(omitted);
+    constexpr std::string_view ordinary = R"(<MainStack Shape="Rectangle" Width="12" Height="24"/>)";
+    input.replace(input.find(ordinary), ordinary.size(),
+        R"(<MainStack Shape="Rectangle" Width="12" Height="24"><Points/></MainStack>)");
+    const auto explicit_empty = read(input);
+    check(explicit_empty);
+    for (const int version : {54, 58, 60, 62}) {
+        const auto output = pcb::write_dipxml(omitted, {.version = version});
+        require(output == pcb::write_dipxml(explicit_empty, {.version = version}),
+            "missing and empty contours write identically");
+        check(read(output));
+    }
+}
+
+void secondary_footprint_presence() {
+    std::string source = std::string(R"(<Source Type="DipTrace-PCB" Version="5.3.5.1" Units="mm">)")
+        + std::string(library) + "<Board/></Source>";
+    auto attached = source;
+    constexpr std::string_view secondary = "<Name>Second symbol</Name>";
+    attached.insert(attached.find(secondary) + secondary.size(), R"(<Pattern Style="Local"/>)");
+    attached.insert(attached.find("</Patterns>"),
+        R"(<Pattern PatternStyle="Local" Type="Free"><Origin X="20" Y="0"/><DefPad Style="S"/></Pattern>)");
+    const auto slot = [](const Document& doc) { return doc.root().child("Board").child("CacheLib").child("Slots").child("Slot"); };
+    const auto cleared = read(attached);
+    auto placeholder = slot(cleared).child("Definition", 1).child("Pattern");
+    placeholder.update({{"Width", .0001}, {"Height", .0001}, {"OriginCross", false}, {"OriginCircle", false},
+        {"OriginCommon", std::int64_t{0}}, {"OriginX", 0.}, {"OriginY", 0.}, {"PadWidth", 0.}, {"PadHeight", 0.},
+        {"PadShape", std::int64_t{0}}, {"SurfacePad", false}, {"Sided", false},
+        {"RecoveryCode_Generator", false}, {"RecoveryCode_Model", false},
+        {"CustomSwell_New", 0.}, {"CustomShrink_New", 0.}, {"PadMask_Percent", 0.}, {"PadMask_EdgeGap", 0.},
+        {"PadMask_SegmentGap", 0.}, {"PadMask_SegmentSide", 0.}, {"Mounting", std::int64_t{0}},
+        {"Pattern_CategoryIndex", std::int64_t{0}}});
+    auto model = placeholder.child("Model3D");
+    model.set("AutoColor", std::int64_t{0});
+    model.child("Zoom").update({{"X", 0.}, {"Y", 0.}, {"Z", 0.}});
+    for (const int version : {54, 62}) {
+        const auto binary = pcb::write_dip(read(source), {.version = version});
+        const auto saved = pcb::read_dip(binary);
+        const auto reopened = read(pcb::write_dipxml(saved));
+        require(!slot(saved).child("Definition", 1).child_count("Pattern")
+            && !slot(reopened).child("Definition", 1).child_count("Pattern"),
+            "a symbol-only secondary unit stays without a physical definition across the DIP/XML boundary");
+
+        const auto with_pattern = pcb::read_dip(pcb::write_dip(read(attached), {.version = version}));
+        const auto physical = slot(with_pattern).child("Definition", 1).child("Pattern");
+        require(physical.text("Name").empty() && near(physical.number("OriginX"), 1.524),
+            "an unnamed secondary footprint retains its explicit physical data");
+        const auto cleared_reopened = pcb::read_dip(pcb::write_dip(cleared, {.version = version}));
+        require(!slot(cleared_reopened).child("Definition", 1).child_count("Pattern"),
+            "an all-zero secondary pattern with the minimum selection box also remains absent");
+    }
+}
+
+void cached_literal_pin_pad_keys() {
+    auto design = read(change("<Board>", std::string(library) + "<Board>"));
+    const auto cache_slot = [](const Document& doc) {
+        return doc.root().child("Board").child("CacheLib").child("Slots").child("Slot");
+    };
+    const auto cached_pin = [](const Record& definition) {
+        return definition.child("Part").child("Pins").child("Pin");
+    };
+    auto pin = cached_pin(cache_slot(design).child("Definition"));
+    for (const int version : {54, 58, 60, 62}) {
+        for (const std::int64_t number : {0, 1, 2, 24, -2}) {
+            pin.set("Number", number);
+            require(!pin.target("Pad") && pin.integer("Number") == number, "a literal does not assign a physical pad");
+
+            ConversionReport report;
+            const auto exported = pcb::write_dipxml(design, {.version = version, .diagnostics = {&report}});
+            const auto saved = cache_slot(read(exported));
+            const auto primary = saved.child("Definition");
+            const auto reopened = cached_pin(primary);
+            const auto peer = cached_pin(saved.child("Definition", 1));
+            require(!reopened.target("Pad") && reopened.integer("Number") == (number < 0 ? number : -1),
+                "an unbound number exports without claiming a pad or rejecting the written XML");
+            require(peer.target("Pad") == primary.child("Pattern").child("Pads").child("Pad", 1),
+                "reserving a key leaves an explicitly selected peer pad attached");
+            require(!pin.target("Pad") && pin.integer("Number") == number, "export preserves the source choice");
+
+            require(std::ranges::count_if(report.notices, [&](const auto& note) {
+                return note.rule == "unresolved-cached-pin" && note.severity == Severity::warning
+                    && note.operation == Operation::export_ && std::ranges::find(note.paths, pin.path()) != note.paths.end();
+            }) == (number >= 0 ? 1 : 0), "the export reports which unavailable choice will reopen unassigned");
+        }
+    }
+    for (const std::int64_t number : {1, 2}) {
+        pin.set("Number", number);
+        ConversionReport report;
+        const auto dip = pcb::read_dip(pcb::write_dip(design, {.version = 62, .diagnostics = {&report}}));
+        const auto asc = pcb::read_asc(pcb::write_asc(design, {.version = 53, .diagnostics = {&report}}));
+        for (const auto* saved : {&dip, &asc}) {
+            const auto slot = cache_slot(*saved);
+            const auto primary = slot.child("Definition");
+            const auto unassigned = cached_pin(primary);
+            require(!unassigned.target("Pad") && unassigned.integer("Number") == -1,
+                "positional exporters leave a colliding literal unassigned");
+            require(cached_pin(slot.child("Definition", 1)).target("Pad")
+                == primary.child("Pattern").child("Pads").child("Pad", 1), "the bound peer keeps its original pad");
+        }
+        for (const auto rule : {"unresolved-cache-pin", "unresolved-cached-pin"}) {
+            require(std::ranges::count_if(report.notices, [&](const auto& note) {
+                return note.rule == rule && note.severity == Severity::warning
+                    && note.operation == Operation::export_ && std::ranges::find(note.paths, pin.path()) != note.paths.end();
+            }) == 1, "the positional export reports the unassigned projection");
+        }
+        require(!pin.target("Pad") && pin.integer("Number") == number, "positional exports preserve the source choice");
+    }
 }
 
 void library_rejects_invalid_input() {
@@ -466,10 +990,11 @@ void cached_conversion_diagnostics() {
     require(has("cached-pad-persistent-key", Severity::info)
         && !has("cached-pad-persistent-key", Severity::warning)
         && !has("unresolved-local-group", Severity::warning), "lossless position and group handling is informational");
-    const auto category = cache.child("PatternCategories").child("Category");
+    const auto footprint = definition.child("Pattern");
     require(has("reconstructed-pattern-catalogue", Severity::info)
-        && category.integer("Index") == 0 && category.text("Name") == u"Packages",
-        "the classified footprint regenerates the same pattern category");
+        && footprint.integer("Pattern_CategoryIndex") == 0 && footprint.text("Pattern_CategoryName") == u"Packages"
+        && cache.child("PatternCategories").child_count("Category") == 0,
+        "the classified footprint keeps the same inline selection after DIP conversion");
     require(has("independent-library-definitions", Severity::warning),
         "independent pad styles and footprints still warn");
 
@@ -512,6 +1037,17 @@ void placed_components() {
     const auto board = design.root().child("Board"), components = board.child("Components");
     const auto top = components.child("Component"), bottom = components.child("Component", 1);
     const auto top_body = top.child("Pattern"), bottom_body = bottom.child("Pattern");
+    auto blank_value = source;
+    constexpr std::string_view value_text = "<Value>Override</Value>";
+    blank_value.replace(blank_value.find(value_text), value_text.size(), "<Value/>");
+    const auto value_design = read(blank_value);
+    for (const int version : {54, 62}) {
+        const auto reopened = read(pcb::write_dipxml(value_design, {.version = version}));
+        const auto placed = reopened.root().child("Board").child("Components");
+        require(placed.child("Component").text("Value") == u"Default"
+            && placed.child("Component", 1).text("Value").empty(),
+            "an omitted placement value inherits the template and an explicit empty value stays empty");
+    }
     const auto top_pads = top_body.child("Pads"), bottom_pads = bottom_body.child("Pads");
     auto top_pad = top_pads.child("Pad");
     const auto bottom_pad = bottom_pads.child("Pad");
@@ -528,6 +1064,22 @@ void placed_components() {
     const auto projected_body = reopened_top.child("Pattern");
     require(reopened_top.integer("ViaStyle") == 1 && reopened_bottom.integer("ViaStyle") == 0,
         "DIPXML keeps placement style selections across a save");
+    for (const auto name : {"CustomMarkingFont", "MarkingFontAll"})
+        require(!top.has(name) && !reopened_top.has(name), "an omitted marking font flag stays absent in DIPXML");
+    auto font_flags = design.clone();
+    auto font_components = font_flags.root().child("Board").child("Components");
+    font_components.child("Component").set("CustomMarkingFont", true);
+    font_components.child("Component").set("MarkingFontAll", false);
+    font_components.child("Component", 1).set("CustomMarkingFont", false);
+    font_components.child("Component", 1).set("MarkingFontAll", true);
+    for (const int version : {54, 62}) {
+        const auto saved = read(pcb::write_dipxml(font_flags, {.version = version})).root().child("Board").child("Components");
+        for (const auto& original : font_components.children("Component"))
+            for (const auto name : {"CustomMarkingFont", "MarkingFontAll"}) {
+                const auto part = saved.child("Component", original.ordinal());
+                require(part.has(name) && part.boolean(name) == original.boolean(name), "both explicit marking font flag values survive");
+            }
+    }
     require(projected_body.child("Pads").child("Pad").text("Name") == u"Placed note"
         && projected_body.integer("OriginCommon") == 0 && projected_body.integer("OriginCourtyard") == 1,
         "DIPXML 5.3 preserves placed pad notes and origin settings");
@@ -573,7 +1125,8 @@ void placed_components() {
     metadata.update({{"Datasheet", u"Template.pdf"}, {"Pattern_Manufacturer", u"Template maker"}});
     ConversionReport report;
     const auto reopened = pcb::read_dip(pcb::write_dip(design, {.diagnostics = {&report}})).root().child("Board");
-    const auto saved = reopened.child("Components").child("Component").child("Pattern");
+    const auto saved_top = reopened.child("Components").child("Component");
+    const auto saved = saved_top.child("Pattern");
     require(std::ranges::any_of(report.notices, [&](const auto& item) {
             return item.rule == "placed-pattern-metadata" && item.severity == Severity::warning
                 && item.paths == std::vector{top_body.path()};
@@ -588,8 +1141,16 @@ void placed_components() {
         }) && std::ranges::none_of(report.notices, [](const auto& item) {
             return item.rule == "pad-persistent-key" && item.severity == Severity::warning;
         }), "DIP reports positional keys as informational");
-    require(saved_pad.target("Net") == reopened.child("Nets").child("Net") && near(saved_pad.number("X"), 1.25)
-        && saved.child("Dimensions").child("Dimension").target("Attachment1") == saved_pad && near(bottom_pad.number("X"), -1.143),
+    const auto world_pad = [](const Record& owner, const Record& pad) {
+        return geometry::transform({pad.number("X"), pad.number("Y")},
+            {owner.number("X"), owner.number("Y")}, owner.number("Angle"));
+    };
+    const auto original_position = world_pad(top, top_pad);
+    const auto saved_position = world_pad(saved_top, saved_pad);
+    require(saved_pad.target("Net") == reopened.child("Nets").child("Net")
+        && near(saved_position.x, original_position.x) && near(saved_position.y, original_position.y)
+        && saved.child("Dimensions").child("Dimension").target("Attachment1") == saved_pad
+        && near(reopened.child("Components").child("Component", 1).child("Pattern").child("Pads").child("Pad").number("X"), -1.143),
         "DIP output projects the edited pad and its live attachment without affecting other placements");
 
     source.insert(source.find("</PadStyles>"), R"xml(<PadStyle Name="Mark" Type="Surface"><MainStack Shape="Fiducial" Width="12" Height="24"/></PadStyle>)xml");
@@ -598,8 +1159,49 @@ void placed_components() {
     source.insert(source.find("PatternStyle=\"P\" RefDes=\"J1\""), "ShowFiducials=\"Hide\" ");
     const auto hidden = read(source).root().child("Board").child("Components").child("Component");
     require(near(hidden.number("X"), 7.62) && near(hidden.number("Y"), 6.096)
-        && near(hidden.number("RefDes_SilkX"), 3.6576) && near(hidden.child("Pattern").number("Width"), 3.2004),
-        "individual fiducial visibility shifts a rotated placement and its fixed markings with the body frame");
+        && near(hidden.number("RefDes_SilkX"), .6096) && near(hidden.number("RefDes_SilkY"), -2.7432)
+        && near(hidden.child("Pattern").number("Width"), 3.2004),
+        "individual fiducial visibility shifts a rotated placement and the fixed marking follows board axes");
+}
+
+void legacy_placement_default_attributes() {
+    auto design = pcb::new_document();
+    auto components = design.root().child("Board").child("Components");
+    auto neutral = components.add("Component", pcb::new_component(u"Neutral", u"J1"));
+    auto edited = components.add("Component", pcb::new_component(u"Edited", u"J2"));
+    neutral.update({{"Angle", 0.}, {"Flipped", false}, {"HorizontalFlip", false}, {"Selected", false},
+                    {"Locked", false}, {"PanelExclude", false}, {"ShowFiducial", std::int64_t{0}},
+                    {"CustomMarkingFont", false}, {"Value", u"Default"}});
+    edited.update({{"X", 2.}, {"Angle", .00001}, {"Flipped", true}, {"HorizontalFlip", true}, {"Selected", true},
+                   {"Locked", true}, {"PanelExclude", true}, {"ShowFiducial", std::int64_t{1}}});
+
+    for (const int version : {54, 62}) {
+        const auto output = pcb::write_dipxml(design, {.version = version});
+        const auto first = output.find("<Component ", output.find("<Board"));
+        require(first != std::string::npos, "DIPXML writes the placed component");
+        const auto wire = std::string_view(output).substr(first, output.find("</Component>", first) - first);
+        const auto header = wire.substr(0, wire.find('>'));
+        for (const auto field : {"Angle", "Flip", "HorzFlip", "Selected", "Locked", "PanelExclude", "ShowFiducials"}) {
+            const auto attribute = std::string(" ") + field + "=";
+            require((header.find(attribute) != std::string_view::npos) == (version == 62),
+                "legacy DIPXML omits initialized placement attributes");
+        }
+        require(header.find(" CustomMarkingFont=\"N\"") != std::string_view::npos,
+            "an explicit optional font flag remains present");
+        const auto reference = wire.find("<RefDes>J1</RefDes>"), name = wire.find("<Name>Neutral</Name>");
+        require(reference != std::string_view::npos && name != std::string_view::npos
+            && (reference < name) == (version == 54), "placement text follows the XML profile's field order");
+
+        const auto saved = read(output).root().child("Board").child("Components");
+        for (const auto& component : components.children("Component")) {
+            const auto reopened = saved.child("Component", component.ordinal());
+            require(reopened.number("Angle") == component.number("Angle")
+                && reopened.integer("ShowFiducial") == component.integer("ShowFiducial"),
+                "omitted defaults and an authored nonzero pose survive reopening");
+            for (const auto flag : {"Flipped", "HorizontalFlip", "Selected", "Locked", "PanelExclude"})
+                require(reopened.boolean(flag) == component.boolean(flag), "authored placement flags survive reopening");
+        }
+    }
 }
 
 void placed_pad_options() {
@@ -612,7 +1214,7 @@ void placed_pad_options() {
     source.replace(source.find("<Components/>"), std::string_view("<Components/>").size(), R"xml(<Components>
       <Component Id="61" PatternStyle="P" RefDes="J1"><Pads>
         <Pad Id="17" DefStyle="N"><HideRingLay><Item>8</Item></HideRingLay><BlindLay><Item>91</Item></BlindLay>
-          <MaskPaste TopMask="By Paste" Segment_Percent="35"><TopSegments/></MaskPaste>
+          <MaskPaste TopMask="By Paste" Segment_Percent="35" Segment_Side="39.37007874015748"><TopSegments/></MaskPaste>
           <CustomSpokes><CustomSpoke Lay="8" Type="1" Spoke="2" Width="3"/><CustomSpoke Type="2" Width="5"/></CustomSpokes>
           <TeardropParams PadVia="2" PadViaWidth="42" SmdLength="12.5"/>
         </Pad>
@@ -621,7 +1223,9 @@ void placed_pad_options() {
         </Pad>
       </Pads></Component>
       <Component Id="82" PatternStyle="P" RefDes="J2" Side="Bottom"><Pads>
-        <Pad Id="17" DefStyle="Y"><MaskPaste CustomSwell=".5"><BotSegments><Item X1="2" Y1="-1" X2="7" Y2="3"/></BotSegments></MaskPaste></Pad>
+        <Pad Id="17" DefStyle="Y"><MaskPaste CustomSwell=".5"><BotSegments><Item X1="2" Y1="-1" X2="7" Y2="3"/></BotSegments></MaskPaste>
+          <TeardropParams PadViaWidth=".7" PadViaLength=".3" SmdWidth="2" SmdLength="1" TraceLength="1" TJuncLength="1"/>
+        </Pad>
       </Pads></Component>
     </Components>)xml");
     const auto net_name = source.find("<Name>Signal</Name>");
@@ -640,8 +1244,9 @@ void placed_pad_options() {
         && !thermals.child("CustomSpoke", 1).target("Layer"), "placed pad selectors bind by the saved copper keys");
     require(first.integer("DisableTopMask") == 3 && first.integer("DisableBottomMask") == 2 && first.integer("DisableTopPaste") == 3
         && first.number("PadMask_Percent") == 35. && near(first.number("PadMask_SegmentGap"), .3048)
+        && first.number("PadMask_SegmentSide") == 3.
         && first.number("CustomSwell_New") == -1000. && first.number("CustomShrink_New") == -1000.
-        && first.child("PadMask_TopSegments").child_count("pt") == 0 && implicit.child("PadMask_TopSegments").child_count("pt") == 1
+        && !first.child_count("PadMask_TopSegments") && implicit.child("PadMask_TopSegments").child_count("pt") == 1
         && !first.boolean("Standard") && !implicit.boolean("Standard") && !reflected.boolean("Standard")
         && std::ranges::any_of(report.notices, [](const auto& n) { return n.rule == "pad-default-status" && n.severity == Severity::info; }),
         "partial mask overrides keep unrelated settings and normalize contradictory inheritance");
@@ -651,6 +1256,7 @@ void placed_pad_options() {
     require(first.child("TeardropParams").number("PadViaWidth") == 42. && first.child("TeardropParams").number("SmdLength") == 12.5
         && board.child("Nets").child("Net").child("TeardropParams").number("TraceLength") == 80.,
         "pad and net teardrop percentages are independent of display units");
+    require(!reflected.child_count("TeardropParams"), "an explicit XML default can use the implicit settings");
 
     inner.move_to(layers, "Layer", 2);
     const auto reopened = pcb::read_dip(pcb::write_dip(design)).root().child("Board");
@@ -667,6 +1273,16 @@ void placed_pad_options() {
     };
     require(disabled_parameters_survive(reopened.child("Components").child("Component")),
         "DIP retains authored parameters even while teardrops are disabled");
+    const auto resolved_paste = [](const Record& board) {
+        const auto pattern = board.child("Components").child("Component").child("Pattern");
+        const auto pads = pattern.child("Pads");
+        return !pads.child("Pad").child_count("PadMask_TopSegments")
+            && pads.child("Pad", 1).child("PadMask_TopSegments").child_count("pt") == 1;
+    };
+    require(resolved_paste(reopened), "DIP preserves the difference between cleared and inherited geometry");
+    const auto asc = pcb::write_asc(design);
+    require(asc.find(u"(PadMask_TopSegments") != std::u16string::npos
+        && resolved_paste(pcb::read_asc(asc).root().child("Board")), "ASC retains the resolved paste segment geometry");
 
     auto independently_placed = reflected;
     independently_placed.update({{"DisableTopPaste", std::int64_t{0}}, {"DisableBottomPaste", std::int64_t{3}}});
@@ -691,6 +1307,7 @@ void placed_pad_options() {
             "XML preserves independent paste settings and rectangles for the cache and bottom-side placement");
         require(disabled_parameters_survive(saved_board.child("Components").child("Component")),
             "XML retains authored parameters even while teardrops are disabled");
+        require(resolved_paste(saved_board), "the cleared pad does not regain a segment from the cached style");
     }
     require(cached_pad(board).integer("DisableTopPaste") == 3 && segment.valid(), "XML projection leaves both owners editable");
 
@@ -712,21 +1329,47 @@ void static_via_output_with_independent_pad_data() {
     pad.update({{"Name", u"1"}, {"StringNumber", u""}});
     ConversionReport generated_report;
     const auto generated = pcb::write_dipxml(document, {.diagnostics = {&generated_report}});
-    require(generated.find("PatternStyle=\"BoardFootprint0\"") == generated.npos
+    require(generated.find("PatternStyle=") == generated.npos
         && std::ranges::none_of(generated_report.notices, [](const auto& item) { return item.rule == "xml-via-pad-data"; }),
         "equivalent generated via terminal label uses the implicit XML representation");
     require(generated.find("<RefDesMarking>") == generated.npos && generated.find("<NameMarking>") == generated.npos
         && component.integer("RefDes_SilkShow") == 2, "implicit via omits its reconstructed default markings without changing the source");
+    require(generated.find("<TopSegments") == generated.npos && generated.find("<BotSegments") == generated.npos,
+        "via mask settings do not need empty segment elements");
+    pad.set("Name", u"");
+    const auto implicit = pcb::write_dipxml(document);
+    const auto implicit_reopen = read(implicit);
+    const auto implicit_pad = implicit_reopen.root().child("Board").child("Components").child("Component")
+        .child("Pattern").child("Pads").child("Pad");
+    require(implicit.find("PatternStyle=") == implicit.npos && implicit_pad.text("Name").empty()
+        && implicit_pad.text("StringNumber") == u"1" && pad.text("StringNumber").empty(),
+        "blank legacy pad labels use the implicit XML via without editing the model");
     component.set("RefDes_SilkAngle", .125);
     const auto authored = pcb::write_dipxml(document);
     const auto authored_via = read(authored).root().child("Board").child("Components").child("Component");
     require(authored.find("<RefDesMarking>") != authored.npos && authored.find("<NameMarking>") == authored.npos
         && authored_via.number("RefDes_SilkAngle") == .125 && authored_via.integer("RefDes_SilkShow") == 2,
         "an independently supplied hidden via marking still round trips");
+    auto pattern = component.child("Pattern");
+    const auto original_drill = pattern.number("PadHole");
+    const auto original_drill_height = pattern.number("PadHoleH");
+    pattern.update({{"Name", u"Named via footprint"}, {"PadHole", .5}, {"PadHoleH", .5}});
+    const auto styled = pcb::write_dipxml(document);
+    const auto styled_reopen = read(styled);
+    auto styled_via = styled_reopen.root().child("Board").child("Components").child("Component");
+    require(styled.find("PatternStyle=") != styled.npos && styled.find("<Number>1</Number>") != styled.npos,
+        "an explicit via template declares the generated pad number");
+    require(near(styled_via.child("Pattern").number("PadHole"), .5), "an explicit via template keeps its own drill");
+    require(styled.find("<RefDesMarking>") != styled.npos && styled.find("<NameMarking>") == styled.npos
+        && styled_via.number("RefDes_SilkAngle") == .125 && styled_via.integer("Name_SilkShow") == 2,
+        "an explicit via template also reconstructs default markings and retains authored offsets");
+    require(pcb::write_dipxml(styled_reopen).find("<Number>1</Number>") != styled.npos
+        && pad.text("StringNumber").empty(), "an explicit via template uses the generated number from its first save");
+    pattern.update({{"Name", u""}, {"PadHole", original_drill}, {"PadHoleH", original_drill_height}});
     pad.update({{"Name", u"Local via label"}, {"StringNumber", u"1"}});
     ConversionReport report;
     const auto text = pcb::write_dipxml(document, {.diagnostics = {&report}});
-    require(text.find("PatternStyle=\"BoardFootprint0\"") == text.npos
+    require(text.find("PatternStyle=") == text.npos
         && text.find("<Note>Local via label</Note>") != text.npos && pad.text("Name") == u"Local via label"
         && std::ranges::none_of(report.notices, [](const auto& item) {
             return item.rule == "xml-via-pad-data" && item.severity == Severity::warning;
@@ -817,6 +1460,169 @@ void static_via_placements() {
         "DIP output derives the current via span and reopens with pad identity and settings");
 }
 
+void static_via_legacy_pad_style_reuse() {
+    const auto design = read(change("<Components/>", R"xml(<Components>
+      <Component Id="100" Type="Via" ViaStyle="62" RefDes="Via1" X="21" Y="-12"><Pads>
+        <Pad Id="501" NetId="7" SignalDelay="3"/>
+      </Pads></Component>
+    </Components>)xml"));
+    const auto board = design.root().child("Board");
+    const auto placed = board.child("Components").child("Component");
+    auto pattern = placed.child("Pattern");
+    auto pad = pattern.child("Pads").child("Pad");
+    pattern.set("Name", u"Via body");
+    pattern.set("PadHole", pad.number("PadHole"));
+    pattern.set("PadHoleH", pad.number("PadHoleH"));
+    pad.set("Standard", true);
+
+    const auto uses_one_style = [](const std::string& data) {
+        const auto style = data.find("<PadStyle ");
+        return style != data.npos && data.find("<PadStyle ", style + 1) == data.npos;
+    };
+    for (const auto revision : {54, 58, 60, 62}) {
+        ConversionReport report;
+        const auto first = pcb::write_dipxml(design, {.version = revision, .diagnostics = {&report}});
+        const auto reopened = read(first);
+        const auto saved_board = reopened.root().child("Board");
+        const auto saved = saved_board.child("Components").child("Component");
+        const auto saved_pad = saved.child("Pattern").child("Pads").child("Pad");
+        require(uses_one_style(first) && uses_one_style(pcb::write_dipxml(reopened, {.version = revision})),
+            "equal via styles share a declaration through repeated DIPXML saves");
+        const bool current = revision == 62;
+        require(saved_pad.boolean("Standard") == current && pad.boolean("Standard")
+            && std::ranges::any_of(report.notices, [](const auto& notice) {
+                return notice.rule == "pad-style-inheritance";
+            }) == !current, "via style sharing retains explicit inheritance and the older-format warning");
+        require(near(saved_pad.number("PadHole"), pad.number("PadHole")) && near(saved_pad.number("PadWidth_New"), pad.number("PadWidth_New"))
+            && saved.target("Via") == saved_board.child("ViaStyles").child("ViaStyle")
+            && saved_pad.target("Net") == saved_board.child("Nets").child("Net") && saved_pad.number("SignalDelay") == 3.,
+            "via style sharing keeps the drill, copper size, selected via and placed connectivity");
+    }
+}
+
+void ordinary_legacy_pad_inheritance_notice() {
+    auto design = pcb::new_document();
+    auto components = design.root().child("Board").child("Components");
+    for (const auto* refdes : {u"J1", u"J2"}) {
+        const auto component = components.add("Component", pcb::new_component(u"Connector", refdes));
+        auto footprint = component.child("Pattern");
+        footprint.update({{"Name", u"Shared connector"}, {"PadWidth", 3.}, {"PadHeight", 3.}});
+        auto pad = footprint.child("Pads").add("Pad", pcb::new_pad(u"1"));
+        pad.update({{"PadWidth_New", 3.}, {"PadHeight_New", 3.}, {"Standard", component.ordinal() == 1}});
+    }
+    const auto first_pad = [](const Record& placements, std::size_t owner) {
+        return placements.child("Component", owner).child("Pattern").child("Pads").child("Pad");
+    };
+    const auto independent = first_pad(components, 0);
+    for (const auto version : {54, 58, 60, 62}) {
+        const bool current = version == 62;
+        ConversionReport report;
+        const auto wire = pcb::write_dipxml(design, {.version = version, .diagnostics = {&report}});
+        const auto reopened = read(wire);
+        const auto placements = reopened.root().child("Board").child("Components");
+        require(first_pad(placements, 0).boolean("Standard") == !current
+            && first_pad(placements, 1).boolean("Standard") && !independent.boolean("Standard"),
+            "legacy placement inference changes only the reopened choice");
+        require(near(first_pad(placements, 0).number("PadWidth_New"), 3.)
+            && near(first_pad(placements, 1).number("PadWidth_New"), 3.), "shared legacy geometry is unchanged");
+        require(std::ranges::count_if(report.notices, [&](const auto& notice) {
+            return notice.rule == "pad-style-inheritance" && notice.paths == std::vector{independent.path()}
+                && notice.severity == Severity::warning;
+        }) == (current ? 0 : 1), "legacy conversion warns at the actual pad losing its choice");
+    }
+
+    auto changed = independent;
+    changed.set("PadWidth_New", 3.75);
+    ConversionReport report;
+    const auto wire = pcb::write_dipxml(design, {.version = 54, .diagnostics = {&report}});
+    require(wire.find("<Pattern PatternStyle=\"PatType1\"") != wire.npos
+        && std::ranges::none_of(report.notices, [](const auto& notice) { return notice.rule == "pad-style-inheritance"; }),
+        "an individual geometry override requires its own style and does not lose its inheritance choice");
+}
+
+void xml_unset_pad_drills_keep_their_exact_value() {
+    auto design = pcb::new_document();
+    const auto placed = design.root().child("Board").child("Components").add("Component", pcb::new_component(u"Connector", u"J1"));
+    auto pattern = placed.child("Pattern");
+    pattern.set("SurfacePad", true);
+    pattern.set("PadHole", -1.);
+    pattern.set("PadHoleH", -1.);
+    auto pads = pattern.child("Pads");
+    auto unset = pads.add("Pad", pcb::new_pad(u"1"));
+    auto explicit_drill = pads.add("Pad", pcb::new_pad(u"2", {}, 3., 0.));
+    for (auto pad : {unset, explicit_drill}) {
+        pad.set("Standard", false);
+        pad.set("SurfacePad", true);
+        pad.set("PadHole", -1.);
+        pad.set("PadHoleH", -1.);
+    }
+    explicit_drill.set("PadHole", -.9999);
+    explicit_drill.set("PadHoleH", .762);
+
+    for (const auto version : {54, 62}) for (const auto units : {LengthUnit::mm, LengthUnit::mil, LengthUnit::inch}) {
+        const LengthScale scale(units);
+        const pcb::XmlOutputContext options{.version = version, .units = units};
+        const auto first = read(pcb::write_dipxml(design, options));
+        const auto second = read(pcb::write_dipxml(first, options));
+        for (const auto* document : {&first, &second}) {
+            const auto body = document->root().child("Board").child("Components").child("Component").child("Pattern");
+            const auto rows = body.child("Pads").children("Pad");
+            require(rows.size() == 2, "both placed pads survive the XML round trip");
+            require(body.number("PadHole") == -1. && body.number("PadHoleH") == -1.
+                && rows[0].number("PadHole") == -1. && rows[0].number("PadHoleH") == -1.,
+                "default and individual unset drills survive XML display-unit conversion exactly");
+            require(rows[1].number("PadHole") == scale.to_shared(scale.from_shared(-.9999))
+                && rows[1].number("PadHoleH") == scale.to_shared(scale.from_shared(.762)),
+                "a nearby explicit drill and a positive drill still use numeric conversion");
+        }
+    }
+}
+
+void implicit_teardrop_defaults() {
+    auto design = pcb::new_document();
+    const auto board = design.root().child("Board");
+    auto nets = board.child("Nets");
+    (void)nets.add("Net", pcb::new_net(u"Default"));
+    auto other_net = nets.add("Net", pcb::new_net(u"Other"));
+    (void)other_net.add("TeardropParams", {"TeardropParameters", {{"Trace", std::int64_t{1}}, {"TraceLength", 5.}}, {}});
+
+    const auto component = board.child("Components").add("Component", pcb::new_component(u"Connector", u"J1"));
+    auto pads = component.child("Pattern").child("Pads");
+    (void)pads.add("Pad", pcb::new_pad(u"1"));
+    auto other_pad = pads.add("Pad", pcb::new_pad(u"2", {}, 3., 0.));
+    (void)other_pad.add("TeardropParams", {"TeardropParameters",
+        {{"PadVia", std::int64_t{0}}, {"PadViaWidth", 1.5}, {"Trace", std::int64_t{1}}}, {}});
+    const auto asc = pcb::write_asc(design);
+    require(asc.find(u"(Teardrop_PadVia_Width 0.7") != std::u16string::npos
+        && asc.find(u"(Teardrop_Trace_Length 1") != std::u16string::npos, "ASC materializes the implicit parameter values");
+    const auto pad_table = asc.find(u"(Components");
+    const auto net_table = asc.find(u"(Nets");
+    require(pad_table < net_table && asc.find(u"(Teardrop_Trace 0)", pad_table) < net_table
+        && asc.find(u"(Teardrop_Trace 1)", pad_table) < net_table
+        && asc.find(u"(TearDrop_Trace 0)", net_table) != std::u16string::npos
+        && asc.find(u"(TearDrop_Trace 1)", net_table) != std::u16string::npos,
+        "ASC writes the editor's trace-mode spelling for each owner");
+
+    auto old_asc = asc;
+    old_asc.replace(asc.find(u"(TearDrop_Trace 1)", net_table), std::u16string_view(u"(TearDrop_Trace 1)").size(),
+        u"(Teardrop_Trace 1)");
+    const std::array reopened{pcb::read_dip(pcb::write_dip(design)), pcb::read_asc(asc),
+        read(pcb::write_dipxml(design)), pcb::read_asc(old_asc)};
+    for (const auto& model : reopened) {
+        const auto saved_board = model.root().child("Board");
+        const auto saved_nets = saved_board.child("Nets");
+        const auto saved_pads = saved_board.child("Components").child("Component").child("Pattern").child("Pads");
+        require(!saved_nets.child("Net").child_count("TeardropParams") && !saved_pads.child("Pad").child_count("TeardropParams"),
+            "each format reopens default teardrop settings implicitly");
+        const auto net_params = saved_nets.child("Net", 1).child("TeardropParams");
+        const auto pad_params = saved_pads.child("Pad", 1).child("TeardropParams");
+        require(net_params.integer("Trace") == 1 && net_params.number("TraceLength") == 5.
+            && pad_params.integer("Trace") == 1 && pad_params.integer("PadVia") == 0
+            && pad_params.number("PadViaWidth") == 1.5,
+            "independently authored modes and preset values survive, including older library ASC");
+    }
+}
+
 void standalone_object_conversion() {
     auto design = pcb::new_document();
     const auto board = design.root().child("Board");
@@ -831,7 +1637,7 @@ void standalone_object_conversion() {
     auto mounting_hole = components.add("Component", pcb::new_component(u"Mounting hole", u"H1"));
     mounting_hole.update({{"X", 12.}, {"Y", 6.}, {"RefDes_SilkShow", std::int64_t{1}}});
     auto hole_pattern = mounting_hole.child("Pattern");
-    hole_pattern.set("OriginX", 3.);
+    hole_pattern.update({{"OriginX", 3.}, {"Width", 1.}, {"Height", 1.}});
     auto holes = hole_pattern.child("Holes");
     (void)holes.add("Hole", {"Hole", {{"Enabled", true}, {"Locked", false}, {"X", 0.}, {"Y", 0.},
         {"Diam", 2.}, {"HoleDiam", 1.}, {"Group", std::int64_t{-1}}}, {}});
@@ -849,9 +1655,25 @@ void standalone_object_conversion() {
     const auto binary = pcb::write_dip(design, {.diagnostics = Diagnostics{&report}});
     const auto ascii = pcb::write_asc(design, {.diagnostics = Diagnostics{&report}});
     const auto xml = pcb::write_dipxml(design, {.diagnostics = Diagnostics{&report}});
-    require(xml.find("<Component Id=\"0\" Type=\"14\"") != std::string::npos
-        && xml.find("<Component Id=\"1\" Type=\"15\"") != std::string::npos,
+    const auto ascii_hole = ascii.find(u"(Component \"Mounting hole\" H1");
+    const auto ascii_next = ascii.find(u"(Component \"Two terminals\" J1", ascii_hole);
+    require(ascii_hole != ascii.npos && ascii_next != ascii.npos, "PCB ASC includes both placement records");
+    const auto ascii_hole_record = std::u16string_view(ascii).substr(ascii_hole, ascii_next - ascii_hole);
+    require(ascii_hole_record.find(u"(Width 2)") != ascii_hole_record.npos
+        && ascii_hole_record.find(u"(Height 2)") != ascii_hole_record.npos
+        && hole_pattern.number("Width") == 1. && hole_pattern.number("Height") == 1.,
+        "PCB ASC writes the mounting hole outer extent without editing the saved dimensions in memory");
+    require(xml.find("<Component Id=\"0\" Type=\"Pad\"") != std::string::npos
+        && xml.find("<Component Id=\"1\" Type=\"MtHole\"") != std::string::npos,
         "DIPXML writes the projected standalone types before import.");
+    const auto hole_start = xml.find("<Component Id=\"1\" Type=\"MtHole\"");
+    const auto hole_tag = std::string_view(xml).substr(hole_start, xml.find('>', hole_start) - hole_start);
+    const auto hole_record = std::string_view(xml).substr(hole_start, xml.find("</Component>", hole_start) - hole_start);
+    require(hole_tag.find(" Angle=") == hole_tag.npos && hole_tag.find(" MarkingFontSize=") == hole_tag.npos
+        && hole_record.find("<Pads") == hole_record.npos && hole_record.find("<LibPath") == hole_record.npos
+        && hole_record.find("<DatasheetMarking") == hole_record.npos && hole_record.find("<RefDesMarking") != hole_record.npos
+        && hole_record.find("<AddFields>") != hole_record.npos,
+        "DIPXML omits mounting hole defaults while retaining authored marking and custom field data");
     require(std::ranges::count_if(report.notices, [](const auto& notice) {
         return notice.rule == "standalone-marking-visibility" && notice.severity == Severity::warning
             && notice.operation == Operation::export_;
@@ -873,12 +1695,24 @@ void standalone_object_conversion() {
             "Physical classification preserves pad placement links and size.");
         require(mount_pattern.integer("Type") == 15 && near(mount_pattern.number("OriginX"), 0.)
             && near(mount.number("X"), 12.) && near(mount.number("Y"), 6.)
+            && near(mount_pattern.number("Width"), 2.) && near(mount_pattern.number("Height"), 2.)
+            && near(mount_pattern.child("Holes").child("Hole").number("Diam"), 2.)
             && near(mount_pattern.child("Holes").child("Hole").number("HoleDiam"), 1.)
             && mount.integer("RefDes_SilkShow") == 2 && mount.child("UserFields").child("UserField").integer("AssyShow") == 2,
             "A lone mounting hole keeps its physical geometry and initializes standalone marking choices.");
         require(placements.child("Component", 2).child("Pattern").integer("Type") == 0,
             "Two physical terminals release an incompatible standalone pad kind.");
         reopened.validate();
+    }
+
+    mounting_hole.update({{"BottomSide", true}, {"Angle", .25}, {"Locked", true}, {"MarkingFontSize", 7.},
+                          {"Manufacturer", u"Example"}, {"LibPath", u"holes.lib"}});
+    for (const int version : {54, 58, 60, 62}) {
+        const auto output = pcb::write_dipxml(design, {.version = version});
+        const auto saved = read(output).root().child("Board").child("Components").child("Component", 1);
+        require(saved.boolean("BottomSide") && saved.boolean("Locked") && near(saved.number("Angle"), .25)
+            && saved.number("MarkingFontSize") == 7. && saved.text("Manufacturer") == u"Example"
+            && saved.text("LibPath") == u"holes.lib", "authored mounting hole attributes survive their XML projection");
     }
 }
 
@@ -927,6 +1761,34 @@ void net_members_and_teardrops() {
             throw std::runtime_error("invalid electrical identity was accepted");
         } catch (const xml::Error&) {}
     }
+}
+
+void net_link_ids_on_output() {
+    auto design = pcb::new_document();
+    auto nets = design.root().child("Board").child("Nets");
+    const auto implicit = nets.add("Net", pcb::new_net(u"Implicitly unlinked"));
+    auto explicit_unlinked = nets.add("Net", pcb::new_net(u"Explicitly unlinked"));
+    explicit_unlinked.set("HiddenId", std::int64_t{-1});
+    auto zero = nets.add("Net", pcb::new_net(u"Zero"));
+    zero.set("HiddenId", std::int64_t{0});
+    auto linked = nets.add("Net", pcb::new_net(u"Linked"));
+    linked.set("HiddenId", std::int64_t{73});
+    require(!implicit.has("HiddenId"), "an authored net has no link key before export");
+
+    for (const auto version : pcb::xml_write_versions()) {
+        const auto output = pcb::write_dipxml(design, {.version = version});
+        const auto saved = read(output).root().child("Board").child("Nets");
+        if (version == 54) {
+            for (const auto& net : saved.children("Net"))
+                require(!net.has("HiddenId"), "the initial DIPXML profile omits net link keys");
+        } else {
+            require(saved.child("Net", 0).integer("HiddenId") == -1 && saved.child("Net", 1).integer("HiddenId") == -1,
+                "DIPXML writes the unlinked sentinel for both absent and explicit keys");
+            require(saved.child("Net", 2).integer("HiddenId") == 0 && saved.child("Net", 3).integer("HiddenId") == 73,
+                "DIPXML preserves zero and other authored link keys");
+        }
+    }
+    require(!implicit.has("HiddenId"), "export does not assign a key in the authoring model");
 }
 
 void ordinary_traces() {
@@ -1095,6 +1957,8 @@ void differential_routes() {
     };
     check_trace_flags(board);
     const auto saved_xml = pcb::write_dipxml(design);
+    require(saved_xml.find("</Nets>") < saved_xml.find("<DifferentialPairs>"),
+        "PCB XML writes nets before the differential pairs that reference them");
     require(saved_xml.find(" PairNecked=\"N\"") == std::string::npos
         && saved_xml.find(" PairNecked=\"Y\"") != std::string::npos
         && saved_xml.find(" MeanderAngle=\"0.125\"") != std::string::npos
@@ -1427,6 +2291,7 @@ void board_dimensions() {
     </Points></Shape>)xml");
     input.insert(input.find("</Board>"), R"xml(<Dimensions>
       <Dimension Id="90" Type="Pointer" Group="9" Layer="Non-Signal" NonSignal="47" FontSize="4" FontSizeFloat="4.75"
+          Selected="Y" Locked="Y" PanelExclude="Y"
           FontMono="Y" FontWidth="2" ArrowSize="8" X1="2" Y1="3" YD="6" PointerMode="Comment" TextWidth="99" TextHeight="20"
           Connected1="Pattern Shape" Object1="62" SubObject1="9" Point1="1"
           Connected2="Pattern Hole" Object2="62" SubObject2="501" Point2="4"><PointerText>Placement</PointerText></Dimension>
@@ -1494,8 +2359,21 @@ void board_dimensions() {
     unsupported.set("Attachment2", Null{});
     for (const auto revision : {54, 58, 60, 62}) {
         const auto save = [&](const Document& current, ConversionReport* report = nullptr) {
-            return read(pcb::write_dipxml(current, {.version = revision, .units = LengthUnit::inch,
-                .diagnostics = Diagnostics{report}}));
+            const auto payload = pcb::write_dipxml(current, {.version = revision, .units = LengthUnit::inch,
+                .diagnostics = Diagnostics{report}});
+            const std::string wire(payload.begin(), payload.end());
+            const auto attributes = [&](std::string_view start) {
+                const auto position = wire.find(start);
+                require(position != std::string::npos, "DIPXML dimension record is present");
+                return wire.substr(position, wire.find('>', position) - position);
+            };
+            const auto ordinary = attributes("<Dimension Id=\"1\"");
+            for (const auto attribute : {" Enabled=", " Selected=", " Locked=", " PanelExclude=", " Group=", " PointerMode="})
+                require(ordinary.find(attribute) == std::string::npos, "DIPXML omits ordinary dimension defaults");
+            const auto authored = attributes("<Dimension Id=\"0\"");
+            for (const auto attribute : {" Selected=\"Y\"", " Locked=\"Y\"", " PanelExclude=\"Y\"", " Group=\"0\"", " PointerMode=\"Comment\""})
+                require(authored.find(attribute) != std::string::npos, "DIPXML writes authored dimension flags and selectors");
+            return read(payload);
         };
         const auto check = [&](const Document& loaded) {
             const auto current = loaded.root().child("Board"), placements = current.child("Components");
@@ -1518,6 +2396,12 @@ void board_dimensions() {
                 && near(saved[0].number("FontWidth"), .1524) && saved[0].number("FontSize") == (revision == 62 ? 4.75 : 5.)
                 && saved[0].boolean("FontMono") == (revision == 62) && saved[0].text("PointerText") == u"Placement",
                 "dimension projection keeps authored geometry and version-supported font settings");
+            require(saved[0].target("Group") == current.child("Groups").child("Group")
+                && saved[0].boolean("Selected") && saved[0].boolean("Locked") && saved[0].boolean("PanelExclude")
+                && saved[0].integer("PointerMode") == 1, "authored dimension flags and pointer mode survive reopening");
+            require(saved[1].boolean("Enabled") && !saved[1].boolean("Selected") && !saved[1].boolean("Locked")
+                && !saved[1].boolean("PanelExclude") && !saved[1].target("Group") && saved[1].integer("PointerMode") == 0,
+                "omitted dimension fields reopen with their ordinary defaults");
         };
         ConversionReport exported;
         const auto loaded = save(design, &exported);
@@ -1778,6 +2662,7 @@ void placement_hierarchy_and_connections() {
         <IntConRecords><Item X="17" Y="41"/></IntConRecords>
       </Component>
       <Component Id="62" UpdateId="902" PatternStyle="P" RefDes="J2" X="25">
+        <Category Index="0"/>
         <HierarchyPath><Item>45</Item><Item>666</Item><Item>902</Item></HierarchyPath>
         <IntConRecords><Item X="17" Y="17"/></IntConRecords>
       </Component>
@@ -1839,6 +2724,49 @@ void placement_hierarchy_and_connections() {
     require(saved.child("Component_CategoryTypes").child("CategoryType").integer("SubTypeIndex") == 74,
         "DIP preserves the placed classification separately from the template");
 
+    for (const int version : {54, 58, 62}) {
+        const auto output = pcb::write_dipxml(design, {.version = version});
+        const auto table = output.find("<AssemblyVariants>");
+        require(table != std::string::npos && output.find("<Settings>") < table && table < output.find("</Settings>"),
+            "DIPXML writes assembly variants under Settings");
+        const auto start = output.find("<Components>", output.find("<Board>"));
+        const auto first_end = output.find("</Component>", start);
+        const auto second_end = output.find("</Component>", first_end + 1);
+        const auto category = output.find("<Category Index=\"65\">", start);
+        const auto key_only = output.find("<Category Index=\"0\"/>", first_end);
+        require(output.find("</Pads>", start) < category && category < first_end && key_only < second_end,
+            "DIPXML writes placement classifications after pads and compacts a category with only a key");
+        const auto reopened = read(output).root().child("Board");
+        const auto variant = reopened.child("AssemblyVariants").child("AssemblyVariant");
+        const auto exclusion = reopened.child("Components").child("Component").child("AssemblyExclude").child("Item");
+        require(variant.text("Name") == u"Optional" && exclusion.target("Variant") == variant,
+            "the nested variants retain their identities and exclusion links");
+
+        const auto placement = reopened.child("Components").child("Component");
+        const auto key_only_placement = reopened.child("Components").child("Component", 1);
+        require(placement.text("Component_CategoryName") == u"Board connectors"
+            && placement.child("Component_CategoryTypes").child("CategoryType").integer("SubTypeIndex") == 74
+            && key_only_placement.text("Component_CategoryName").empty()
+            && key_only_placement.integer("Component_CategoryIndex") == 0,
+            "placed category names, keys and ordered subtype entries reopen independently of the footprint");
+        const auto placed_pads = placement.child("Pattern").child("Pads");
+        const auto guide = "<Ratline X=\"" + std::to_string(placed_pads.child("Pad").integer("Id")) + "\" Y=\""
+            + std::to_string(placed_pads.child("Pad", 1).integer("Id")) + "\"/>";
+        require(output.find(guide) != std::string::npos && output.find("<Ratline X=\"99\"") == std::string::npos,
+            "DIPXML rebuilds internal display guides from current pad keys after a reorder");
+        require(placement.child("InternalConnections").child("IntCon").child_count() == 0,
+            "rebuilt guides do not become authored connection state");
+    }
+
+    pad1.set("X", 300'000.);
+    const auto wide_output = pcb::write_dipxml(design);
+    const auto wide = read(wide_output).root().child("Board").child("Components").child("Component");
+    const auto wide_pair = wide.child("IntConRecords").child("Item");
+    require(wide_pair.target("Pad1").has_value() && wide_pair.target("Pad2").has_value()
+        && wide.child("InternalConnections").child("IntCon").boolean("ConnectAll")
+        && wide_output.find("<Ratline X=") == std::string::npos,
+        "XML placements outside the positional guide grid retain their authored pad pairs and policy");
+
     const auto malformed = [&](std::string_view old, std::string_view corrected) {
         auto changed = input;
         changed.replace(changed.find(old), old.size(), corrected);
@@ -1848,6 +2776,7 @@ void placement_hierarchy_and_connections() {
         } catch (const xml::Error&) {}
     };
     malformed("<Item>901</Item>", "<Item>900</Item>");
+    malformed("</Settings>", "<AssemblyVariants><AssemblyVariant>Duplicate</AssemblyVariant></AssemblyVariants></Settings>");
     malformed("<Type>Power</Type>", "<SubType>Power</SubType>");
     malformed("<Item X=\"17\" Y=\"41\"/>", "<Item X=\"17\" Y=\"89\"/>");
     malformed("<Item>41</Item><Item>17</Item><Item>41</Item>", "<Item>17</Item>");
@@ -2042,7 +2971,7 @@ void board_xml_output() {
         && default_class.child("AllowedVias").child("ViaStyle").target("Via") == via
         && !default_class.child("RouteLayers").child("Item").boolean("Enabled")
         && near(saved_pair.number("FixedLength"), 7.62) && saved_pair.child("LayProperties").child("LayProperty").number("DifClearance") == -1.
-        && output.find("<TraceClearance>") == output.npos, "class rules, inherited pair clearance and routing selections survive projection");
+        && output.find("<TraceClearance>") != output.npos, "class rules, inherited pair clearance and routing selections survive projection");
     const auto catalogue = current.child("CacheLib"), pattern_category = catalogue.child("PatternCategories").child("Category");
     const auto subtype = pattern_category.child("Type").child("Subtype");
     require(catalogue.child("Categories").child("Category").integer("Index") == 18
@@ -2289,6 +3218,46 @@ constexpr std::string_view placed_output_control = R"xml(<Source Type="DipTrace-
   <Nets><Net Id="61"><Name>Signal</Name><Pads><Item Comp="9" Pad="19"/></Pads></Net></Nets>
 </Board></Source>)xml";
 
+void unnamed_main_pad_shape_output() {
+    const auto footprint_of = [](const Document& document) {
+        return document.root().child("Board").child("Components").child("Component").child("Pattern");
+    };
+    const auto check_shape = [&](const Document& document, int shape) {
+        const auto footprint = footprint_of(document);
+        const auto pad = footprint.child("Pads").child("Pad");
+        require(footprint.integer("PadShape") == shape && pad.integer("PadShape_New") == shape,
+            "DIPXML main stack uses the expected shape");
+        require(pad.child("PadTerminal").integer("Type") == 10,
+            "DIPXML retains explicit numeric terminal shapes");
+        require(document.root().child("Board").child("Nets").child("Net").child("Pads").child("Item").target("Pad") == pad,
+            "the projected pad remains attached to its net");
+    };
+    for (const auto shape : {6, 9, 10, 11, 21}) {
+        std::string input(placed_output_control);
+        constexpr std::string_view label = "Shape=\"Rectangle\"";
+        const auto main = input.find(label);
+        input.replace(main, label.size(), "Shape=\"" + std::to_string(shape) + "\"");
+        input.insert(input.find("<MaskPaste", main),
+            "<Terminals><Terminal Shape=\"10\" Width=\".3\" Height=\".4\"/></Terminals>");
+        const auto source = read(input);
+        const bool falls_back = shape == 10;
+        const auto spelling = falls_back ? std::string("Ellipse") : std::to_string(shape);
+        check_shape(source, shape);
+        for (const auto version : {54, 58, 60, 62}) {
+            ConversionReport report;
+            const auto output = pcb::write_dipxml(source, {.version = version, .diagnostics = {&report}});
+            require(output.find("<MainStack Shape=\"" + spelling + "\"") != output.npos,
+                "DIPXML changes only the main pad shape code that the editor replaces");
+            const auto warnings = std::ranges::count_if(report.notices, [](const auto& notice) {
+                return notice.rule == "xml-unnamed-pad-shape" && notice.severity == Severity::warning && !notice.paths.empty();
+            });
+            require((warnings > 0) == falls_back, "DIPXML reports only a lost shape code");
+            check_shape(read(output), falls_back ? 0 : shape);
+            check_shape(source, shape);
+        }
+    }
+}
+
 void explicit_footprint_output() {
     auto source = read(placed_output_control);
     const auto board = source.root().child("Board");
@@ -2298,6 +3267,7 @@ void explicit_footprint_output() {
     target.move_to(pads, "Pad", 1);
     require(target.ordinal() == 1 && target.integer("Id") == 19, "the pad moves while retaining its key");
     target.set("X", target.number("X") + 2.7);
+    target.set("SignalDelay", -1.75);
     const auto board_point = [](const Record& owner, const Record& pad, std::string_view x, std::string_view y) {
         return geometry::transform({pad.number(x), pad.number(y)}, {owner.number("X"), owner.number("Y")}, owner.number("Angle"));
     };
@@ -2308,9 +3278,20 @@ void explicit_footprint_output() {
     const auto native = std::get<Tuple>(target.get("EffectiveBlindLayers"));
     for (const auto revision : {54, 58, 60, 62}) {
         const auto result = pcb::write_dipxml(source, {.version = revision});
+        const auto placement_offset = result.find("<Components>", result.find("<Board"));
+        const auto tag = [&](std::string_view pad) {
+            const auto offset = result.find(pad, placement_offset);
+            return std::string_view{result}.substr(offset, result.find('>', offset) - offset);
+        };
+        const auto first = tag("<Pad Id=\"58\""), second = tag("<Pad Id=\"19\"");
+        require(first.find("SignalDelay=") == first.npos && second.find("SignalDelay=\"-1.75\"") != second.npos
+            && first.find("InternalConnection=\"0\"") != first.npos && second.find("InternalConnection=\"0\"") != second.npos,
+            "DIPXML writes the derived group selector for each linked pad and retains signed delay");
         const auto restored = read(result).root().child("Board");
         const auto saved = restored.child("Components").child("Component"), footprint = saved.child("Pattern");
         const auto pad = footprint.child("Pads").child("Pad", 1);
+        require(pad.number("SignalDelay") == -1.75 && footprint.child("Pads").child("Pad").number("SignalDelay") == 0.,
+            "omitted zero and explicit signed pad delays reopen exactly");
         const auto saved_anchor = board_point(saved, pad, "X", "Y");
         const auto saved_marking = board_point(saved, saved, "RefDes_SilkX", "RefDes_SilkY");
         const auto saved_hole = board_point(saved, footprint.child("Holes").child("Hole"), "X", "Y");
@@ -2349,6 +3330,267 @@ void explicit_footprint_output() {
         && std::ranges::any_of(report.notices, [](const auto& item) {
             return item.rule == "standalone-object-data" && item.operation == Operation::import_;
         }), "DIP import clears a via attachment while keeping its pad and reports the change");
+}
+
+void shared_placed_footprints() {
+    auto design = pcb::new_document();
+    const auto board = design.root().child("Board");
+    auto placed = board.child("Components"), nets = board.child("Nets");
+    const std::u16string references[]{u"J1", u"J2", u"J3", u"J4"};
+    for (std::size_t i = 0; i < std::size(references); ++i) {
+        auto component = placed.add("Component", pcb::new_component(u"Connector", references[i]));
+        component.set("X", static_cast<double>(i)*10.);
+        auto pattern = component.child("Pattern");
+        pattern.update({{"Name", u"Shared footprint"}, {"VariableParameter1", true}});
+        const auto net = nets.add("Net", pcb::new_net(references[i]));
+        auto pads = pattern.child("Pads");
+        auto first = pads.add("Pad", pcb::new_pad(u"1"));
+        auto second = pads.add("Pad", pcb::new_pad(u"2"));
+        first.update({{"X", -3.}, {"SurfacePad", true}, {"PadWidth_New", 3.}, {"PadHeight_New", 3.}, {"DirectNet", net}});
+        second.update({{"X", 3.}, {"SurfacePad", true}, {"PadWidth_New", i == 1 ? 3.6 : 3.}, {"PadHeight_New", 3.},
+            {"DirectNet", net}});
+        if (i == 3) first.set("Id", std::int64_t{13});
+    }
+    for (const int version : {54, 58, 60, 62}) {
+        ConversionReport report;
+        const auto xml = pcb::write_dipxml(design, {.version = version, .diagnostics = Diagnostics{&report}});
+        const auto first_style = xml.find("<Pattern PatternStyle=\"PatType0\"");
+        const auto second_style = xml.find("<Pattern PatternStyle=\"PatType1\"");
+        const auto third_style = xml.find("<Pattern PatternStyle=\"PatType2\"");
+        require(first_style < second_style && second_style < third_style && third_style != xml.npos
+            && xml.find("PatternStyle=\"PatType3\"") == xml.npos,
+            "DIPXML numbers its three declarations in output order after sharing equivalent footprints");
+        require(std::ranges::count_if(report.notices, [](const auto& notice) {
+            return notice.rule == "pattern-parameter-options";
+        }) == std::size(references), "shared definitions still report each owner's omitted settings");
+        auto reopened = read(xml);
+        const auto owners = reopened.root().child("Board").child("Components"),
+                   saved_nets = reopened.root().child("Board").child("Nets");
+        for (std::size_t i = 0; i < std::size(references); ++i) {
+            const auto part = owners.child("Component", i), pads = part.child("Pattern").child("Pads"),
+                       net = saved_nets.child("Net", i), input = pads.child("Pad"), output = pads.child("Pad", 1);
+            require(part.text("RefDes") == references[i] && input.target("DirectNet") == net
+                && output.target("DirectNet") == net && near(output.number("PadWidth_New"), i == 1 ? 3.6 : 3.)
+                && input.integer("Id") == (i == 3 ? 13 : 1), "shared XML retains each owner, pad geometry and net target");
+        }
+        auto one = owners.child("Component").child("Pattern").child("Pads").child("Pad");
+        const auto other = owners.child("Component", 2).child("Pattern").child("Pads").child("Pad");
+        one.set("PadWidth_New", 4.);
+        require(other.number("PadWidth_New") == 3., "editing a reopened footprint does not change another placement");
+    }
+}
+
+void shared_top_and_bottom_pad_styles() {
+    auto design = pcb::new_document();
+    auto components = design.root().child("Board").child("Components");
+    auto top = components.add("Component", pcb::new_component(u"Connector", u"J1"));
+    auto bottom = components.add("Component", pcb::new_component(u"Connector", u"J2"));
+    bottom.update({{"BottomSide", true}, {"X", 5.}});
+    for (auto component : {top, bottom}) {
+        auto footprint = component.child("Pattern");
+        footprint.set("Name", u"Shared rectangle");
+        auto pad = footprint.child("Pads").add("Pad", pcb::new_pad(u"1"));
+        pad.update({{"PadShape_New", std::int64_t{2}}, {"PadWidth_New", 1.}, {"PadHeight_New", 2.},
+                    {"SurfacePad", true}, {"Standard", false}});
+        auto terminal = design.create(detail::pattern_import_prototype("PadTerminal"));
+        terminal.update({{"Type", std::int64_t{2}}, {"ShapeWidth", .5}, {"ShapeHeight", .75}});
+        terminal.move_to(pad, "PadTerminal");
+    }
+    const auto pad_of = [](const Record& component) { return component.child("Pattern").child("Pads").child("Pad"); };
+    for (const int version : {54, 58, 60, 62}) {
+        const auto output = pcb::write_dipxml(design, {.version = version});
+        require(output.find("<Pattern PatternStyle=\"PatType1\"") == output.npos,
+            "top and bottom placements share a footprint with identical pad styles");
+        auto reopened = read(output);
+        const auto placed = reopened.root().child("Board").child("Components");
+        const auto a = placed.child("Component"), b = placed.child("Component", 1);
+        require(!a.boolean("BottomSide") && b.boolean("BottomSide") && !pad_of(a).boolean("Standard")
+            && !pad_of(b).boolean("Standard") && pad_of(a).number("PadWidth_New") == 1.
+            && pad_of(b).number("PadHeight_New") == 2. && pad_of(a).child("PadTerminal").number("ShapeWidth") == .5
+            && pad_of(b).child("PadTerminal").number("ShapeHeight") == .75,
+            "sharing retains placement side, inheritance and copper dimensions");
+        const auto repeated = pcb::write_dipxml(reopened, {.version = version});
+        require(repeated.find("<Pattern PatternStyle=\"PatType1\"") == repeated.npos,
+            "sharing the pad style keeps the footprint count stable on the next save");
+    }
+
+    pad_of(top).set("PadAngle", .25);
+    pad_of(bottom).set("PadAngle", .25);
+    const auto rotated = pcb::write_dipxml(design);
+    const auto rotated_board = read(rotated).root().child("Board");
+    const auto rotated_placements = rotated_board.child("Components");
+    require(rotated.find("<Pattern PatternStyle=\"PatType1\"") != rotated.npos
+        && rotated.find("<PadStyle Name=\"PadT2\"") == rotated.npos
+        && near(pad_of(rotated_placements.child("Component")).number("PadAngle"), .25)
+        && near(pad_of(rotated_placements.child("Component", 1)).number("PadAngle"), .25),
+        "sharing identical style data does not merge different saved pad angles");
+
+    pad_of(top).child("PadTerminal").set("X", .125);
+    pad_of(bottom).child("PadTerminal").set("X", .125);
+    const auto output = pcb::write_dipxml(design);
+    const auto reopened = read(output);
+    const auto placed = reopened.root().child("Board").child("Components");
+    require(output.find("<Pattern PatternStyle=\"PatType1\"") != output.npos
+        && pad_of(placed.child("Component")).child("PadTerminal").number("X") == .125
+        && pad_of(placed.child("Component", 1)).child("PadTerminal").number("X") == .125,
+        "asymmetric pad styles keep their mirrored wire geometry");
+
+    pad_of(top).set("PadAngle", 0.);
+    pad_of(bottom).set("PadAngle", 0.);
+    pad_of(bottom).child("PadTerminal").set("X", -.125);
+    const auto mirrored = pcb::write_dipxml(design);
+    const auto mirrored_board = read(mirrored).root().child("Board");
+    const auto mirrored_placements = mirrored_board.child("Components");
+    require(mirrored.find("<Pattern PatternStyle=\"PatType1\"") == mirrored.npos
+        && pad_of(mirrored_placements.child("Component")).child("PadTerminal").number("X") == .125
+        && pad_of(mirrored_placements.child("Component", 1)).child("PadTerminal").number("X") == -.125,
+        "mirrored local pad styles share their exact saved geometry");
+}
+
+void shared_cached_and_placed_footprints() {
+    constexpr auto source = R"xml(<Source Type="DipTrace-PCB" Version="5.3.5.1" Units="mm">
+<Library Type="DipTrace-ComponentLibrary" Version="5.3.5.1" Units="mm">
+  <Components>
+    <Component ComponentStyle="A"><Part PartType="Normal"><Name>First</Name><Pattern Style="P"/>
+      <Pins><Pin Id="4" X="0" Y="0" PadId="17"><Name>Positive</Name></Pin></Pins>
+      <InternalConnections><IntCon X="17" Y="41"/></InternalConnections>
+    </Part></Component>
+    <Component ComponentStyle="B"><Part PartType="Normal"><Name>Second</Name><Pattern Style="P"/>
+      <Pins><Pin Id="8" X="0" Y="0" PadId="41"><Name>Negative</Name></Pin></Pins>
+    </Part></Component>
+  </Components>
+  <Library Type="DipTrace-PatternLibrary" Version="5.3.5.1" Units="mm">
+    <PadStyles><PadStyle Name="S" Type="Surface" Side="Top"><MainStack Shape="Polygon" Width="1" Height="2">
+      <Points><Item X="-.5" Y="-1"/><Item X=".5" Y="-1"/><Item X=".5" Y="0"/>
+        <Item X="0" Y="1"/><Item X="-.5" Y="1"/></Points>
+    </MainStack></PadStyle></PadStyles>
+    <Patterns><Pattern PatternStyle="P" Type="Free" Width="5" Height="2"><Name>Shared package</Name><DefPad Style="S"/>
+      <Pads><Pad Id="17" Style="S" X="-2" Y="0"><Number>1</Number></Pad>
+        <Pad Id="41" Style="S" X="2" Y="0"><Number>2</Number></Pad></Pads>
+    </Pattern></Patterns>
+  </Library>
+</Library><Board>
+  <Components><Component Id="3" PatternStyle="P" RefDes="U1" X="20" Y="5">
+    <Pads><Pad Id="17" NetId="61"/></Pads>
+  </Component></Components>
+  <Nets><Net Id="61"><Name>Signal</Name><Pads><Item Comp="3" Pad="17"/></Pads></Net></Nets>
+</Board></Source>)xml";
+    std::string input(source);
+    const auto pattern_start = input.find("<Pattern PatternStyle=\"P\"");
+    const auto pattern_end = input.find("</Pattern>", pattern_start) + std::string_view("</Pattern>").size();
+    auto independent = input.substr(pattern_start, pattern_end - pattern_start);
+    independent.replace(independent.find("\"P\""), 3, "\"Independent\"");
+    input.insert(pattern_end, independent);
+    const auto design = read(input);
+    std::string off_center(source);
+    off_center.replace(off_center.find("X=\"-2\""), 6, "X=\"0\"");
+    off_center.replace(off_center.find("X=\"2\""), 5, "X=\"4\"");
+    const auto offset_design = read(off_center);
+    for (const int version : {54, 58, 60, 62}) {
+        const auto offset_output = pcb::write_dipxml(offset_design, {.version = version});
+        const auto offset_saved = read(offset_output);
+        const auto offset_resaved = pcb::write_dipxml(offset_saved, {.version = version});
+        require(offset_output.find("<Pattern PatternStyle=\"PatType1\"") == offset_output.npos
+            && offset_resaved.find("<Pattern PatternStyle=\"PatType1\"") == offset_resaved.npos,
+            "a cache template and its recentered placement share one stable XML declaration");
+        const auto offset_board = offset_saved.root().child("Board");
+        const auto offset_definition = offset_board.child("CacheLib").child("Slots").child("Slot").child("Definition");
+        const auto offset_cached_pad = offset_definition.child("Pattern").child("Pads").child("Pad");
+        const auto offset_component = offset_board.child("Components").child("Component");
+        const auto offset_placed_pad = offset_component.child("Pattern").child("Pads").child("Pad");
+        require(offset_cached_pad.number("X") == 0. && offset_placed_pad.number("X") == -6.
+            && offset_component.number("X") == 60.
+            && offset_definition.child("Part").child("Pins").child("Pin").target("Pad") == offset_cached_pad
+            && offset_board.child("Nets").child("Net").child("Pads").child("Item").target("Pad") == offset_placed_pad,
+            "reopening a shared off-center template keeps both frames, the cached pin and the placed net");
+
+        auto edited_offset = offset_saved.clone();
+        auto edited_pad = edited_offset.root().child("Board").child("Components").child("Component")
+            .child("Pattern").child("Pads").child("Pad");
+        edited_pad.set("X", -5.875);
+        require(pcb::write_dipxml(edited_offset, {.version = version}).find("<Pattern PatternStyle=\"PatType1\"")
+                    != std::string::npos,
+            "an independent pad move requires a separate placed template");
+
+        const auto output = pcb::write_dipxml(design, {.version = version});
+        const auto independent_style = output.find("<Pattern PatternStyle=\"PatType0\"");
+        const auto shared_style = output.find("<Pattern PatternStyle=\"PatType1\"");
+        require(independent_style < shared_style && shared_style != output.npos
+            && output.find("PatternStyle=\"PatType2\"") == output.npos,
+            "identical cached and placed footprint projections share one declaration independently of unused resources");
+        const auto saved = read(output);
+        const auto board = saved.root().child("Board"), cache = board.child("CacheLib"), slots = cache.child("Slots");
+        const auto a = slots.child("Slot").child("Definition"), b = slots.child("Slot", 1).child("Definition");
+        const auto first = a.child("Pattern"), second = b.child("Pattern");
+        const auto placement = board.child("Components").child("Component").child("Pattern");
+        const auto net_member = board.child("Nets").child("Net").child("Pads").child("Item");
+        const auto first_pad = first.child("Pads").child("Pad"), second_pad = second.child("Pads").child("Pad", 1);
+        auto placed_pad = placement.child("Pads").child("Pad");
+        require(a.child("Part").child("Pins").child("Pin").target("Pad") == first_pad
+            && b.child("Part").child("Pins").child("Pin").target("Pad") == second_pad
+            && first.child("InternalConnections").child("IntCon").target("Pad1") == first_pad
+            && second.child("InternalConnections").child_count("IntCon") == 0
+            && net_member.target("Pad") == placed_pad,
+            "each cached pin and connection and each placed net still targets its own pad");
+        require(cache.child("Patterns").child_count("Pattern") == 1 && !first.has("Value")
+            && pcb::write_dipxml(saved, {.version = version}).find("PatternStyle=\"PatType2\"") == output.npos,
+            "the unused template and an absent Value survive another XML save without splitting the declaration");
+
+        auto different_sizes = saved.clone();
+        const auto resized_board = different_sizes.root().child("Board");
+        const auto resized_slots = resized_board.child("CacheLib").child("Slots");
+        resized_slots.child("Slot").child("Definition").child("Pattern").set("Width", 21.);
+        resized_slots.child("Slot", 1).child("Definition").child("Pattern").set("Width", 27.);
+        const auto resized_wire = pcb::write_dipxml(different_sizes, {.version = version});
+        require(resized_wire.find("<Pattern PatternStyle=\"PatType2\"") != resized_wire.npos
+            && resized_wire.find("<Pattern PatternStyle=\"PatType3\"") == resized_wire.npos,
+            "each authored cached width has its own declaration and the placed body reuses one");
+        const auto resized_result = read(resized_wire).root().child("Board");
+        const auto resized_cache = resized_result.child("CacheLib").child("Slots");
+        const auto placed_body = resized_result.child("Components").child("Component").child("Pattern");
+        const auto placed_member = resized_result.child("Nets").child("Net").child("Pads").child("Item");
+        require(resized_cache.child("Slot").child("Definition").child("Pattern").number("Width") == 21.
+            && resized_cache.child("Slot", 1).child("Definition").child("Pattern").number("Width") == 27.
+            && placed_body.number("Width") == placement.number("Width")
+            && placed_member.target("Pad") == placed_body.child("Pads").child("Pad"),
+            "both cached widths, the measured placement width and its net target survive reopening");
+
+        auto turned = saved.clone();
+        const auto turned_component = turned.root().child("Board").child("Components").child("Component");
+        const auto turned_pad = turned_component.child("Pattern").child("Pads").child("Pad");
+        for (auto vertex : turned_pad.child("PadPoints_New").children("pt"))
+            vertex.update({{"X", -vertex.number("X")}, {"Y", -vertex.number("Y")}});
+        const auto separate_output = pcb::write_dipxml(turned, {.version = version});
+        require(separate_output.find("<Pattern PatternStyle=\"PatType2\"") != separate_output.npos,
+            "different copper contours use distinct footprint declarations even when their extents agree");
+        const auto separate = read(separate_output).root().child("Board");
+        const auto separate_cache = separate.child("CacheLib").child("Slots").child("Slot").child("Definition");
+        const auto cached_contour = separate_cache.child("Pattern").child("Pads").child("Pad").child("PadPoints_New");
+        const auto separate_placement = separate.child("Components").child("Component").child("Pattern").child("Pads").child("Pad");
+        const auto placed_contour = separate_placement.child("PadPoints_New");
+        const auto original_vertices = first_pad.child("PadPoints_New").children("pt");
+        require(original_vertices.size() == 5 && cached_contour.child_count("pt") == original_vertices.size()
+            && placed_contour.child_count("pt") == original_vertices.size()
+            && separate.child("Nets").child("Net").child("Pads").child("Item").target("Pad") == separate_placement,
+            "separate contour declarations retain every cached and placed vertex and the placed net target");
+        for (std::size_t i = 0; i < original_vertices.size(); ++i) {
+            const auto cached_point = cached_contour.child("pt", i), placed_point = placed_contour.child("pt", i);
+            const auto x = original_vertices[i].number("X"), y = original_vertices[i].number("Y");
+            require(near(cached_point.number("X"), x) && near(cached_point.number("Y"), y)
+                && near(placed_point.number("X"), -x) && near(placed_point.number("Y"), -y),
+                "an asymmetric outline rotated by half a turn keeps its independent physical geometry");
+        }
+        placed_pad.set("PadWidth_New", placed_pad.number("PadWidth_New") + 1.);
+        const auto changed = pcb::write_dipxml(saved, {.version = version});
+        require(changed.find("<Pattern PatternStyle=\"PatType2\"") != changed.npos
+            && !near(placed_pad.number("PadWidth_New"), first_pad.number("PadWidth_New")),
+            "editing a placed pad leaves the cached footprints independent and gives the placement its own style");
+        auto editable = a.child("Pattern");
+        editable.set("Value", u"");
+        const auto explicit_value = read(pcb::write_dipxml(saved, {.version = version}));
+        require(explicit_value.root().child("Board").child("CacheLib").child("Slots").child("Slot")
+                .child("Definition").child("Pattern").has("Value"), "an explicit empty footprint value stays present");
+    }
 }
 
 void placed_footprint_groups() {
@@ -2417,7 +3659,7 @@ void named_pad_style_output() {
     const auto after = input.find("</PadStyle>", first) + std::string_view("</PadStyle>").size();
     auto spare = input.substr(first, after - first), collision = spare;
     spare.replace(spare.find("Name=\"P\""), 8, "Name=\"Spare &amp; &#937;\"");
-    collision.replace(collision.find("Name=\"P\""), 8, "Name=\"Pad0\"");
+    collision.replace(collision.find("Name=\"P\""), 8, "Name=\"PadT0\"");
     input.insert(after, collision + spare);
     const auto source = read(input);
     const auto styles_of = [](const Document& document) {
@@ -2428,12 +3670,12 @@ void named_pad_style_output() {
     second.move_to(styles, "PadStyle", 0);
     for (const auto revision : {54, 58, 60, 62}) {
         const auto output = pcb::write_dipxml(source, {.version = revision});
-        require(output.find("Style=\"Pad0_\"") != std::string::npos,
+        require(output.find("Style=\"PadT0_\"") != std::string::npos,
             "generated pad keys avoid declared cache names");
         const auto saved = read(output);
         const auto independent = styles_of(saved);
         require(independent.child_count("PadStyle") == 2 && independent.child("PadStyle").text("Name") == u"Spare & \u03a9"
-            && independent.child("PadStyle", 1).text("Name") == u"Pad0"
+            && independent.child("PadStyle", 1).text("Name") == u"PadT0"
             && near(independent.child("PadStyle").number("PadWidth"), independent.child("PadStyle", 1).number("PadWidth")),
             "the cache retains named styles in order even when their geometry is shared by other styles");
         auto editable = independent.child("PadStyle");
@@ -2443,6 +3685,193 @@ void named_pad_style_output() {
             && near(repeat.child("PadStyle", 1).number("PadWidth"), second.number("PadWidth")),
             "editing a named style leaves other styles independent across another save");
     }
+}
+
+void placed_field_bound_marking_text() {
+    constexpr std::string_view xml = R"xml(<Source Type="DipTrace-PCB" Version="5.3.5.1" Units="mm">
+    <Library Type="DipTrace-ComponentLibrary" Version="5.3.5.1" Units="mm"><Components/>
+      <Library Type="DipTrace-PatternLibrary" Version="5.3.5.1" Units="mm">
+        <PadStyles><PadStyle Name="Main" Type="Surface"><MainStack Shape="Rectangle" Width="1" Height="2"/></PadStyle></PadStyles>
+        <Patterns><Pattern PatternStyle="Shared" Type="Free">
+          <Name>Package</Name><DefPad Style="Main"/>
+          <Pads><Pad Id="1" Style="Main" X="-2" Y="0"/><Pad Id="2" Style="Main" X="2" Y="0"/></Pads>
+          <Shapes>
+            <Shape Id="1" Type="Text" Layer="Top Silk" TextShow="Any Text"><Lines><Item>Literal</Item><Item>Extra line</Item></Lines><Points><Point X="0" Y="2"/></Points></Shape>
+            <Shape Id="2" Type="Text" Layer="Top Silk" TextShow="Name"><Lines><Item>Template name</Item></Lines><Points><Point X="0" Y="3"/></Points></Shape>
+            <Shape Id="3" Type="Text" Layer="Top Silk" TextShow="RefDes"><Points><Point X="0" Y="4"/></Points></Shape>
+            <Shape Id="4" Type="Text" Layer="Top Silk" TextShow="Value"><Lines><Item>Template value</Item><Item>Stale line</Item></Lines><Points><Point X="0" Y="5"/></Points></Shape>
+          </Shapes>
+        </Pattern></Patterns>
+      </Library>
+    </Library><Board><Components>
+      <Component Id="1" PatternStyle="Shared"><Name>First name</Name><RefDes>U1</RefDes><Value>First value</Value></Component>
+      <Component Id="2" PatternStyle="Shared"><Name>Second name</Name><RefDes>U2</RefDes><Value>Second value</Value></Component>
+    </Components></Board></Source>)xml";
+    ConversionReport report;
+    const auto source = read(xml, {&report});
+    const auto component = [](const Document& doc, std::size_t n) {
+        return doc.root().child("Board").child("Components").child("Component", n);
+    };
+    const auto contents = [](const Record& part, std::int64_t mode) {
+        for (const auto& drawing : part.child("Pattern").child("Shapes").children("Shape"))
+            if (drawing.integer("Type") == 7 && drawing.integer("TextShow") == mode)
+                return drawing.child("TextLine").children("pt");
+        throw std::runtime_error("expected a placed text drawing");
+    };
+    const auto check = [&](const Document& doc, std::u16string_view name, std::u16string_view refdes, std::u16string_view value) {
+        const auto first = component(doc, 0), second = component(doc, 1);
+        const auto literal = contents(second, 0), name_lines = contents(second, 1);
+        const auto ref_lines = contents(second, 2), value_lines = contents(second, 3);
+        require(literal.size() == 2 && literal[0].text("Text") == u"Literal" && literal[1].text("Text") == u"Extra line",
+            "literal template text remains independent");
+        require(name_lines.size() == 1 && name_lines[0].text("Text") == name
+            && ref_lines.size() == 1 && ref_lines[0].text("Text") == refdes
+            && value_lines.size() == 1 && value_lines[0].text("Text") == value
+            && contents(first, 3).front().text("Text") == u"First value",
+            "each placed drawing uses its own component's current field");
+    };
+    require(std::ranges::any_of(report.notices, [](const auto& notice) {
+        return notice.rule == "pcb-bound-marking-text" && notice.severity == Severity::info;
+    }), "refreshing stale text is informational");
+    check(source, u"Second name", u"U2", u"Second value");
+    auto second = component(source, 1);
+    second.set("Name", u"Renamed");
+    second.set("RefDes", u"U9");
+    second.set("Value", u"New value");
+    check(source, u"Renamed", u"U9", u"New value");
+    const auto output = pcb::write_dipxml(source);
+    check(read(output), u"Renamed", u"U9", u"New value");
+    require(output.find("Template value") == output.npos && output.find("Stale line") == output.npos,
+        "placed templates do not keep stale field text");
+    check(pcb::read_asc(pcb::write_asc(source)), u"Renamed", u"U9", u"New value");
+    check(pcb::read_dip(pcb::write_dip(source)), u"Renamed", u"U9", u"New value");
+}
+
+void extended_placed_field_bindings() {
+    auto source = pcb::new_document();
+    auto part = source.root().child("Board").child("Components").add("Component", pcb::new_component(u"Connector", u"J1"));
+    part.update({{"Manufacturer", u"Placed maker"}, {"Datasheet", u"Placed datasheet"}});
+    auto pattern = part.child("Pattern");
+    pattern.update({{"Name", u"Footprint"}, {"Name_Unique", u"Footprint alias"},
+        {"Pattern_Manufacturer", u"Footprint maker"}, {"Datasheet", u"Footprint datasheet"}});
+    auto pads = pattern.child("Pads");
+    (void)pads.add("Pad", pcb::new_pad(u"1", u"", 0., 0.));
+    (void)pads.add("Pad", pcb::new_pad(u"2", u"", 2., 0.));
+    auto fields = part.child("UserFields");
+    auto first = fields.add("UserField", pcb::new_user_field(u"First", u"First value"));
+    auto second = fields.add("UserField", pcb::new_user_field(u"Second", u"Second value"));
+    auto shapes = pattern.child("Shapes");
+    const auto make_drawing = [&](std::int64_t mode, std::u16string_view text = u"") {
+        auto shape = shapes.add("Shape", pcb::new_pattern_drawing(7));
+        shape.set("TextShow", mode);
+        auto lines = shape.child("TextLine");
+        (void)lines.add("pt", {"TextLine", {{"Text", text}}, {}});
+        return shape;
+    };
+    (void)make_drawing(4);
+    (void)make_drawing(5);
+    (void)make_drawing(6);
+    (void)make_drawing(7);
+    (void)make_drawing(9, u"Reserved mode");
+    const auto first_drawing = make_drawing(20);
+    const auto second_drawing = make_drawing(21);
+    const auto unavailable = make_drawing(24, u"Unavailable field");
+    const auto content = [](const Record& shape) { return shape.child("TextLine").child("pt").text("Text"); };
+    require(first_drawing.target("UserField") == first && second_drawing.target("UserField") == second
+        && content(first_drawing) == u"First value" && content(second_drawing) == u"Second value",
+        "placed custom text resolves to the current field identity");
+    require(std::holds_alternative<UnresolvedReference>(unavailable.get("UserField"))
+        && content(unavailable) == u"Unavailable field", "an unavailable custom field retains its saved text");
+    second.move_to(fields, "UserField", 0);
+    first.set("Value", u"Updated value");
+    require(first_drawing.integer("TextShow") == 21 && second_drawing.integer("TextShow") == 20
+        && content(first_drawing) == u"Updated value" && content(second_drawing) == u"Second value",
+        "reordering the fields changes stored selectors while retaining their targets");
+
+    const auto check = [&](const Document& doc) {
+        const auto component = doc.root().child("Board").child("Components").child("Component");
+        const auto body = component.child("Pattern");
+        const std::array expected{
+            std::pair{4, u"Placed maker"}, std::pair{5, u"Footprint alias"}, std::pair{6, u"Placed datasheet"},
+            std::pair{7, u"Footprint"}, std::pair{9, u"Reserved mode"}, std::pair{20, u"Second value"},
+            std::pair{21, u"Updated value"}, std::pair{24, u"Unavailable field"},
+        };
+        const auto rows = body.child("Shapes").children("Shape");
+        for (const auto& [mode, text] : expected) {
+            const auto shape = std::ranges::find_if(rows, [&](const auto& q) {
+                return q.integer("Type") == 7 && q.integer("TextShow") == mode;
+            });
+            require(shape != rows.end() && content(*shape) == text, "the current named or custom text survives conversion");
+            if (mode == 20 || mode == 21)
+                require(shape->target("UserField") == component.child("UserFields").child("UserField", mode - 20),
+                    "the destination reopens the intended field relationship");
+        }
+    };
+    check(source);
+    check(pcb::read_dip(pcb::write_dip(source)));
+    check(pcb::read_asc(pcb::write_asc(source)));
+    ConversionReport report;
+    const auto reopened = read(pcb::write_dipxml(source, {.diagnostics = {&report}}));
+    check(reopened);
+    const auto body = reopened.root().child("Board").child("Components").child("Component").child("Pattern");
+    require(body.text("Pattern_Manufacturer") == u"Placed maker" && body.text("Datasheet") == u"Placed datasheet"
+        && pattern.text("Pattern_Manufacturer") == u"Footprint maker" && pattern.text("Datasheet") == u"Footprint datasheet",
+        "DIPXML puts the placement values in its selected template");
+    require(std::ranges::any_of(report.notices, [&](const auto& notice) {
+        return notice.rule == "placed-pattern-metadata" && notice.severity == Severity::warning
+            && notice.paths == std::vector<std::string>{pattern.path()};
+    }), "DIPXML reports the independent footprint values it cannot write");
+}
+
+void cached_user_field_label_projection() {
+    const auto source = read(std::string(R"xml(<Source Type="DipTrace-PCB" Version="5.3.5.1" Units="mm">)xml")
+        + std::string(library) + "<Board/></Source>");
+    const auto part_of = [](const Document& document) {
+        return document.root().child("Board").child("CacheLib").child("Slots").child("Slot").child("Definition").child("Part");
+    };
+    auto part = part_of(source);
+    auto fields = part.child("UserFields");
+    const auto add_field = [&](std::u16string name, double x) {
+        return fields.add("UserField", {"ComponentUserField", {
+            {"Name", std::move(name)}, {"Value", u"Field value"}, {"Type", 0}, {"Show", 0}, {"Align", 0},
+            {"Horz", 0}, {"Vert", 0}, {"X", x}, {"Y", 0.}, {"Angle", 0.}}, {}});
+    };
+    const auto positioned = add_field(u"Positioned", 2.75);
+    (void)add_field(u"Neutral", 0.);
+
+    ConversionReport report;
+    const auto expect = [&](bool omits_layout) {
+        const auto count = std::ranges::count_if(report.notices, [](const auto& notice) {
+            return notice.rule == "cached-label-options";
+        });
+        require(count == (omits_layout ? 1 : 0), "only omitted nondefault cached label settings warrant a notice");
+        if (omits_layout)
+            require(std::ranges::any_of(report.notices, [&](const auto& notice) {
+                return notice.rule == "cached-label-options" && notice.severity == Severity::warning
+                    && notice.paths == std::vector<std::string>{positioned.path()};
+            }), "the warning identifies the positioned cached field");
+        report.notices.clear();
+    };
+    const auto check_fields = [&](const Document& reopened, double expected_x) {
+        const auto saved = part_of(reopened).child("UserFields");
+        const auto field = saved.child("UserField"), neutral = saved.child("UserField", 1);
+        require(saved.child_count("UserField") == 2 && field.text("Name") == u"Positioned"
+            && field.text("Value") == u"Field value" && near(field.number("X"), expected_x)
+            && neutral.text("Name") == u"Neutral" && near(neutral.number("X"), 0.),
+            "cached field identity and text survive with the destination's layout options");
+    };
+    const auto ascii = pcb::write_asc(source, {.version = 53, .diagnostics = {&report}});
+    expect(false);
+    check_fields(pcb::read_asc(ascii), 2.75);
+    const auto binary = pcb::write_dip(source, {.version = 62, .diagnostics = {&report}});
+    expect(true);
+    check_fields(pcb::read_dip(binary), 0.);
+    for (const auto version : {54, 58, 60, 62}) {
+        const auto xml = pcb::write_dipxml(source, {.version = version, .diagnostics = {&report}});
+        expect(true);
+        check_fields(read(xml), 0.);
+    }
+    require(near(positioned.number("X"), 2.75), "export leaves the authored label setting intact");
 }
 
 void cached_symbol_output() {
@@ -2462,6 +3891,9 @@ void cached_symbol_output() {
     part.set("Origin_X", 3.75);
     auto pin = part.child("Pins").child("Pin");
     pin.set("Name", u"Input");
+    pin.set("SignalDelay", 2.5);
+    auto drawing = part.child("Shapes").child("Shape");
+    drawing.set("Locked", true);
     const auto group_y = part.child("Groups").child("pt").number("Y");
 
     for (const auto revision : {54, 58, 60, 62}) {
@@ -2479,12 +3911,23 @@ void cached_symbol_output() {
                 && near(restored_part.number("Origin_X"), 3.75) && near(group.number("Y"), group_y)
                 && restored.target("Group") == group && restored_part.child("Shapes").child("Shape").target("Group") == group,
                 "symbol edits and its group coordinates survive the projection");
+            require(restored.number("SignalDelay") == 2.5, "cached pin delay survives every supported XML output");
             require(restored.target("Pad") == saved_pads.child("Pad", 1)
                 && second.child("Part").child("Pins").child("Pin").target("Pad") == saved_pads.child("Pad")
                 && physical.child("InternalConnections").child("IntCon").target("Pad1") == saved_pads.child("Pad", 1),
                 "all variants and internal pairs resolve to the current footprint pad identities");
         };
         const auto xml = pcb::write_dipxml(source, {.version = revision});
+        require((xml.find("<Pin Id=\"0\"") != xml.npos) == (revision == 62)
+            && xml.find("<Pin Id=\"18\"") == xml.npos && xml.find("<Pin Id=\"5\"") == xml.npos,
+            "the current XML profile generates fresh pin positions in each part");
+        require((xml.find("<Shape Id=\"0\" Type=\"Line\" Locked=\"Y\"") != xml.npos) == (revision == 62),
+            "the current XML profile numbers cached drawings and preserves explicit locks");
+        require((xml.find("<Part Id=\"0\"") != xml.npos) == (revision == 62)
+            && (xml.find("<Part Id=\"1\"") != xml.npos) == (revision == 62),
+            "the current XML profile numbers the cached variants in each component");
+        require((xml.find("SignalDelay=\"0\"") == xml.npos) == (revision == 54 || revision == 58),
+            "the two legacy PCB XML profiles omit a default cached pin delay");
         require(xml.find("Connected1=\"Pad\" Object1=\"0\"") != std::string::npos,
             "a local pad dimension uses the enclosing footprint's own selector");
         const auto loaded = read(xml);
@@ -2497,7 +3940,8 @@ void cached_symbol_output() {
     pin.set("Pad", UnresolvedReference{{{"Index", std::int64_t{2}}}});
     ConversionReport report;
     const auto text = pcb::write_dipxml(source, {.diagnostics = {&report}});
-    const auto restored = cache_of(read(text)).child("Slots").child("Slot");
+    ConversionReport imported;
+    const auto restored = cache_of(read(text, Diagnostics{&imported})).child("Slots").child("Slot");
     const auto first = restored.child("Definition"), second = restored.child("Definition", 1);
     const auto saved = first.child("Part").child("Pins").child("Pin");
     require(text.find("PadId=\"2\"") != text.npos
@@ -2505,6 +3949,10 @@ void cached_symbol_output() {
         && second.child("Part").child("Pins").child("Pin").target("Pad") == first.child("Pattern").child("Pads").child("Pad")
         && std::ranges::any_of(report.notices, [](const auto& note) { return note.rule == "unresolved-cached-pin"; }),
         "the XML selector does not bind to a different pad after compaction");
+    require(std::ranges::any_of(imported.notices, [&](const auto& note) {
+        return note.rule == "unavailable-symbol-pin-pad" && note.operation == Operation::import_
+            && note.severity == Severity::warning && note.paths == std::vector{saved.path()};
+    }), "the import warning identifies the reopened unassigned pin");
 }
 
 void cached_classification_output() {
@@ -2526,6 +3974,14 @@ void cached_classification_output() {
     auto missing_type = source.create({"CategoryType", {{"Type", u""}, {"TypeIndex", std::int64_t{0}},
         {"SubType", u""}, {"SubTypeIndex", std::int64_t{-1}}}, {}});
     missing_type.move_to(types, "CategoryType");
+    const auto add_type = [&](std::u16string name, std::int64_t key) {
+        return source.create({"CategoryType", {{"Type", std::move(name)}, {"TypeIndex", key},
+            {"SubType", u""}, {"SubTypeIndex", std::int64_t{-1}}}, {}}).move_to(types, "CategoryType");
+    };
+    add_type(u"Without a key", -1);
+    add_type(u"Straight", 1);
+    add_type(u"Terminal", 8);
+    add_type(u"Network", 8);
 
     for (const auto revision : {54, 58, 60, 62}) {
         const auto verify = [&](const Document& reopened) {
@@ -2539,11 +3995,18 @@ void cached_classification_output() {
                 && symbols.child("Category", 1).text("Name") == u"Named symbol" && reopened_part.integer("Component_CategoryIndex") == 1
                 && category.text("Name") == u"Named footprint" && reopened_pattern.integer("Pattern_CategoryIndex") == 1,
                 "new named classifications allocate separately from declared resources and reserved missing keys");
-            require(type.text("Name") == u"Right angle" && type.integer("Index") == 1 && type.child("Subtype").text("Name") == u"Shielded"
+            require(type.text("Name") == u"Right angle" && type.integer("Index") == 12 && type.child("Subtype").text("Name") == u"Shielded"
+                && type.child("Subtype").integer("Index") == 4
                 && reopened_types.child("CategoryType").integer("TypeIndex") == type.integer("Index")
                 && reopened_types.child("CategoryType", 1).integer("TypeIndex") == 0
                 && reopened_types.child("CategoryType", 1).text("Type").empty(),
                 "nested type keys preserve the named and unavailable selections independently");
+            const auto implicit = reopened_types.child("CategoryType", 2).integer("TypeIndex");
+            const auto terminal = reopened_types.child("CategoryType", 4).integer("TypeIndex");
+            const auto network = reopened_types.child("CategoryType", 5).integer("TypeIndex");
+            require(reopened_types.child("CategoryType", 3).integer("TypeIndex") == 1 && implicit > 1
+                && terminal != 8 && network != 8 && terminal != network,
+                "an earlier unkeyed selection leaves a later explicit key available, and conflicting labels receive distinct keys");
             const auto unavailable = selected.child("Definition", 1).child("Part");
             require(unavailable.integer("Component_CategoryIndex") == 0 && unavailable.text("Component_CategoryName").empty()
                 && reopened_cache.child("Patterns").child("Pattern").integer("Pattern_CategoryIndex") == 0
@@ -2557,6 +4020,177 @@ void cached_classification_output() {
     require(part.integer("Component_CategoryIndex") == 12 && pattern.integer("Pattern_CategoryIndex") == 23
         && cache.child("Categories").child_count("Category") == 1 && cache.child("PatternCategories").child_count("Category") == 1,
         "the destination catalogue leaves current keys and declarations unchanged");
+}
+
+void current_cache_selection_order() {
+    auto library_source = std::string(library);
+    library_source.insert(library_source.find("</Components>"), R"xml(
+      <Component Id="9"><Part PartType="Normal"><Name>Independent symbol</Name>
+        <Pins><Pin X="0" Y="0" PadId="41"><Name>Supply</Name></Pin></Pins>
+        <Pattern Style="P"/>
+      </Part></Component>)xml");
+    auto source = read(change("<Board>", library_source + "<Board>"));
+    auto board = source.root().child("Board");
+    const auto slots = board.child("CacheLib").child("Slots");
+    auto links = board.child("DesignCache_Links");
+    links.child("Link").set("Slot", slots.child("Slot", 1));
+    links.child("Link", 1).set("Slot", slots.child("Slot"));
+
+    ConversionReport report;
+    const auto save = [&](int version) {
+        report.notices.clear();
+        return read(pcb::write_dipxml(source, {.version = version, .diagnostics = {&report}}));
+    };
+    const auto rebuilt_selection = [&] {
+        return std::ranges::any_of(report.notices, [](const auto& n) { return n.rule == "library-cache-selection"; });
+    };
+    const auto first_part = [](const Document& document) {
+        return document.root().child("Board").child("CacheLib").child("Slots").child("Slot").child("Definition").child("Part");
+    };
+    const auto current_xml = pcb::write_dipxml(source, {.version = 62, .diagnostics = {&report}});
+    require(current_xml.find("<Component Id=\"0\">") != current_xml.npos
+        && current_xml.find("<Component Id=\"1\">") != current_xml.npos
+        && current_xml.find("ComponentStyle=") == current_xml.npos,
+        "current PCB cache components have ordered IDs and no style names");
+    const auto current = read(current_xml);
+    const auto part = first_part(current);
+    const auto target = part.child("Pins").child("Pin").target("Pad");
+    require(part.text("Name") == u"Independent symbol" && !rebuilt_selection()
+        && target && target->text("StringNumber") == u"2",
+        "current PCB XML keeps the active order and the original pin target");
+    require(first_part(read(pcb::write_dipxml(current))).text("Name") == u"Independent symbol",
+        "current PCB XML keeps that order on a repeated save");
+    require(first_part(save(54)).text("Name") == u"Primary symbol" && rebuilt_selection(),
+        "older PCB XML keeps the saved slot order");
+    for (const int revision : {54, 58, 60})
+        require(pcb::write_dipxml(source, {.version = revision}).find("ComponentStyle=") == std::string::npos,
+            "older PCB XML also omits cache component style names");
+    require(first_part(source).text("Name") == u"Primary symbol"
+        && links.child("Link").target("Slot") == slots.child("Slot", 1),
+        "the reorder leaves the source slots and selected links intact");
+
+    links.child("Link", 1).set("Slot", slots.child("Slot", 1));
+    require(first_part(save(62)).text("Name") == u"Primary symbol" && rebuilt_selection(),
+        "a repeated slot does not displace another owned definition");
+    links.child("Link", 1).erase();
+    require(first_part(save(62)).text("Name") == u"Primary symbol" && rebuilt_selection(),
+        "an incomplete cache selection keeps every definition and reports regeneration");
+}
+
+void inline_pattern_classifications() {
+    std::string source(library);
+    const std::string_view catalogue = "<Categories><Category Number=\"23\"><Name>Packages</Name></Category></Categories>";
+    source.erase(source.find(catalogue), catalogue.size());
+    const std::string_view category = "<Category Index=\"23\"><Name>Packages</Name></Category>";
+    source.replace(source.find(category), category.size(), R"xml(<Category Index="23"><Name>Packages</Name>
+      <CategoryTypes><CategoryType><Type Index="11">Terminals</Type><SubType Index="5">Wide</SubType></CategoryType>
+        <CategoryType><Type Index="29"/></CategoryType></CategoryTypes></Category>)xml");
+    const auto design = read(change("<Board>", source + "<Board>"));
+    const auto verify = [](const Document& saved) {
+        const auto cache = saved.root().child("Board").child("CacheLib");
+        const auto pattern = cache.child("Slots").child("Slot").child("Definition").child("Pattern");
+        const auto types = pattern.child("Pattern_CategoryTypes");
+        const auto first = types.child("CategoryType"), unresolved = types.child("CategoryType", 1);
+        require(pattern.text("Pattern_CategoryName") == u"Packages" && pattern.integer("Pattern_CategoryIndex") == 23
+            && first.text("Type") == u"Terminals" && first.integer("TypeIndex") == 11
+            && first.text("SubType") == u"Wide" && first.integer("SubTypeIndex") == 5
+            && unresolved.text("Type").empty() && unresolved.integer("TypeIndex") == 29,
+            "current inline choices retain category, type and subtype keys and names, including unresolved keys");
+    };
+    verify(design);
+    const auto latest = pcb::write_dipxml(design, {.version = 62});
+    require(latest.find("<Category Number=\"23\"") == latest.npos
+        && latest.find("<Category Index=\"23\"") != latest.npos
+        && latest.find("<Category Index=\"12\"") != latest.npos,
+        "current DIPXML omits an absent physical catalogue and retains the symbol catalogue");
+    const auto reopened = read(latest);
+    verify(reopened);
+    const auto repeat = pcb::write_dipxml(reopened, {.version = 62});
+    require(repeat.find("<Category Number=\"23\"") == repeat.npos,
+        "a repeated current save keeps the footprint classifications inline");
+    verify(read(repeat));
+
+    const auto earlier = pcb::write_dipxml(design, {.version = 58});
+    require(earlier.find("<Category Number=\"23\"") != earlier.npos,
+        "the older physical catalogue projection remains available");
+    verify(read(earlier));
+
+    const auto classification = [](const Document& doc) {
+        return doc.root().child("Board").child("CacheLib").child("Slots").child("Slot").child("Definition")
+            .child("Pattern").child("Pattern_CategoryTypes").child("CategoryType");
+    };
+    auto editable = classification(reopened);
+    editable.set("SubTypeIndex", std::int64_t{-1});
+    const auto with_allocated_keys = pcb::write_dipxml(reopened, {.version = 62});
+    const auto assigned = classification(read(with_allocated_keys));
+    require(with_allocated_keys.find("<Category Number=\"23\"") != with_allocated_keys.npos
+        && assigned.text("SubType") == u"Wide" && assigned.integer("SubTypeIndex") >= 0,
+        "a named unassigned selection is given a usable subtype key");
+}
+
+void unnamed_footprint_classification_labels() {
+    constexpr std::string_view input = R"xml(<Source Type="DipTrace-PCB" Version="5.3.5.1" Units="mm">
+    <Library Type="DipTrace-ComponentLibrary" Version="5.3.5.1" Units="mm">
+      <Library Type="DipTrace-PatternLibrary" Version="5.3.5.1" Units="mm">
+        <Categories><Category Number="0"><Name>Packages</Name><Types>
+          <Type Number="0"><Name>Connector</Name><SubTypes>
+            <SubType Number="0"><Name>Wide</Name></SubType>
+          </SubTypes></Type>
+        </Types></Category></Categories>
+        <PadStyles><PadStyle Name="Main" Type="Surface"><MainStack Shape="Rectangle" Width="1" Height="1"/></PadStyle></PadStyles>
+        <Patterns>
+          <Pattern PatternStyle="Blank category" Type="Free">
+            <Name>Blank category</Name><DefPad Style="Main"/><Category Index="0"/>
+            <Pads><Pad Id="1" Style="Main" X="0" Y="0"><Number>1</Number></Pad></Pads>
+          </Pattern>
+          <Pattern PatternStyle="Named category" Type="Free">
+            <Name>Named category</Name><DefPad Style="Main"/>
+            <Category Index="0"><Name>Packages</Name><CategoryTypes>
+              <CategoryType><Type Index="0"/><SubType Index="0">Wide</SubType></CategoryType>
+              <CategoryType><Type Index="0">Connector</Type><SubType Index="0"/></CategoryType>
+            </CategoryTypes></Category>
+            <Pads><Pad Id="1" Style="Main" X="0" Y="0"><Number>1</Number></Pad></Pads>
+          </Pattern>
+        </Patterns>
+      </Library>
+      <Components>
+        <Component><Part><Name>First</Name><Pattern Style="Blank category"/></Part></Component>
+        <Component><Part><Name>Second</Name><Pattern Style="Named category"/></Part></Component>
+      </Components>
+    </Library>
+    <Board><Components>
+      <Component Id="1" PatternStyle="Blank category"><RefDes>U1</RefDes></Component>
+      <Component Id="2" PatternStyle="Named category"><RefDes>U2</RefDes></Component>
+    </Components></Board></Source>)xml";
+
+    const auto verify = [](const Document& design) {
+        const auto board = design.root().child("Board");
+        const auto slots = board.child("CacheLib").child("Slots");
+        const auto placed = board.child("Components");
+        const auto check = [](const Record& blank, const Record& named) {
+            require(blank.text("Pattern_CategoryName").empty() && blank.integer("Pattern_CategoryIndex") == 0,
+                "a numeric category alone never supplies a footprint label");
+            require(named.text("Pattern_CategoryName") == u"Packages" && named.integer("Pattern_CategoryIndex") == 0,
+                "an explicit category label survives");
+            const auto children = named.child("Pattern_CategoryTypes");
+            const auto type = children.child("CategoryType"), sub = children.child("CategoryType", 1);
+            require(type.text("Type").empty() && type.integer("TypeIndex") == 0
+                && type.text("SubType") == u"Wide" && type.integer("SubTypeIndex") == 0
+                && sub.text("Type") == u"Connector" && sub.integer("TypeIndex") == 0
+                && sub.text("SubType").empty() && sub.integer("SubTypeIndex") == 0,
+                "a key-only type or subtype stays unnamed while explicit sibling labels survive");
+        };
+        check(slots.child("Slot").child("Definition").child("Pattern"),
+            slots.child("Slot", 1).child("Definition").child("Pattern"));
+        check(placed.child("Component").child("Pattern"), placed.child("Component", 1).child("Pattern"));
+    };
+    const auto source = read(input);
+    verify(source);
+    for (const int profile : {54, 58, 62}) {
+        const auto saved = read(pcb::write_dipxml(source, {.version = profile}));
+        verify(saved);
+        verify(read(pcb::write_dipxml(saved, {.version = profile})));
+    }
 }
 
 void rejects_invalid_input() {
@@ -2591,20 +4225,40 @@ void rejects_invalid_input() {
 
 int main() {
     try {
+        drawing_vertex_elements();
+        board_drawing_default_attributes();
         board_settings();
+        omitted_class_layer_rules();
+        differential_class_routing_fallback();
+        board_outline_selection_presence();
+        empty_board_collections();
+        xml_via_spans();
+        xml_class_clearance_presence();
         layer_references();
+        xml_copper_layer_defaults();
         design_rules();
         board_drawings();
+        board_xml_monospace_style_scope();
         compressed_pour_fills();
         embedded_library();
+        cached_supplier_presence();
+        empty_pad_contours();
+        secondary_footprint_presence();
+        cached_literal_pin_pad_keys();
         cached_conversion_diagnostics();
         library_rejects_invalid_input();
         placed_components();
+        legacy_placement_default_attributes();
         placed_pad_options();
+        implicit_teardrop_defaults();
         static_via_output_with_independent_pad_data();
         static_via_placements();
+        static_via_legacy_pad_style_reuse();
+        ordinary_legacy_pad_inheritance_notice();
+        xml_unset_pad_drills_keep_their_exact_value();
         standalone_object_conversion();
         net_members_and_teardrops();
+        net_link_ids_on_output();
         ordinary_traces();
         differential_routes();
         differential_route_output();
@@ -2616,11 +4270,21 @@ int main() {
         documentation_table_output();
         placement_hierarchy_and_connections();
         board_xml_output();
+        unnamed_main_pad_shape_output();
         explicit_footprint_output();
+        shared_placed_footprints();
+        shared_top_and_bottom_pad_styles();
+        shared_cached_and_placed_footprints();
         placed_footprint_groups();
         named_pad_style_output();
+        placed_field_bound_marking_text();
+        extended_placed_field_bindings();
+        cached_user_field_label_projection();
         cached_symbol_output();
         cached_classification_output();
+        inline_pattern_classifications();
+        unnamed_footprint_classification_labels();
+        current_cache_selection_order();
         rejects_invalid_input();
         return 0;
     } catch (const std::exception& error) {

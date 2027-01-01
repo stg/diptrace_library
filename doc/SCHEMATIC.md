@@ -11,7 +11,8 @@ named below their field. Calculated and forwarded fields are listed separately.
 The main hierarchy is `/Schematic/{Pages,Components,Nets,Buses,Shapes,Tables,
 PageConnectors,Settings,CacheLib}`. A component owns pins, drawings, user fields
 and a footprint. A net owns ordered pin members and wires. The cache owns library
-slots and variants; those own symbol and footprint definitions.
+slots and variants. `CacheLib/ComponentStyles` holds supplemental definitions
+such as XML symbol groups that have no entry in the saved design cache.
 
 Shared lengths use three units per millimetre. Unspecified units and enum
 meanings are left unspecified rather than inferred from field names. Descriptions
@@ -163,6 +164,7 @@ Two opposite corners, retaining their authored order.
 | Slots | [Slots](#slots) | 0..1 |
 | Patterns | [Patterns](#patterns) | 0..1 |
 | PadStyles | [PadStyles](#padstyles) | 0..1 |
+| ComponentStyles | [Slots](#slots) | 0..1 |
 
 ## CachedPart
 
@@ -186,7 +188,6 @@ Two opposite corners, retaining their authored order.
 | Manufacturer | text | no | no | `''` | — | stored |
 | Component_CategoryName | text | yes | no | — | — | stored |
 | Component_CategoryIndex | integer | yes | no | — | — | stored |
-| ModelNote | text | yes | no | — | — | stored |
 | Datasheet | text | no | no | — | — | stored |
 | Name | text | yes | no | `''` | — | stored |
 | RefDes | text | yes | no | `''` | — | stored |
@@ -196,6 +197,7 @@ Two opposite corners, retaining their authored order.
 
 | Calculated or forwarded field | Access |
 | --- | --- |
+| ModelNote | writable view |
 | Number1 | writable view |
 
 | Child | Record type | Count |
@@ -725,8 +727,6 @@ A component name/reference label, including its part suffix choice.
 | UniteByName | boolean | yes | no | — | — | stored |
 | ConnectPinByName | boolean | yes | no | — | — | stored |
 | Locked | boolean | yes | no | — | — | stored |
-| Width | number | yes | no | — | shared length | stored. Unit-independent selections are -1. |
-| Clearance | number | yes | no | — | shared length | stored. Unit-independent selections are -1. |
 | CustomColor | boolean | yes | no | — | — | stored |
 | WireColor | integer | yes | no | — | — | stored |
 | Global | boolean | yes | no | — | — | stored |
@@ -740,6 +740,8 @@ A component name/reference label, including its part suffix choice.
 | --- | --- |
 | Number | read-only |
 | NetClass | read-only |
+| Width | read-only |
+| Clearance | read-only |
 | ActiveLine | read-only |
 | ActivePoint | read-only |
 

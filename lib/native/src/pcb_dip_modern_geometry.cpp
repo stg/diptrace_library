@@ -1,7 +1,9 @@
 #include "pcb_dip_input.hpp"
 #include "pcb_cached_group.hpp"
+#include "pcb_graphic_geometry.hpp"
 #include "pcb_markings.hpp"
 #include "pcb_import_placement.hpp"
+#include <diptrace/detail/numeric.hpp>
 
 #include <diptrace/detail/binary_footprint_input.hpp>
 
@@ -17,7 +19,7 @@ void marking(wire::Reader& input, LibraryImport& rows, std::optional<Node> owner
     const auto x = input.number(), y = input.number(), angle = input.number();
     if (owner) rows.update(type, *owner, {{prefix + "Show", std::int64_t{show}}, {prefix + "Align", std::int64_t{align}},
         {prefix + "Horz", std::int64_t{horizontal}}, {prefix + "Vert", std::int64_t{vertical}},
-        {prefix + "X", x}, {prefix + "Y", y}, {prefix + "Angle", angle}});
+        {prefix + "X", x}, {prefix + "Y", y}, {prefix + "Angle", restore_stored_degree_angle(angle)}});
 }
 
 struct LocalGroupChoice {
@@ -117,7 +119,7 @@ void DipInput::pad_shape_extensions(std::optional<Node> pad, std::string_view ty
     const auto percent = input_.number(), edge = input_.number(), gap = input_.number(), side = input_.number();
     if (pad) rows_.update(type, *pad, {{"PadMask_Percent", percent}, {"PadMask_EdgeGap", edge},
         {"PadMask_SegmentGap", gap}, {"PadMask_SegmentSide", side}});
-    read_binary_paste_segments(input_, rows_, pad);
+    read_binary_paste_segments(input_, rows_, pad, false);
 }
 
 void DipInput::default_pad_extensions(std::optional<Node> pattern, std::string_view type) {
@@ -130,7 +132,7 @@ void DipInput::default_pad_extensions(std::optional<Node> pattern, std::string_v
     if (pattern) rows_.update(type, *pattern, {{"TopMask_State", top_mask}, {"BotMask_State", bottom_mask},
         {"TopPaste_State", top_paste}, {"BotPaste_State", bottom_paste}, {"CustomSwell_New", swell}, {"CustomShrink_New", shrink},
         {"PadMask_Percent", percent}, {"PadMask_EdgeGap", edge}, {"PadMask_SegmentGap", gap}, {"PadMask_SegmentSide", side}});
-    read_binary_paste_segments(input_, rows_, pattern);
+    read_binary_paste_segments(input_, rows_, pattern, false);
 }
 
 void DipInput::drawing_text_extensions(std::optional<Node> drawing, std::string_view type) {
@@ -140,9 +142,13 @@ void DipInput::drawing_text_extensions(std::optional<Node> drawing, std::string_
     if (drawing) rows_.update(type, *drawing, {{"TextAngle", angle}, {"TextHorz", horizontal}, {"TextVert", vertical},
         {"TextAlign", align}, {"LineSpacing", spacing}});
     const auto lines = drawing ? rows_.child(*drawing, "TextLine") : std::nullopt;
-    for (auto count = input_.count("drawing text lines"); count; --count) {
+    const auto count = input_.count("drawing text lines");
+    const bool possible_padding = count == 1 && drawing && type == "PcbBoardDrawing"
+        && pcb_board_geometric_drawing(rows_.integer(type, *drawing, "Type"));
+    for (auto remaining = count; remaining; --remaining) {
         auto line = text();
-        if (lines) (void)rows_.append("TextLine", *lines, "pt", {{"Text", std::move(line)}});
+        if (possible_padding && line.empty()) ++empty_geometric_lines_;
+        else if (lines) (void)rows_.append("TextLine", *lines, "pt", {{"Text", std::move(line)}});
     }
 }
 
@@ -165,7 +171,10 @@ void DipInput::model_extensions(std::optional<Node> pattern) {
 }
 
 void DipInput::placed_geometry(const DipPlacement& slot) {
-    if (version_ < 47) return;
+    if (version_ < 47) {
+        if (slot.component) rows_.update("PcbComponent", *slot.component, {{"ShowFiducial", std::int64_t{0}}});
+        return;
+    }
     const auto width = input_.number(), height = input_.number(), angle = input_.number();
     const auto cross = input_.boolean(), circle = input_.boolean();
     const auto origin = integer(), courtyard = integer(), fiducial = integer();
@@ -178,7 +187,7 @@ void DipInput::placed_geometry(const DipPlacement& slot) {
             {"OriginCircle", circle}, {"OriginCommon", origin == 2 ? 1 : origin}, {"OriginCourtyard", courtyard},
             {"Name_Description", std::move(description)}, {"Name_Unique", std::move(unique)}, {"RecoveryCode", std::move(recovery)},
             {"RecoveryCode_Generator", generator}, {"RecoveryCode_Model", model}});
-        rows_.update("PcbComponent", *slot.component, {{"Angle", angle}, {"ShowFiducial", fiducial},
+        rows_.update("PcbComponent", *slot.component, {{"Angle", restore_stored_degree_angle(angle)}, {"ShowFiducial", fiducial},
             {"CustomMarkingFont", custom_font}, {"MarkingFontSize", font_size}, {"MarkingFontAll", same_font}});
     }
     for (const auto label : pcb_marking_labels) for (const auto side : pcb_marking_sides)
@@ -300,7 +309,10 @@ void DipInput::cached_geometry(std::span<const DipCachedDefinition> definitions,
 
 void DipInput::display_extensions(const DipPreamble& head, const DipSettings& settings, const DipPairRouting& routes,
                                   const Diagnostics& diagnostics) {
-    if (version_ < 47) return;
+    if (version_ < 47) {
+        rows_.update("PcbSettings", settings.display, {{"ShowCompFiducials", true}});
+        return;
+    }
     const auto panel = rows_.append("PcbLayerPanel", settings.display, "LayerPanel");
     for (const auto name : {"TopAssy", "TopMask", "TopPaste", "BotAssy", "BotMask", "BotPaste", "Board",
             "TopTerminals", "BotTerminals", "TopCourtyard", "BotCourtyard", "TopOutline", "BotOutline", "TopDimensions", "BotDimensions"})

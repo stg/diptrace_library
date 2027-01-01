@@ -26,6 +26,8 @@ private:
     std::vector<SchematicUserFieldRow> user_fields_;
     std::u16string project_dir_;
     std::size_t page_count_ = 0, class_count_ = 0;
+    double grid_numerator_ = 0.;
+    std::int64_t grid_divisor_ = 1;
 
     struct SymbolDrawing {
         Record source;

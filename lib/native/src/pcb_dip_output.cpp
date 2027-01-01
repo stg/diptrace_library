@@ -1,5 +1,7 @@
 #include "pcb_dip_encoder.hpp"
 #include "pcb_dip_wire.hpp"
+#include "pcb_routing_priority.hpp"
+#include "pcb_static_via.hpp"
 
 #include <diptrace/detail/binary_header.hpp>
 #include <diptrace/detail/library_output.hpp>
@@ -99,6 +101,14 @@ std::vector<Record> PcbOutputOrder::layer_rows(const Record& owner, std::string_
     return ordered;
 }
 
+std::vector<Record> PcbOutputOrder::class_layer_rows(const Record& net_class) const {
+    const auto uniform = optional_boolean(net_class, "AllLayers", false);
+    auto rows = layer_rows(net_class, "LayProperties", "LayProperty", uniform);
+    // DIP requires a rule row even where every value is inherited.
+    if (rows.empty()) rows.resize(uniform ? 1 : layers_.size());
+    return rows;
+}
+
 DipEncoder::DipEncoder(const Document& document, const pcb::DipOutputContext& options, std::ostream* stream)
     : version_(output_version(options.version)), root_(output_root(document)), board_(root_.child("Board")), order_(board_),
       options_(options), project_dir_(options.project_dir ? *options.project_dir :
@@ -165,7 +175,7 @@ void DipEncoder::integral_number(const Record& row, std::string_view field) {
 
 void DipEncoder::prefix() {
     write_binary_header(out_, Format::dip, version_);
-    out_.number(optional_number(root_, "Scale", 100.) / 100.);
+    out_.number(binary_viewport_factor(optional_number(root_, "Scale", 100.)));
     for (const auto field : {"Xpos", "Ypos"}) rounded_integer(optional_number(root_, field, 0.));
     texts(board_, {"RelSchem"});
     outline();
@@ -253,7 +263,18 @@ void DipEncoder::hierarchy() {
 
 void DipEncoder::routing_rules() {
     const auto vias = pcb_children(board_, "ViaStyles", "ViaStyle");
-    count(vias.size());
+    count(std::max<std::size_t>(1, vias.size()));
+    if (vias.empty()) {
+        // A saved board needs a style table even when no object uses one.
+        out_.text(default_pcb_via_style_name);
+        out_.boolean(true);
+        out_.number(0.);
+        out_.number(0.);
+        integer(0);
+        integer(static_cast<std::int64_t>(order_.layers().size()) - 1);
+        notices_.add("pcb-default-via-style", "DIP initializes an empty through-via style when the board supplies none.",
+            board_, "Existing pad and trace selections are retained.", Severity::info);
+    }
     for (const auto& via : vias) {
         texts(via, {"Name"});
         flags(via, {"Through"});
@@ -265,12 +286,14 @@ void DipEncoder::routing_rules() {
         texts(net_class, {"Name"});
         integers(net_class, {"Type"});
         flags(net_class, {"AllLayers", "CheckLength", "AllVias", "PerformDRC"});
-        const auto properties = order_.layer_rows(net_class, "LayProperties", "LayProperty",
-                                                   optional_boolean(net_class, "AllLayers", false));
+        const auto properties = order_.class_layer_rows(net_class);
+        if (!properties.empty() && !properties.front().valid())
+            notices_.add("net-class-inherited-layer-rules", "DIP writes inherited layer rules for this net class.",
+                net_class, "The source uses inherited rules.", Severity::info);
         count(properties.size());
         for (const auto& row : properties) {
             numbers(row, {"Width", "MinWidth", "MaxWidth", "Clearance", "DifClearance"}, -1.);
-            const auto details = row.child_count("ClearanceDetails") ? row.child("ClearanceDetails") : Record{};
+            const auto details = row.valid() && row.child_count("ClearanceDetails") ? row.child("ClearanceDetails") : Record{};
             for (const auto& columns : class_clearance_columns)
                 for (const auto field : columns)
                     out_.number(!field.empty() && details.valid() ? optional_number(details, field, -1.) : -1.);
@@ -287,7 +310,8 @@ void DipEncoder::routing_rules() {
             count(via->ordinal());
         }
         flags(net_class, {"RoutePriority", "RouteMaxVias", "RouteMaxIncorrectWay", "RouteAllLayers"});
-        integers(net_class, {"PriorityValue", "MaxViasValue"});
+        integer(projected_pcb_routing_priority(net_class, version_ >= dip_minimum_priority_revision, notices_));
+        integers(net_class, {"MaxViasValue"});
         numbers(net_class, {"MaxIncorrectWayValue", "MaxUncoupledLength", "Tolerance"});
         const auto route_layers = order_.layer_rows(net_class, "RouteLayers", "Item");
         count(route_layers.size());

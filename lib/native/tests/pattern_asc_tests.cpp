@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <fstream>
 #include <iostream>
 #include <iterator>
@@ -101,6 +102,69 @@ void half_turn_pad_keeps_its_local_outline() {
     check(pattern::write_asc(reopened) == ascii);
 }
 
+void saved_pad_geometry_is_used_on_the_first_export() {
+    for (const double angle : {std::numbers::pi / 2, .273444}) {
+        auto library = pattern::new_library();
+        const auto patterns = library.root().child("Library").child("Patterns");
+        auto footprint = add(library, patterns, "Pattern", pattern::new_pattern(u"Two unequal pad rotations"));
+        footprint.set("OriginX", .85);
+        auto left = add(library, footprint.child("Pads"), "Pad", pattern::new_pad(u"1", u"", -1.6, 0));
+        auto right = add(library, footprint.child("Pads"), "Pad", pattern::new_pad(u"2", u"", 2.4, 0));
+        for (auto* pad : {&left, &right})
+            pad->update({{"PadShape_New", std::int64_t{2}}, {"PadWidth_New", .6}, {"PadHeight_New", 2.4},
+                         {"Standard", false}, {"SurfacePad", true}});
+        left.set("PadAngle", angle);
+
+        const auto first = pattern::write_asc(library);
+        const auto reopened = pattern::read_asc(first);
+        check(pattern::write_asc(reopened) == first);
+        const auto restored = reopened.root().child("Library").child("Patterns").child("Pattern");
+        const auto pads = restored.child("Pads").children("Pad");
+        const auto origin = restored.number("OriginX");
+        check(std::abs(pads[0].number("X") - origin - (-2.45)) < 1e-14);
+        check(std::abs(pads[1].number("X") - origin - 1.55) < 1e-14);
+        check(pads[0].number("PadAngle") == detail::round_four_decimals(angle));
+    }
+
+    auto library = pattern::new_library();
+    const auto patterns = library.root().child("Library").child("Patterns");
+    const auto footprint = add(library, patterns, "Pattern", pattern::new_pattern(u"Half-grid assembly offset"));
+    (void)add(library, footprint.child("Pads"), "Pad", pattern::new_pad(u"1", u"", .1001, 0));
+    footprint.child("Model3D").set("IPC_XOff", .00005);
+    const auto first = pattern::write_asc(library);
+    const auto reopened = pattern::read_asc(first);
+    const auto restored = reopened.root().child("Library").child("Patterns").child("Pattern");
+    check(restored.child("Model3D").number("IPC_XOff") == restored.number("OriginX"));
+    check(pattern::write_asc(reopened) == first);
+}
+
+void rounded_pad_compatibility_uses_exact_right_angles() {
+    auto library = pattern::new_library();
+    const auto patterns = library.root().child("Library").child("Patterns");
+    const auto footprint = add(library, patterns, "Pattern", pattern::new_pattern(u"Rounded rectangle"));
+    auto pad = add(library, footprint.child("Pads"), "Pad", pattern::new_pad(u"1"));
+    pad.update({{"PadShape_New", std::int64_t{2}}, {"PadWidth_New", 24.57}, {"PadHeight_New", 32.13},
+                {"PadCorner", 3.0525}, {"PadAngle", 3 * std::numbers::pi / 2}, {"Standard", false}, {"SurfacePad", true}});
+
+    const auto ascii = pattern::write_asc(library);
+    check(ascii.find(u"(PadAngle 4.7124)") != std::u16string::npos);
+    check(ascii.find(u"(Width 32.13)") != std::u16string::npos);
+    check(ascii.find(u"(Height 24.57)") != std::u16string::npos);
+    check(ascii.find(u"(PadWidth 24.57)") != std::u16string::npos);
+    check(ascii.find(u"(PadHeight 32.13)") != std::u16string::npos);
+    check(ascii.find(u"(pt 11.535 16.065)") != std::u16string::npos);
+    const auto reopened = pattern::read_asc(ascii);
+    check(reopened.root().child("Library").child("Patterns").child("Pattern")
+          .child("Pads").child("Pad").number("PadAngle") == 4.7124);
+    check(pattern::write_asc(reopened) == ascii);
+
+    pad.set("PadAngle", 4.7125);
+    const auto angled = pattern::write_asc(library);
+    check(angled.find(u"(PadAngle 4.7125)") != std::u16string::npos);
+    check(angled.find(u"(PadWidth 24.57)") == std::u16string::npos);
+    check(pattern::write_asc(pattern::read_asc(angled)) == angled);
+}
+
 void verify() {
     const auto bytes = std::vector<std::uint8_t>{0x80, 0x81, 0x9f, 'A'};
     check(wire::encode_windows_1252(wire::decode_windows_1252(bytes), false) == bytes);
@@ -120,12 +184,14 @@ void verify() {
     const auto rotated = detail::asc_pad_contour(2, 4, 2, 0, {}, std::numbers::pi / 2);
     check(rotated.width == 2 && rotated.height == 4);
     half_turn_pad_keeps_its_local_outline();
+    saved_pad_geometry_is_used_on_the_first_export();
+    rounded_pad_compatibility_uses_exact_right_angles();
     auto document = control(); const auto before = stable(pattern::write_lib(document));
     ConversionReport report; pattern::AscOutputContext context; context.diagnostics.report = &report;
     const auto output = pattern::write_asc(document, context);
     check(output.find(u"(Source \"DipTrace-ComLibrary\" 24)") != std::u16string::npos);
     check(output.find(u"Native O") != std::u16string::npos && output.find(u"Line !O!!next") != std::u16string::npos);
-    check(output.find(u"(PadPoints_New") != std::u16string::npos && output.find(u"(CategoryTypeType") != std::u16string::npos);
+    check(output.find(u"(PadPoints_New") == std::u16string::npos && output.find(u"(CategoryTypeType") != std::u16string::npos);
     check(output.find(u"(ShapePoints 0\n") != std::u16string::npos);
     check(output.find(u"(Category \"Empty category\" 81 0\n") != std::u16string::npos);
     check(output.find(u"(Type \"Empty type\" 201 0\n") != std::u16string::npos);
@@ -175,6 +241,72 @@ void verify() {
     check(pattern::asc_write_versions().size() == 1 && pattern::asc_write_versions()[0] == 24 && pattern::asc_application_versions().size() == 4);
     check(pattern::asc_read_versions().size() == 1 && pattern::asc_read_versions()[0] == 24);
 }
+void unavailable_hole_group() {
+    auto document = pattern::new_library();
+    auto footprint = add(document, document.root().child("Library").child("Patterns"), "Pattern",
+                         pattern::new_pattern(u"Group selector"));
+    auto hole = add(document, footprint.child("Holes"), "Hole", {"LibraryHole",
+        {{"Enabled", false}, {"Locked", false}, {"X", 12.}, {"Y", -3.}, {"Diam", 0.}, {"HoleDiam", 0.}}, {}});
+    const UnresolvedReference group_zero{{{"Index", std::int64_t{0}}}};
+    hole.set("Group", group_zero);
+    ConversionReport report;
+    pattern::AscOutputContext ascii;
+    pattern::LibOutputContext binary;
+    ascii.diagnostics.report = binary.diagnostics.report = &report;
+    const auto verify_group = [&](const Document& saved, const Value& expected, Severity severity) {
+        const auto reopened = saved.root().child("Library").child("Patterns").child("Pattern").child("Holes").child("Hole");
+        check(!reopened.boolean("Enabled") && reopened.number("X") == 12. && reopened.number("Y") == -3.);
+        check(reopened.get("Group") == expected);
+        check(std::any_of(report.notices.begin(), report.notices.end(), [&](const auto& notice) {
+            return notice.rule == "unresolved-local-reference" && notice.severity == severity;
+        }));
+        report.clear();
+    };
+    verify_group(pattern::read_asc(pattern::write_asc(document, ascii)), group_zero, Severity::info);
+    for (const auto version : pattern::lib_write_versions()) {
+        binary.version = version;
+        verify_group(pattern::read_lib(pattern::write_lib(document, binary)), group_zero, Severity::info);
+    }
+
+    (void)add(document, footprint.child("Pattern_Groups"), "pt", pattern::new_group());
+    verify_group(pattern::read_asc(pattern::write_asc(document, ascii)), Null{}, Severity::warning);
+    verify_group(pattern::read_lib(pattern::write_lib(document, binary)), Null{}, Severity::warning);
+    hole.set("Group", UnresolvedReference{{{"Index", std::int64_t{1'000'001}}}});
+    verify_group(pattern::read_lib(pattern::write_lib(document, binary)), Null{}, Severity::warning);
+}
+void explicit_pattern_group_position() {
+    auto document = pattern::new_library();
+    auto footprint = add(document, document.root().child("Library").child("Patterns"), "Pattern",
+                         pattern::new_pattern(u"Positioned group"));
+    footprint.update({{"OriginX", 2.}, {"OriginY", 4.}});
+    auto group = add(document, footprint.child("Pattern_Groups"), "pt", pattern::new_group());
+    group.set("Position", Tuple{17., -8.});
+    for (const auto x : {-12., 8.}) {
+        auto hole = add(document, footprint.child("Holes"), "Hole", {"LibraryHole",
+            {{"Enabled", true}, {"Locked", false}, {"X", x}, {"Y", 2.}, {"Diam", 3.}, {"HoleDiam", 1.}}, {}});
+        hole.set("Group", group);
+    }
+
+    const auto verify_position = [&](const Document& saved) {
+        const auto pattern = saved.root().child("Library").child("Patterns").child("Pattern");
+        const auto positioned_group = pattern.child("Pattern_Groups").child("pt");
+        check(positioned_group.has("Position"));
+        check(std::abs(positioned_group.number("X") - pattern.number("OriginX") - 15.) < .0001);
+        check(std::abs(positioned_group.number("Y") - pattern.number("OriginY") + 12.) < .0001);
+        for (const auto& hole : pattern.child("Holes").children("Hole")) check(hole.target("Group") == positioned_group);
+    };
+    const auto ascii = pattern::read_asc(pattern::write_asc(document));
+    verify_position(ascii);
+    const auto xml = pattern::read_libxml(pattern::write_libxml(ascii));
+    verify_position(xml);
+    for (const auto version : pattern::lib_write_versions()) {
+        pattern::LibOutputContext binary;
+        binary.version = version;
+        const auto native = pattern::read_lib(pattern::write_lib(xml, binary));
+        verify_position(native);
+        verify_position(pattern::read_asc(pattern::write_asc(native)));
+    }
+}
 void write(const char* path, std::span<const std::uint8_t> bytes) {
     std::ofstream file(path, std::ios::binary); file.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
     if (!file) throw std::runtime_error("could not write controlled output");
@@ -201,6 +333,7 @@ int main(int argc, char** argv) {
             return 0;
         }
         if (argc != 1) throw std::invalid_argument("unknown ASC test option");
-        verify(); std::cout << checks << " pattern ASC checks passed\n"; return 0;
+        verify(); unavailable_hole_group(); explicit_pattern_group_position();
+        std::cout << checks << " pattern ASC checks passed\n"; return 0;
     } catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
 }

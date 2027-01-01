@@ -34,7 +34,7 @@ double projected(double (*quantize)(double), double value) {
     return quantize ? quantize(value) : value;
 }
 
-std::u16string common_family(const Record& design) {
+std::optional<std::u16string> common_family(const Record& design) {
     std::optional<std::u16string> family;
     for (const auto& part : schematic_children(design, "Components", "Part")) {
         if (!part.boolean("Enabled")) continue;
@@ -45,7 +45,7 @@ std::u16string common_family(const Record& design) {
             if (!family) family = std::move(name);
         }
     }
-    return family.value_or(std::u16string{});
+    return family;
 }
 
 struct Anchor {
@@ -117,9 +117,12 @@ struct Request {
 
 } // namespace
 
-std::u16string schematic_marking_family(const Record& design) {
+std::optional<std::u16string> schematic_marking_family(const Record& design) {
     const auto settings = design.child("Settings");
-    return settings.has("MarkingFontName") ? settings.text("MarkingFontName") : common_family(design);
+    if (settings.has("MarkingFontName")) return settings.text("MarkingFontName");
+    auto family = common_family(design);
+    if (family && family->empty() && design.boolean("PartFontVector")) return std::nullopt;
+    return family;
 }
 
 SchematicMarkingLayout::SchematicMarkingLayout(const Record& design, const schematic::MarkingStyle& style,
@@ -129,7 +132,7 @@ SchematicMarkingLayout::SchematicMarkingLayout(const Record& design, const schem
     const auto settings = design.child("Settings");
     if (!explicit_family_) {
         explicit_family_ = settings.has("MarkingFontName");
-        style_.font_name = schematic_marking_family(design);
+        style_.font_name = schematic_marking_family(design).value_or(std::u16string{});
         // The ASC writer applies a nonempty resolved family to generated rows.
         override_family_ = !style_.font_name.empty();
     }

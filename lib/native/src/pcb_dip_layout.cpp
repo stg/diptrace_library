@@ -1,5 +1,6 @@
 #include "pcb_dip_input.hpp"
 #include "binary_grid_input.hpp"
+#include "pcb_graphic_geometry.hpp"
 #include "pcb_import.hpp"
 
 #include <diptrace/detail/binary_footprint_input.hpp>
@@ -147,10 +148,12 @@ std::vector<DipBoardDrawingSlot> DipInput::board_drawings(const DipPreamble& hea
         std::optional<Node> drawing;
         if (enabled && !degenerate_fill(type, points)) {
             if (!used_keys.insert(key).second) throw wire::ReadError(input_.position(), "ambiguous saved PCB drawing key");
+            const auto filled = pcb_board_filled_drawing(type);
+            if (filled && width != -1.) ++inactive_drawing_strokes_;
             drawing = rows_.append("PcbBoardDrawing", drawings, "Shape",
                 {{"Enabled", true}, {"Selected", selected}, {"AllLayers", all_layers}, {"Layer", layer},
                  {"Type", type}, {"FontSize", font_size}, {"Color", pen}, {"BrushColor", brush}, {"FontColor", font_color},
-                 {"PenWidth", width}, {"FontName", std::move(font)}, {"Locked", locked}, {"VectorFont", vector},
+                 {"PenWidth", filled ? -1. : width}, {"FontName", std::move(font)}, {"Locked", locked}, {"VectorFont", vector},
                  {"FontWidth", font_width}, {"FontScale", scale}, {"PanelExclude", panel_exclude}});
             if (const auto net = net_keys.find(net_key); net_key >= 0 && net != net_keys.end())
                 rows_.resolve(*drawing, "Net", net->second);
@@ -177,7 +180,10 @@ std::vector<DipBoardDrawingSlot> DipInput::board_drawings(const DipPreamble& hea
             for (const auto& point : points)
                 (void)rows_.append("Point", vertices, "pt", {{"X", point.x}, {"Y", point.y}});
             const auto lines = rows_.append("TextLines", *drawing, "TextLine");
-            if (version_ < 47) (void)rows_.append("TextLine", lines, "pt", {{"Text", std::move(line)}});
+            if (version_ < 47) {
+                if (line.empty() && pcb_board_geometric_drawing(type)) ++empty_geometric_lines_;
+                else (void)rows_.append("TextLine", lines, "pt", {{"Text", std::move(line)}});
+            }
         }
         slots.push_back({drawing, key, group});
     }

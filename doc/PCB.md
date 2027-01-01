@@ -1885,6 +1885,8 @@ Component user text/link and its label display and placement.
 
 ## PcbNet
 
+Width and Clearance are read-only views of positive assigned-class rules on the top copper layer, with independent fallbacks to the board defaults. Edit the class rules or assign a different class.
+
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
 | Name | text | yes | no | `''` | — | stored |
@@ -1900,8 +1902,6 @@ Component user text/link and its label display and placement.
 | TraceColor | integer | no | no | `0` | — | stored |
 | ActiveLine | integer | no | no | `-1` | — | stored |
 | ActivePoint | integer | no | no | `-1` | — | stored |
-| Width | number | no | no | `-1` | shared length | stored. Unit-independent selections are -1. |
-| Clearance | number | no | no | `-1` | shared length | stored. Unit-independent selections are -1. |
 | MeanderGap | number | no | no | `-1` | shared length | stored. Unit-independent selections are -1. |
 | Class | reference | yes | yes | — | — | relationship to `PcbNetClass` |
 
@@ -1909,6 +1909,8 @@ Component user text/link and its label display and placement.
 | --- | --- |
 | Number | read-only |
 | NetClass | read-only |
+| Width | read-only |
+| Clearance | read-only |
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -2399,7 +2401,6 @@ Component user text/link and its label display and placement.
 | FontScale | number | yes | no | — | ratio | stored |
 | FontWidth | number | yes | no | — | shared length | stored. Units apply only to nonnegative values. |
 | FontMono | boolean | no | no | `False` | — | stored |
-| TextShow | integer | yes | no | — | — | stored |
 | Width | number | yes | no | — | shared length | stored. Units apply only to nonnegative values. |
 | TextAngle | number | yes | no | — | radians | stored |
 | TextHorz | integer | yes | no | — | — | stored |
@@ -2411,11 +2412,13 @@ Component user text/link and its label display and placement.
 | MarkingGenerated | boolean | no | no | `False` | — | stored |
 | ShieldGroup | integer | no | no | `-1` | — | stored |
 | Pad | reference | yes | yes | — | — | relationship to `PcbPad` |
+| UserField | integer or reference | yes | no | — | — | relationship to `PcbUserField` |
 
 | Calculated or forwarded field | Access |
 | --- | --- |
 | Index | read-only |
 | PadId | read-only |
+| TextShow | writable view |
 
 | Child | Record type | Count |
 | --- | --- | --- |
@@ -3206,7 +3209,7 @@ Available calculated classification. Absence means unavailable, including when f
 
 | Field | Type | Required | Nullable | Default | Unit | Access / meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| Text | text | yes | no | `''` | — | stored. Literal text, or calculated content while bound to a component field. |
+| Text | text | no | yes | `''` | — | stored. Literal text, or calculated content while bound to a component field. |
 
 ## TextLines
 

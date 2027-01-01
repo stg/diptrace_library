@@ -127,7 +127,7 @@ std::uint32_t Reader::count(std::string_view label) {
 }
 
 std::int32_t number_ticks(double value) {
-    if (!std::isfinite(value) || value < -100'000. || value > 100'000.)
+    if (!std::isfinite(value) || value < -detail::binary_number_limit || value > detail::binary_number_limit)
         throw std::invalid_argument("binary number must be finite and in -100000..100000");
     return static_cast<std::int32_t>(detail::four_decimal_units(value));
 }

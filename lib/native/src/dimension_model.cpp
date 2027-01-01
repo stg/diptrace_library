@@ -85,7 +85,8 @@ void validate_side(const ValidationView& view, const Record& source, const Side&
     const auto pattern = owner(view, source);
     if (!pattern || !in(view, source, *pattern, "Dimensions"))
         throw ReferenceError("dimension attachment requires a local footprint");
-    if (!view.boolean(source, "Enabled") && (std::holds_alternative<Record>(value) || container))
+    if (source.type() != "LibraryDimension" && !view.boolean(source, "Enabled") &&
+            (std::holds_alternative<Record>(value) || container))
         throw ReferenceError("disabled dimension cannot have a live attachment");
     if (const auto* target = std::get_if<Record>(&value)) {
         const auto selected = path(view, *target, *pattern);

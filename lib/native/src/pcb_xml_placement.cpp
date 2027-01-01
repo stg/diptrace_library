@@ -60,11 +60,11 @@ bool PcbXmlInput::placement_record(Frame& row, const Frame& parent) {
             {"X", x}, {"Y", y}, {"Angle", f.number("Angle", 0.)}, {"HiddenId", f.integer("UpdateId", -1)},
             {"BottomSide", side_number == 1}, {"Flipped", f.boolean("Flip", false)}, {"HorizontalFlip", f.boolean("HorzFlip", false)},
             {"Selected", f.boolean("Selected", false)}, {"Locked", f.boolean("Locked", false)}, {"PanelExclude", f.boolean("PanelExclude", false)},
-            {"CustomMarkingFont", f.boolean("CustomMarkingFont", false)}, {"MarkingFontAll", f.boolean("MarkingFontAll", false)},
             {"MarkingFontSize", f.number("MarkingFontSizeFloat", legacy_size)}, {"GsType", align ? align->choice(alignment) : (current_xml_fields_ ? 1 : 0)},
             {"ShowFiducial", fiducial ? fiducial->choice(show) : 0}, {"ShieldGroup", f.integer("ShieldGroup", -1)},
             {"PlacementClearance", clearance ? units_.to_shared(clearance->number()) : -1.}});
         fields(row, row.node, component_type, Measure::text, {"Value", "Manufacturer", "Datasheet"});
+        fields(row, row.node, component_type, Measure::boolean, {"CustomMarkingFont", "MarkingFontAll"});
         break;
     }
     case Tag::component_path: {
@@ -163,18 +163,21 @@ bool PcbXmlInput::finish_static_via(PlacementInput& placement, Node pattern, std
     const auto show = rows_.integer(component_type, placement.node, "ShowFiducial");
     const auto bounds = footprint_bounds(rows_, body, kind, show == 1 || (show == 0 && common_fiducials));
     size_pattern(rows_, pattern, bounds);
-    if (bounds) rebase_placement(rows_, placement.node, pattern, body, bounds->center(), kind != 15 && kind != static_via_type);
+    if (bounds) rebase_placement(rows_, placement.node, pattern, body, bounds->center(),
+        kind != 15 && kind != static_via_type, rows_.boolean("Board", board(), "CompRotate"));
     return false;
 }
 
 void PcbXmlInput::finish_placements(std::span<const Node> layers) {
     if (placements_.empty()) return;
     auto& assembly = rows_.assembler();
+    auto placed_drawing = assembly.copy_type("LibraryPatternDrawing", drawing_type, {{"Group", std::int64_t{-1}}});
+    placed_drawing.fields.emplace_back(rows_.field("LibraryPatternDrawing", "TextShow"), rows_.field(drawing_type, "UserField"));
     const std::array types{
         assembly.copy_type("Pattern", pattern_type, {}, {"Pattern_Groups", "UserFields", "InternalConnections"}),
         assembly.copy_type("LibraryPads", "PcbPads"), assembly.copy_type("LibraryPad", pad_type, {{"Group", std::int64_t{-1}}}),
         assembly.copy_type("LibraryPatternDrawings", "PcbPatternDrawings"),
-        assembly.copy_type("LibraryPatternDrawing", drawing_type, {{"Group", std::int64_t{-1}}}),
+        std::move(placed_drawing),
         assembly.copy_type("LibraryHoles", "PcbHoles"), assembly.copy_type("LibraryHole", "Hole", {{"Group", std::int64_t{-1}}}),
         assembly.copy_type("LibraryDimensions", "PcbPatternDimensions"),
         assembly.copy_type("LibraryDimension", dimension_type, {{"Group", std::int64_t{-1}}}),
@@ -269,7 +272,8 @@ void PcbXmlInput::finish_placements(std::span<const Node> layers) {
         if (include_fiducials != (template_type == 20 || common_fiducials)) {
             const auto final_bounds = footprint_bounds(rows_, body, kind, include_fiducials);
             size_pattern(rows_, pattern, final_bounds);
-            if (final_bounds) rebase_placement(rows_, node, pattern, body, final_bounds->center(), kind != 15 && kind != static_via_type);
+            if (final_bounds) rebase_placement(rows_, node, pattern, body, final_bounds->center(),
+                kind != 15 && kind != static_via_type, rows_.boolean("Board", board(), "CompRotate"));
         }
         if (kind == 15 || declared == 15)
             initialized_origins += initialize_pcb_standalone_origin(rows_, pattern);

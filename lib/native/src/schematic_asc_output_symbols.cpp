@@ -1,6 +1,8 @@
 #include "schematic_asc_encoder.hpp"
 #include "schematic_angles.hpp"
 
+#include <diptrace/detail/numeric.hpp>
+
 #include <algorithm>
 #include <numbers>
 
@@ -66,6 +68,8 @@ void SchematicAscEncoder::placed_suppliers(const Record& part) {
 void SchematicAscEncoder::placed_pins(const Record& part, const SchematicKeyPlan& keys) {
     out.begin("Pins");
     const auto pins = records_.children(part, "Pins", "Pin");
+    const bool assigns_pads = part.boolean("Enabled") && part.integer("PartType") == 0;
+    std::optional<std::size_t> pad_count;
     for (std::size_t index = 0; index != pins.size(); ++index) {
         const auto& pin = pins[index];
         if (optional_boolean(pin, "NameFontMono", false))
@@ -75,7 +79,13 @@ void SchematicAscEncoder::placed_pins(const Record& part, const SchematicKeyPlan
         count(index);
         real(pin.number("X")); real(pin.number("Y"));
         fields(pin, {"Enabled", "Type", "Orientation"});
-        value("Number", output_pin_number(pin, keys), pin);
+        bool unbound_pad;
+        auto number = output_pin_number(pin, keys, &unbound_pad);
+        if (unbound_pad && number > 0 && assigns_pads && pin.boolean("Enabled")) {
+            if (!pad_count) pad_count = records_.children(records_.footprint(part), "Pads", "Pad").size();
+            number = output_unavailable_pad_number(pin, number, *pad_count, notices);
+        }
+        value("Number", number, pin);
         auto net = pin.get("Net");
         if (const auto* owner = std::get_if<Record>(&net); owner && records_.omits(*owner)) net = Null{};
         value("NetNumber", output_key(keys.nets, net), pin);
@@ -171,7 +181,10 @@ void SchematicAscEncoder::placed_drawing(std::size_t index, const Record& part, 
 void SchematicAscEncoder::placed_drawings(const Record& part, const SchematicMarkingLayout& layout) {
     out.begin("Shapes");
     const auto shapes = schematic_children(part, "Shapes", "Shape");
-    const auto plan = layout.project(part, shapes);
+    // Generate the caption from the dimensions and marking settings this
+    // ASC file will store, so reopening does not move it after rounding.
+    const SchematicMarkingPrecision precision{round_four_decimals, round_four_decimals, false};
+    const auto plan = layout.project(part, shapes, precision);
     auto caption = plan.captions.begin();
     std::size_t ordinal = 0;
     for (std::size_t index = 0; index < shapes.size() || caption != plan.captions.end(); ++index) {

@@ -1,5 +1,6 @@
 #include "pcb_dip_lookup.hpp"
 #include "pcb_net_members.hpp"
+#include "pcb_teardrop_fields.hpp"
 
 #include <algorithm>
 #include <iterator>
@@ -122,9 +123,10 @@ DipNetSlot DipInput::read_net(Node nets, const DipPreamble& head) {
     std::optional<Node> traces;
     if (enabled) {
         slot.key = key;
+        slot.routing_copy = {width, clearance};
         slot.net = rows_.append("PcbNet", nets, "Net", {{"Enabled", true}, {"Name", std::move(name)},
             {"ActivePoint", active_point}, {"ActiveLine", active_line}, {"RouteMode", route},
-            {"Width", width}, {"Clearance", clearance}, {"HideRatlines", hidden}, {"Locked", locked},
+            {"HideRatlines", hidden}, {"Locked", locked},
             {"ShowLength", length}, {"CustomColor", custom}, {"TraceColor", shade}});
         if (net_class >= 0) {
             if (static_cast<std::uint64_t>(net_class) >= head.classes.size())
@@ -200,14 +202,14 @@ DipTraceSlot DipInput::read_trace_points(std::optional<Node> traces, std::string
 }
 
 void DipInput::teardrop_parameters(std::optional<Node> owner) {
-    const auto through = integer(), surface = integer(), trace = integer(), junction = integer();
-    const auto through_width = input_.number(), through_length = input_.number();
-    const auto surface_width = input_.number(), surface_length = input_.number();
-    const auto trace_length = input_.number(), junction_length = input_.number();
-    if (owner) (void)rows_.append("TeardropParameters", *owner, "TeardropParams",
-        {{"PadVia", through}, {"Smd", surface}, {"Trace", trace}, {"TJunc", junction},
-         {"PadViaWidth", through_width}, {"PadViaLength", through_length}, {"SmdWidth", surface_width},
-         {"SmdLength", surface_length}, {"TraceLength", trace_length}, {"TJuncLength", junction_length}});
+    std::array<NamedValue, pcb_teardrop_fields.size()> values;
+    auto next = values.begin();
+    for (const auto& field : pcb_teardrop_fields) {
+        auto value = std::holds_alternative<std::int64_t>(field.default_value) ? Value{integer()} : Value{input_.number()};
+        if (owner) *next++ = {std::string(field.name), std::move(value)};
+    }
+    if (owner && !default_pcb_teardrop_fields(values))
+        (void)rows_.append("TeardropParameters", *owner, "TeardropParams", values);
 }
 
 void DipInput::teardrops(const DipPreamble& head, std::span<const DipPlacement> placements,
@@ -271,7 +273,7 @@ void DipInput::normalize_traces(std::span<DipNetSlot> nets, DipPairRouting& pair
 }
 
 void DipInput::bind_trace_endpoints(std::span<DipPlacement> placements, std::span<const DipNetSlot> nets,
-                                   const DipPairRouting& routing) {
+                                   const DipPairRouting& routing, const Diagnostics& diagnostics) {
     const auto offset = input_.position();
     const DipSavedPads pads(placements, offset);
     const DipSavedTraces ordinary(nets);
@@ -290,7 +292,9 @@ void DipInput::bind_trace_endpoints(std::span<DipPlacement> placements, std::spa
         if (const auto* point = dip_saved_at(points, index)) return *point;
         return {};
     };
-    const auto bind = [&](const DipTraceSlot& trace, std::int64_t net, std::optional<PcbImportPairScopes::Side> scope) {
+    std::size_t recovered_separate_ends = 0;
+    const auto bind = [&](const DipTraceSlot& trace, std::int64_t net, std::optional<PcbImportPairScopes::Side> scope,
+                          std::int64_t peer = -1) {
         for (std::size_t i = 0; i < trace.ends.size(); ++i) {
             const auto& end = trace.ends[i];
             if (unconnected(end)) continue;
@@ -303,6 +307,10 @@ void DipInput::bind_trace_endpoints(std::span<DipPlacement> placements, std::spa
                 try { target = scopes.target(rows_, end, net, scope); }
                 catch (const ReferenceError& error) { throw wire::ReadError(offset, error.what()); }
             } else throw wire::ReadError(offset, "unknown saved trace endpoint kind");
+            if (!target && scope && peer >= 0) {
+                target = scopes.recover_separate_endpoint(rows_, trace, i, *scope, ordinary.find(net, peer));
+                if (target) ++recovered_separate_ends;
+            }
             if (!target) throw wire::ReadError(offset, "unresolved saved trace endpoint");
             rows_.resolve(*trace.trace, targets[i], *target);
         }
@@ -310,7 +318,9 @@ void DipInput::bind_trace_endpoints(std::span<DipPlacement> placements, std::spa
     for (const auto& net : nets) for (const auto& trace : net.traces) if (trace.trace) bind(trace, net.key, {});
     for (const auto& pair : routing.current) if (pair.pair)
         for (std::size_t side = 0; side < pair.nets.size(); ++side)
-            for (const auto& member : pair.separate[side]) bind(member.route, pair.nets[side], PcbImportPairScopes::Side{&pair, side});
+            for (const auto& member : pair.separate[side])
+                bind(member.route, pair.nets[side], PcbImportPairScopes::Side{&pair, side}, member.peer);
+    report_recovered_separate_endpoints(recovered_separate_ends, "dip", diagnostics);
 }
 
 } // namespace diptrace::detail

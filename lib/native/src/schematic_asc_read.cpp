@@ -463,9 +463,11 @@ Document Input::read_sections(Reader input, bool normalize) {
     if (library_cache) cache(*library_cache, design);
     if (links) cache_links(*links, design);
     simulation(simulator, design);
+    auto unavailable = schematic_unavailable_pin_notice(rows_, unavailable_pin_pads_, "asc", diagnostics_);
     auto document = rows_.finish();
     if (normalize)
         modernize_imported_net_routes(document.root().child("Schematic"), "asc", diagnostics_, RouteVisibility::saved);
+    if (unavailable) diagnostics_.report->notices.push_back(std::move(*unavailable));
     return document;
 }
 

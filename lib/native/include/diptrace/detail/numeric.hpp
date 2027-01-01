@@ -7,6 +7,9 @@ namespace diptrace::detail {
 // never an extra exact-decimal representation in a stored record.
 double round_integral(double value);
 double round_four_decimals(double value);
+double restore_stored_degree_angle(double radians);
+inline constexpr double binary_number_limit = 100'000.;
+double binary_viewport_factor(double percent);
 // Binary64 rounding intervals below this magnitude are narrower than one
 // four-place decimal tick. Each representable value has at most one such tick.
 inline constexpr double unique_four_decimal_limit = 0x1p38;

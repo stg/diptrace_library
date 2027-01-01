@@ -13,11 +13,11 @@ geometry::Point location(const Record& point) {
 
 } // namespace
 
-void PcbXmlEncoder::graphic_points(std::span<const Record> points, bool bounding_box) {
+void PcbXmlEncoder::graphic_points(std::span<const Record> points, std::string_view element, bool bounding_box) {
     out_.begin("Points");
     const auto emit = [&](geometry::Point point) {
         const auto xy = units_.xml_point(point);
-        out_.begin("Point");
+        out_.begin(element);
         out_.attribute("X", xy.x);
         out_.attribute("Y", xy.y);
         out_.end();
@@ -33,7 +33,7 @@ void PcbXmlEncoder::graphic_points(std::span<const Record> points, bool bounding
 void PcbXmlEncoder::drawings() {
     using namespace pcb_xml_labels;
     const auto drawings = pcb_children(board_, "Shapes", "Shape");
-    if (drawings.empty()) return;
+    if (drawings.empty() && !writes_empty_board_sections()) return;
     out_.begin("Shapes");
     for (const auto& drawing : drawings) {
         if (!optional_boolean(drawing, "Enabled", false))
@@ -51,9 +51,11 @@ void PcbXmlEncoder::drawings() {
         out_.attribute("Type", xml_label(kind, drawing_kinds));
         out_.attribute("Layer", xml_label(layer, drawing_layers));
         out_.attribute("LayId", drawing.integer("LayId"));
-        copy(drawing, "NetId", "NetNumber", Form::attribute);
-        copy(drawing, "Group", "GroupId", Form::attribute);
-        fields(drawing, {"Enabled", "Selected", "AllLayers", "Locked", "PanelExclude"}, Form::attribute);
+        if (optional_integer(drawing, "NetNumber", -1) != -1) copy(drawing, "NetId", "NetNumber", Form::attribute);
+        if (optional_integer(drawing, "GroupId", -1) != -1) copy(drawing, "Group", "GroupId", Form::attribute);
+        out_.attribute("AllLayers", optional_boolean(drawing, "AllLayers", false));
+        for (const auto flag : {"Selected", "Locked", "PanelExclude"})
+            if (optional_boolean(drawing, flag, false)) copy(drawing, flag, {}, Form::attribute);
         if (kind == 6 || kind == 7) {
             out_.attribute("HorzAlign", xml_label(optional_integer(drawing, "TextHorz", -1), horizontal, horizontal[2]));
             out_.attribute("VertAlign", xml_label(optional_integer(drawing, "TextVert", -1), vertical, vertical[2]));
@@ -61,18 +63,26 @@ void PcbXmlEncoder::drawings() {
         }
         if (kind == 6 || kind == 10)
             out_.attribute("TextAlign", xml_label(optional_integer(drawing, "TextAlign", -1), horizontal, horizontal[2]));
-        copy(drawing, "Angle", "TextAngle", Form::attribute);
+        if (!pcb_board_geometric_drawing(kind) || optional_number(drawing, "TextAngle", 0.) != 0.)
+            copy(drawing, "Angle", "TextAngle", Form::attribute);
         if (kind == 6) {
             copy(drawing, "FontVector", "VectorFont", Form::attribute);
             font_size(drawing, "FontSize", Form::attribute);
             const auto stroke = optional_number(drawing, "FontWidth", -2.);
             out_.attribute("FontWidth", current() && stroke >= 0 ? units_.from_shared(stroke) : stroke);
             fields(drawing, {"FontScale", "LineSpacing"}, Form::attribute);
-            if (current()) out_.attribute("FontMono", optional_boolean(drawing, "FontMono", false));
-            else if (optional_boolean(drawing, "FontMono", false))
+            const auto mono = optional_boolean(drawing, "FontMono", false);
+            if (current()) {
+                if (optional_boolean(drawing, "VectorFont", true) || mono) out_.attribute("FontMono", mono);
+            } else if (mono)
                 notices_.add("monospaced-font", "Destination omits monospaced font selection.", drawing, "Drawing text remains available.");
         }
-        if (optional_number(drawing, "PenWidth", -1.) != -1.) length(drawing, "LineWidth", "PenWidth", Form::attribute);
+        if (optional_number(drawing, "PenWidth", -1.) != -1.) {
+            if (pcb_board_filled_drawing(kind))
+                notices_.add("pcb-filled-drawing-stroke", "Cleared a filled board drawing's unused stroke width.",
+                    drawing, "Drawing geometry remains.", Severity::info);
+            else length(drawing, "LineWidth", "PenWidth", Form::attribute);
+        }
         if (kind == 7) {
             fields(drawing, {"PictureRaster", "PictureTransparent"}, Form::attribute);
             out_.attribute("PictureProportions", optional_boolean(drawing, "PictureProportions", false));
@@ -82,13 +92,19 @@ void PcbXmlEncoder::drawings() {
             else if (optional_boolean(drawing, "PictureFlipped", false))
                 notices_.add("picture-flipped", "Destination omits the drawing picture-flip setting.", drawing, "The picture source remains available.");
         }
-        if (kind == 6 || kind == 10) {
-            copy(drawing, "FontName");
+        const auto lines = pcb_children(drawing, "TextLine", "pt");
+        const bool text = kind == 6 || kind == 10;
+        const bool padding = pcb_board_geometric_drawing(kind) && lines.size() == 1 && lines.front().text("Text").empty();
+        if (text) copy(drawing, "FontName");
+        if (padding) {
+            notices_.add("pcb-geometric-empty-line", "DIPXML omits an empty drawing compatibility line.", drawing,
+                "The geometric drawing remains available.", Severity::info);
+        } else if (text || !lines.empty()) {
             out_.begin("TextLines");
-            for (const auto& line : pcb_children(drawing, "TextLine", "pt")) copy(line, "TextLine", "Text");
+            for (const auto& line : lines) copy(line, "TextLine", "Text");
             out_.end();
         }
-        graphic_points(points, pcb_board_box(kind));
+        graphic_points(points, drawing_vertex_element(name_), pcb_board_box(kind));
         if (kind == 7) picture(drawing);
         out_.end();
 
@@ -126,10 +142,10 @@ void PcbXmlEncoder::picture(const Record& drawing) {
     out_.end();
 }
 
-void PcbXmlEncoder::pours() {
+std::vector<Record> PcbXmlEncoder::pours() {
     using namespace pcb_xml_labels;
     const auto pours = pcb_children(board_, "CopperPours", "CopperPour");
-    if (pours.empty()) return;
+    if (pours.empty() && !writes_empty_board_sections()) return {};
     std::vector<Record> filled;
     out_.begin("CopperPours");
     for (const auto& pour : pours) {
@@ -174,7 +190,7 @@ void PcbXmlEncoder::pours() {
                 "The boundary and poured setting are retained. A receiving editor can recalculate the fill.", Severity::info);
     }
     out_.end();
-    if (!filled.empty()) write_pour_fills(filled);
+    return filled;
 }
 
 } // namespace diptrace::detail

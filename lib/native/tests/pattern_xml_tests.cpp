@@ -54,11 +54,151 @@ struct Capture : xml::Events {
     void text(std::string_view, xml::Position) override {}
     std::vector<Entry> named(std::string_view name) const { std::vector<Entry> result; for (const auto& entry : entries) if (entry.name == name) result.push_back(entry); return result; }
 };
+void check_older_explicit_style_reuse() {
+    auto document = control();
+    auto pads = document.root().child("Library").child("Patterns").child("Pattern").child("Pads");
+    auto top = pads.child("Pad", 1);
+    auto bottom = top.copy_to(pads, "Pad");
+    bottom.update({{"StringNumber", u"3"}, {"X", 15.}, {"Sided", true}});
+    auto offset_top = top.copy_to(pads, "Pad");
+    offset_top.update({{"StringNumber", u"4"}, {"X", 21.}, {"PadShape_X", .75}});
+    auto offset_bottom = offset_top.copy_to(pads, "Pad");
+    offset_bottom.update({{"StringNumber", u"5"}, {"X", 27.}, {"Sided", true}});
+
+    const auto text = pattern::write_libxml(document, {.version = "4.3.0.5"});
+    Capture capture; xml::parse(text, capture);
+    const auto rows = capture.named("Pad");
+    check(rows.size() == 5 && capture.named("PadStyle").size() == 4);
+    check(rows[1].attributes.at("Style") == rows[2].attributes.at("Style"));
+    check(rows[0].attributes.at("Style") != rows[1].attributes.at("Style"));
+    check(rows[3].attributes.at("Style") != rows[4].attributes.at("Style"));
+
+    const auto reopened = pattern::read_libxml(text).root().child("Library").child("Patterns").child("Pattern").child("Pads");
+    check(!reopened.child("Pad", 1).boolean("Sided") && reopened.child("Pad", 2).boolean("Sided"));
+    check(reopened.child("Pad").boolean("Standard") && !reopened.child("Pad", 1).boolean("Standard")
+        && !reopened.child("Pad", 2).boolean("Standard"));
+    check(reopened.child("Pad", 3).number("PadShape_X") == .75 && reopened.child("Pad", 4).number("PadShape_X") == .75);
+}
+void check_reference_prefix() {
+    auto document = control();
+    auto footprint = document.root().child("Library").child("Patterns").child("Pattern");
+    const auto pattern_row = [](const Document& doc) { return doc.root().child("Library").child("Patterns").child("Pattern"); };
+    footprint.set("RefDes", u"");
+    check(!pattern_row(pattern::read_lib(pattern::write_lib(document))).has("RefDes"));
+    check(!pattern_row(pattern::read_asc(pattern::write_asc(document))).has("RefDes"));
+    for (const auto version : {"4.3.0.5", "5.3.5.1"}) {
+        auto text = pattern::write_libxml(document, {.version = version});
+        check(text.find("RefDes=") == std::string::npos && footprint.has("RefDes"));
+        text.insert(text.find("<Pattern ") + std::string_view{"<Pattern"}.size(), " RefDes=\"\"");
+        const auto reopened = pattern::read_libxml(text);
+        check(!pattern_row(reopened).has("RefDes"));
+        check(!pattern_row(pattern::read_lib(pattern::write_lib(reopened))).has("RefDes"));
+    }
+
+    footprint.set("RefDes", u"J");
+    check(pattern_row(pattern::read_lib(pattern::write_lib(document))).text("RefDes") == u"J");
+    check(pattern_row(pattern::read_asc(pattern::write_asc(document))).text("RefDes") == u"J");
+    check(pattern_row(pattern::read_libxml(pattern::write_libxml(document))).text("RefDes") == u"J");
+}
+void check_older_unnamed_pattern() {
+    auto document = pattern::new_library();
+    auto patterns = document.root().child("Library").child("Patterns");
+    auto unnamed = add(document, patterns, "Pattern", pattern::new_pattern(u""));
+    (void)add(document, unnamed.child("Pads"), "Pad", pattern::new_pad(u"1"));
+    (void)add(document, patterns, "Pattern", pattern::new_pattern(u"Named"));
+    for (const auto version : pattern::xml_write_versions()) {
+        const auto text = pattern::write_libxml(document, {.version = std::string(version)});
+        Capture elements; xml::parse(text, elements);
+        check(elements.named("Name").size() == (version == "4.3.0.5" ? 1 : 2));
+        const auto saved = pattern::read_libxml(text).root().child("Library").child("Patterns");
+        check(saved.child("Pattern").text("Name").empty());
+        check(saved.child("Pattern").child("Pads").child_count("Pad") == 1);
+        check(saved.child("Pattern", 1).text("Name") == u"Named");
+    }
+}
+void check_older_group_keys() {
+    auto document = control();
+    auto pattern = document.root().child("Library").child("Patterns").child("Pattern");
+    auto groups = pattern.child("Pattern_Groups");
+    auto inactive = groups.add("pt", pattern::new_group());
+    inactive.set("Enabled", false);
+    auto active = groups.add("pt", pattern::new_group());
+    const auto pads = pattern.child("Pads").children("Pad");
+    auto first = pads[0], second = pads[1];
+    first.set("Group", UnresolvedReference{{{"Index", std::int64_t{1}}}});
+    second.set("Group", active);
+    for (const auto version : {"4.3.0.5", "4.9.5.0"}) {
+        ConversionReport report;
+        const auto text = pattern::write_libxml(document, {version, LengthUnit::mm, {&report}});
+        Capture capture; xml::parse(text, capture);
+        const auto definitions = capture.named("Group"), members = capture.named("Pad");
+        check(definitions.size() == 2 && definitions[0].attributes.at("Id") == "0" &&
+            definitions[1].attributes.at("Id") == "1");
+        check(!members[0].attributes.contains("Group") && members[1].attributes.at("Group") == "1");
+        check(std::any_of(report.notices.begin(), report.notices.end(), [](const auto& notice) {
+            return notice.rule == "unresolved-local-reference" && notice.severity == Severity::warning;
+        }));
+        check(first.integer("UnresolvedGroupId") == 1 && second.target("Group") == active);
+    }
+}
+
+void check_pattern_metadata() {
+    auto document = control();
+    auto patterns = document.root().child("Library").child("Patterns");
+    auto unclassified = patterns.child("Pattern").copy_to(patterns, "Pattern");
+    unclassified.update({{"Name", u"Unclassified"}, {"Category", Null{}},
+        {"Pattern_Manufacturer", u"Fixture Vendor"}, {"Datasheet", u"https://example.invalid/pattern"}});
+    for (const auto version : pattern::xml_write_versions()) {
+        const auto text = pattern::write_libxml(document, {.version = std::string(version)});
+        const auto manufacturer = text.find("<Manufacturer>Fixture Vendor</Manufacturer>");
+        const auto datasheet = text.find("<Datasheet>https://example.invalid/pattern</Datasheet>");
+        check(manufacturer < datasheet && datasheet != std::string::npos);
+        Capture elements; xml::parse(text, elements);
+        const auto categories = elements.named("Category");
+        // The catalogue row and the selected pattern retain their classification.
+        check(categories.size() == 2);
+        const auto reopened = pattern::read_libxml(text).root().child("Library").child("Patterns");
+        check(reopened.child("Pattern").target("Category").has_value());
+        const auto saved = reopened.child("Pattern", 1);
+        check(!saved.target("Category") && saved.integer("Pattern_CategoryIndex") == -1);
+        check(saved.text("Pattern_Manufacturer") == u"Fixture Vendor" &&
+            saved.text("Datasheet") == u"https://example.invalid/pattern");
+    }
+}
+
 void verify() {
+    check_older_group_keys();
+    check_older_explicit_style_reuse();
+    check_reference_prefix();
+    check_older_unnamed_pattern();
+    check_pattern_metadata();
     check(LengthScale{}.to_shared(12) == 36 && LengthScale{}.from_shared(36) == 12);
     check(LengthScale{LengthUnit::inch}.to_shared(1) == 76.2 && LengthScale{LengthUnit::mil}.to_shared(1000) == 76.2);
     check(LengthScale{}.xml_point({3, 6}) == geometry::Point{1, -2});
     check(LengthScale{}.area_to_shared(4) == 36 && LengthScale{}.area_from_shared(36) == 4);
+    auto blank = pattern::new_library();
+    const auto library = blank.root().child("Library");
+    (void)add(blank, library.child("Patterns"), "Pattern", pattern::new_pattern(u"Blank footprint"));
+    (void)add(blank, library.child("Categories"), "Category", {"CatalogCategory", {{"Name", u"Empty"}, {"Index", std::int64_t{7}}}, {}});
+    const auto classified = add(blank, library.child("Categories"), "Category",
+        {"CatalogCategory", {{"Name", u"Packages"}, {"Index", std::int64_t{12}}}, {}});
+    (void)add(blank, classified, "Type", {"CatalogType", {{"Name", u"Through hole"}, {"Index", std::int64_t{9}}}, {}});
+    for (const auto version : {"4.3.0.5", "5.3.5.1"}) {
+        const auto text = pattern::write_libxml(blank, {.version = version});
+        Capture elements; xml::parse(text, elements);
+        const auto reopened_library = pattern::read_libxml(text).root().child("Library");
+        const auto categories = reopened_library.child("Categories");
+        const auto key = std::string_view(version) == "4.3.0.5" ? 9 : 0;
+        check(elements.named("Types").size() == 2 && elements.named("SubTypes").size() == 1);
+        check(categories.child("Category").child_count("Type") == 0
+            && categories.child("Category", 1).child("Type").integer("Index") == key
+            && categories.child("Category", 1).child("Type").child_count("Subtype") == 0);
+        const auto reopened = reopened_library.child("Patterns").child("Pattern");
+        for (const auto collection : {"Pads", "Shapes", "Holes", "Dimensions"}) {
+            check(elements.named(collection).empty());
+            check(reopened.child(collection).child_count() == 0);
+        }
+    }
     auto document = control(); const auto before = normalized(pattern::write_lib(document));
     ConversionReport report; pattern::XmlOutputContext context; context.diagnostics.report = &report;
     const auto current = pattern::write_libxml(document, context); Capture parsed; xml::parse(current, parsed);
@@ -75,6 +215,13 @@ void verify() {
     check(older.find("FontSizeFloat") == std::string::npos && older.find("DefStyle=") == std::string::npos && older.find("PadId=") == std::string::npos);
     for (const auto rule : {"monospaced-font", "fractional-font-size", "drawing-pad-reference"}) check(std::any_of(report.notices.begin(), report.notices.end(), [&](const auto& notice) { return notice.rule == rule && notice.format == "libxml"; }));
     auto first = document.root().child("Library").child("Patterns").child("Pattern").child("Pads").child("Pad");
+    first.set("Sided", true);
+    report.clear();
+    const auto opposite_side = pattern::read_libxml(pattern::write_libxml(document, context));
+    const auto saved_pattern = opposite_side.root().child("Library").child("Patterns").child("Pattern");
+    const auto saved_pad = saved_pattern.child("Pads").child("Pad");
+    check(saved_pad.boolean("Standard") && saved_pad.boolean("Sided") && !saved_pattern.boolean("Sided"));
+    check(std::none_of(report.notices.begin(), report.notices.end(), [](const auto& notice) { return notice.rule == "pad-standard-style"; }));
     first.set("PadHoleH", 2.);
     report.clear();
     const auto adapted = pattern::read_libxml(pattern::write_libxml(document, context));

@@ -4,6 +4,7 @@
 
 #include <diptrace/component.hpp>
 #include <diptrace/detail/symbol_model.hpp>
+#include <diptrace/query.hpp>
 #include <diptrace/unicode.hpp>
 
 #include <algorithm>
@@ -18,7 +19,6 @@ constexpr std::string_view entry_type = "LibraryComponent", part_type = "Library
     pin_type = "LibraryPin", drawing_type = "LibrarySymbolDrawing", connection_type = "PatternInternalConnection";
 
 struct Selection { Node node; std::int64_t key; };
-struct GroupSelection { Node node; std::string_view type; std::int64_t key; };
 struct Entry {
     Node owner, parts;
     std::optional<std::u16string> footprint;
@@ -31,8 +31,8 @@ struct Symbol {
     Node node, pins, groups, drawings, model;
     bool primary;
     std::optional<geometry::Bounds> bounds = {};
-    std::map<std::int64_t, std::optional<Node>> groups_by_key{};
-    std::vector<GroupSelection> group_selections{};
+    LibraryGroupKeys groups_by_key{};
+    std::vector<ComponentGroupSelection> group_selections{};
     std::size_t group_count = 0, pin_count = 0, drawing_count = 0;
     std::vector<geometry::Point> points{};
     std::vector<std::u16string> lines{};
@@ -54,11 +54,13 @@ class Decoder final : private LibraryImport, public xml::Events {
     std::vector<Frame> frames_;
     std::optional<Node> catalogue_, component_list_, folder_list_;
     ComponentSlots folders_;
+    std::vector<Selection> symbol_folders_;
     std::vector<Entry> entries_;
     std::optional<Symbol> symbol_;
     std::vector<std::u16string> secondary_footprints_;
     LengthScale units_;
     bool physical_width_ = false, nested_ = false;
+    bool catalogue_by_name_ = true;
     std::size_t skip_ = 0;
 
     void notice(std::string rule, std::string message, Severity severity = Severity::info) {
@@ -100,7 +102,10 @@ class Decoder final : private LibraryImport, public xml::Events {
         auto& entry = entries_.back();
         (void)f.integer("Id", 0);
         (void)length(f, "Width"); (void)length(f, "Height");
-        auto name = f.text("Name", u""), refdes = f.text("RefDes", u"");
+        auto name = f.has("Name") ? std::optional{f.text("Name", u"")} : std::nullopt;
+        auto refdes = f.has("RefDes") ? std::optional{f.text("RefDes", u"")} : std::nullopt;
+        read_component_symbol_header(*this, entry.owner, s.node, s.primary, std::move(name), std::move(refdes));
+        const bool has_manufacturer = f.has("Manufacturer"), has_datasheet = f.has("Datasheet");
         auto manufacturer = f.text("Manufacturer", u""), datasheet = f.text("Datasheet", u"");
         const auto folder = f.integer("SubFolderIndex", -1);
         update(part_type, s.node, {{"PartType", choice(f, "PartType", part_types)},
@@ -109,27 +114,27 @@ class Decoder final : private LibraryImport, public xml::Events {
             {"LockProperties", f.boolean("LockTypeChange", false)}, {"PartName", f.text("PartName", u"")},
             {"Value", f.text("Value", u"")}});
         if (s.primary) {
-            update(entry_type, entry.owner, {{"Name", std::move(name)}, {"RefDes", std::move(refdes)},
-                {"Manufacturer", std::move(manufacturer)}, {"Datasheet", std::move(datasheet)}});
+            update(entry_type, entry.owner, {{"Manufacturer", std::move(manufacturer)}, {"Datasheet", std::move(datasheet)}});
             entry.folder = folder;
             entry.footprint = std::move(s.footprint);
             entry.connections = std::move(s.connections);
         } else {
+            if (folder >= 0) symbol_folders_.push_back({s.node, folder});
+            if (has_manufacturer) update(part_type, s.node, {{"SymbolManufacturer", std::move(manufacturer)}});
+            if (has_datasheet) update(part_type, s.node, {{"SymbolDatasheet", std::move(datasheet)}});
             if (s.footprint) secondary_footprints_.push_back(std::move(*s.footprint));
             if (!s.connections.empty())
                 notice("secondary-internal-connections", "Removed internal connections from an inactive secondary footprint.", Severity::warning);
         }
         const auto active = s.primary ? std::optional{entry.owner} : std::nullopt;
         const auto rows = active ? child(*active, "Component_CategoryTypes") : std::nullopt;
-        if (bind_xml_catalogue(*this, active, entry_type, *catalogue_, std::move(s.category), s.category_key, rows, s.classifications))
-            notice("library-catalogue-normalization", "Resolved standalone XML catalogue selections by name.");
-        for (const auto& use : s.group_selections) {
-            const auto found = s.groups_by_key.find(use.key);
-            if (found == s.groups_by_key.end()) {
-                update(use.type, use.node, {{"Group", UnresolvedReference{{{"Index", use.key}}}}});
-                notice("unresolved-local-reference", "A symbol group is unavailable.", Severity::warning);
-            } else if (found->second) resolve(use.node, "Group", *found->second);
-        }
+        const auto adaptation = bind_xml_catalogue(*this, active, entry_type, *catalogue_, std::move(s.category), s.category_key,
+                                                   rows, s.classifications, catalogue_by_name_);
+        if (adaptation == XMLCatalogueAdaptation::omitted_unnamed_classifications)
+            notice("unnamed-library-category", "XML import omits classification selections without a category name.", Severity::warning);
+        else if (adaptation == XMLCatalogueAdaptation::normalized)
+            notice("library-catalogue-normalization", "Normalized standalone XML catalogue selections.");
+        bind_component_symbol_groups(*this, s.group_selections, s.groups_by_key, options_.diagnostics, "elixml");
         center_library_symbol(*this, s.node, s.bounds);
         symbol_.reset();
     }
@@ -138,10 +143,10 @@ class Decoder final : private LibraryImport, public xml::Events {
         const auto key = group_key(f, static_cast<std::int64_t>(s.group_count++), frame.at);
         (void)offset(f);
         const auto enabled = f.boolean("Enabled", true);
-        auto [slot, inserted] = s.groups_by_key.try_emplace(key);
-        if (!inserted) throw xml::Error(frame.at, "duplicate group Id");
-        if (enabled) slot->second = append("PatternLocalGroup", s.groups, "pt");
-        else notice("local-group-normalization", "Removed an inactive local group; members remain ungrouped.");
+        std::optional<Node> group;
+        if (enabled) group = append("PatternLocalGroup", s.groups, "pt");
+        if (!index_library_group(s.groups_by_key, key, group)) throw xml::Error(frame.at, "duplicate group Id");
+        if (!enabled) notice("local-group-normalization", "Removed an inactive local group; members remain ungrouped.");
     }
     void read_pin(XMLFields& f) {
         auto& s = *symbol_;
@@ -185,9 +190,10 @@ class Decoder final : private LibraryImport, public xml::Events {
             }
         }
         update(type, node, {{std::string(role), UnresolvedReference{{{"Index", key}}}}});
-        notice("unresolved-local-reference", "A component footprint pad is unavailable.", Severity::warning);
+        if (role != "Pad")
+            notice("unresolved-local-reference", "An internal connection pad is unavailable.", Severity::warning);
     }
-    void attach(const LibraryXMLHeader& header) {
+    bool attach(const LibraryXMLHeader& header) {
         std::vector<ComponentXmlAttachment> attachments;
         for (const auto& entry : entries_) if (entry.footprint) {
             auto& request = attachments.emplace_back(ComponentXmlAttachment{entry.owner, *entry.footprint, {}});
@@ -198,15 +204,15 @@ class Decoder final : private LibraryImport, public xml::Events {
                     request.pads.try_emplace(pair[0]); request.pads.try_emplace(pair[1]);
                 }
         }
-        if (nested_) read_component_xml_attachments(input_, *this, header, attachments, secondary_footprints_, options_.diagnostics);
-        else if (!attachments.empty() || !secondary_footprints_.empty())
+        if (!nested_ && (!attachments.empty() || !secondary_footprints_.empty()))
             throw std::invalid_argument("unavailable XML pattern style");
+        const bool derive_missing_group_axes = nested_ && read_component_xml_attachments(
+            input_, *this, header, attachments, secondary_footprints_, options_.diagnostics);
         auto next = attachments.begin();
         for (const auto& entry : entries_) {
             const auto* request = entry.footprint ? &*next++ : nullptr;
             for (const auto& pin : entry.pins) bind_pad(pin.node, pin_type, "Pad", pin.key, request);
-            if (bind_component_slot(*this, entry.owner, entry_type, "Folder", entry.folder, folders_))
-                notice("unresolved-local-reference", "A component subfolder is unavailable.", Severity::warning);
+            (void)bind_component_slot(*this, entry.owner, entry_type, "Folder", entry.folder, folders_);
             auto pattern = child(entry.owner, "Pattern");
             for (const auto& pair : entry.connections) {
                 if (pair[0] <= 0 || pair[1] <= 0) {
@@ -219,6 +225,7 @@ class Decoder final : private LibraryImport, public xml::Events {
                 bind_pad(link, connection_type, "Pad2", pair[1], request);
             }
         }
+        return derive_missing_group_axes;
     }
 
 public:
@@ -230,7 +237,9 @@ public:
         constexpr std::string_view deferred[]{"Components", "SubFolders", "Library"};
         const auto resources = read_library_xml_resources(input_, *this, library, new_pattern(),
             {"DipTrace-ComponentLibrary", "elixml", deferred, vocabulary, options_.diagnostics, true});
-        physical_width_ = component_xml_physical_width(resources.header.version.value_or(""));
+        const auto profile = component_xml_profile(resources.header.version.value_or(""));
+        physical_width_ = profile.physical_font_width;
+        catalogue_by_name_ = profile.catalogue_by_name;
         units_ = LengthScale(resources.header.units);
         catalogue_ = resources.categories;
         update("ComponentLibrary", library, {{"Name", resources.header.name}, {"Hint", resources.header.hint}});
@@ -238,8 +247,22 @@ public:
         folder_list_ = append("Subfolders", library, "Subfolders");
         component_list_ = append("LibraryComponents", library, "Components");
         input_.parse(*this);
-        attach(resources.header);
-        return finish();
+        for (const auto& [part, folder] : symbol_folders_)
+            (void)bind_component_slot(*this, part, part_type, "SymbolFolder", folder, folders_);
+        const auto derive_missing_group_axes = attach(resources.header);
+        if (profile.catalogue_by_name)
+            normalize_library_xml_catalogue(*this, resources.categories, options_.diagnostics, "elixml");
+        auto document = finish();
+        if (derive_missing_group_axes) {
+            for (auto group : select(document.root(), "Library/Components/Component/Pattern/Pattern_Groups/pt")) {
+                if (!group.has("Position")) continue;
+                const auto position = std::get<Tuple>(group.get("Position"));
+                if (std::holds_alternative<Null>(position[0]) || std::holds_alternative<Null>(position[1]))
+                    group.set("Position", Tuple{group.number("X"), group.number("Y")});
+            }
+        }
+        report_component_references(document, options_.diagnostics, "elixml");
+        return document;
     }
 
     void start(std::string_view name, std::span<const xml::Attribute> attrs, xml::Position at) override {
@@ -344,7 +367,10 @@ public:
             constexpr std::string_view types[]{"Text", "Link"};
             auto name = f.text("Name", u""), value = f.text("Text", u"");
             const auto type = choice(f, "Type", types);
-            if (symbol_->primary) (void)append("UserField", one(entries_.back().owner, "UserFields"), "UserField",
+            const auto owner = symbol_->primary ? entries_.back().owner : symbol_->node;
+            auto fields = child(owner, "UserFields");
+            if (!fields) fields = append("UserFields", owner, "UserFields");
+            (void)append("UserField", *fields, "UserField",
                 {{"Name", std::move(name)}, {"Value", std::move(value)}, {"Type", type}});
             break;
         }

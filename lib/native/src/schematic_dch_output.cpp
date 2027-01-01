@@ -4,13 +4,16 @@
 #include "generated/schematic_revisions.inc"
 
 #include <diptrace/detail/binary_header.hpp>
+#include <diptrace/detail/dch_compatibility.hpp>
 #include <diptrace/detail/library_output.hpp>
 #include <diptrace/detail/numeric.hpp>
+#include <diptrace/detail/text_model.hpp>
 #include <diptrace/schematic.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <unordered_map>
 
 namespace diptrace::detail {
 
@@ -49,6 +52,7 @@ std::vector<std::uint8_t> DchEncoder::encode(const Document& document, DchOutput
     user_fields_ = project_user_field_choices(drawing, options_.refresh_user_fields, options_.additional_user_fields, &notices_);
     header(root, drawing);
     if (extent != DchOutputExtent::header) {
+        if (extent >= DchOutputExtent::cache) records_.project_inherited_cache_pad_numbers(drawing, notices_);
         project_captions(drawing);
         const SchematicKeyPlan keys(drawing, &records_, &notices_);
         for (const auto& part : records_.children(drawing, "Components", "Part")) placed_component(part, keys);
@@ -163,7 +167,7 @@ void DchEncoder::header(const Record& root, const Record& drawing) {
     if (!page) notices_.add("active-sheet-default", "Selected the first sheet for DCH output.", drawing,
                             "The design has no saved active sheet.", Severity::info);
     write_binary_header(out_, Format::dch, version_);
-    out_.number(root.number("Scale") / 100.);
+    out_.number(binary_viewport_factor(root.number("Scale")));
     rounded_integer(root.number("Xpos"));
     rounded_integer(root.number("Ypos"));
     count(page ? page->ordinal() : 0);
@@ -233,24 +237,65 @@ void DchEncoder::placed_component(const Record& part, const SchematicKeyPlan& ke
 
 void DchEncoder::symbol_pins(const Record& part, const SchematicKeyPlan& keys, bool placed) {
     const auto pins = records_.children(part, "Pins", "Pin");
-    std::optional<std::size_t> pad_count;
+    std::optional<std::vector<Record>> pads;
+    std::optional<std::vector<Record>> live_pads;
+    std::optional<std::unordered_map<std::u16string, std::size_t>> pad_labels;
+    const bool assigns_pads = part.boolean("Enabled") && part.integer("PartType") == 0;
+    const auto saved_pads = [&]() -> const std::vector<Record>& {
+        if (!pads) {
+            const auto footprint = placed ? records_.footprint(part) : part.parent()->child("Pattern");
+            pads = records_.children(footprint, "Pads", "Pad");
+        }
+        return *pads;
+    };
     count(pins.size());
     for (const auto& pin : pins) {
         const bool enabled = pin.boolean("Enabled");
+        auto label = text_or_empty(pin, "StringNumber");
         out_.boolean(enabled);
         integers(pin, {"Type", "Orientation"});
-        bool unavailable_pad;
-        auto number = output_pin_number(pin, keys, &unavailable_pad);
-        if (unavailable_pad && number > 0 && enabled && part.boolean("Enabled") && part.integer("PartType") == 0) {
-            if (!pad_count) {
-                const auto footprint = placed ? records_.footprint(part) : part.parent()->child("Pattern");
-                pad_count = records_.children(footprint, "Pads", "Pad").size();
+        bool unbound_pad;
+        auto number = output_pin_number(pin, keys, &unbound_pad);
+        if (number >= 0 && enabled && assigns_pads && (unbound_pad || keys.replacement_pad_number(pin))) {
+            const auto& footprint_pads = saved_pads();
+            if (unbound_pad) number = output_unavailable_pad_number(pin, number, footprint_pads.size(), notices_);
+            if (number >= 0 && footprint_pads.size() > 2 && !selects_interior_schematic_pad(number, footprint_pads.size())) {
+                if (!label.empty()) {
+                    if (!pad_labels) {
+                        pad_labels.emplace();
+                        for (const auto& pad : std::span{footprint_pads}.subspan(1, footprint_pads.size() - 2)) {
+                            const auto pad_label = pad.text("StringNumber");
+                            if (pad.follows_ordinal("Number_New") && !pad_label.empty())
+                                ++(*pad_labels)[lowercase_text(pad_label)];
+                        }
+                    }
+                    const auto match = pad_labels->find(lowercase_text(label));
+                    if (match != pad_labels->end() && match->second == 1) {
+                        number = -1;
+                        notices_.add("unresolved-pad-assignment", "DCH omits an unavailable pin selector that would bind by label.",
+                            pin, "The exported pin is unassigned. The source selector remains editable.");
+                    }
+                }
             }
-            // DCH would interpret this unavailable key as an interior pad index.
-            if (*pad_count > 2 && static_cast<std::uint64_t>(number) < *pad_count - 1) {
-                notices_.add("unresolved-pad-assignment", "DCH cannot keep an unavailable pin pad key that selects a pad position.",
-                    pin, "The exported pin is unassigned. The source selector is retained in memory.");
-                number = -1;
+        }
+        if (enabled && assigns_pads && !label.empty()) {
+            const auto selection = pin.get("Pad");
+            const auto* target = std::get_if<Record>(&selection);
+            if (!target || target->text("StringNumber") != label) {
+                const auto& footprint_pads = saved_pads();
+                const Record* written = nullptr;
+                if (selects_interior_schematic_pad(number, footprint_pads.size())) {
+                    const auto& pad = footprint_pads[static_cast<std::size_t>(number)];
+                    if (pad.follows_ordinal("Number_New")) written = &pad;
+                }
+                if (footprint_pads.size() > 2 && ((!target && !written) || (written && target && *written == *target))) {
+                    if (!live_pads) {
+                        live_pads.emplace();
+                        for (const auto& pad : std::span{footprint_pads}.subspan(1, footprint_pads.size() - 2))
+                            if (pad.follows_ordinal("Number_New")) live_pads->push_back(pad);
+                    }
+                    label = project_schematic_pin_label(pin, std::move(label), target, *live_pads, notices_);
+                }
             }
         }
         integer(number);
@@ -261,7 +306,7 @@ void DchEncoder::symbol_pins(const Record& part, const SchematicKeyPlan& keys, b
         }
         numbers(pin, {"X", "Y", "Length"});
         out_.text(pin.text("Name"));
-        out_.text(text_or_empty(pin, "StringNumber"));
+        out_.text(label);
         if (placed) out_.boolean(pin.boolean("FConnect"));
         out_.boolean(pin.boolean("ShowName"));
         numbers(pin, {"PinNumXShift", "PinNumYShift", "PinNameXShift", "PinNameYShift"});
@@ -428,14 +473,16 @@ void DchEncoder::footprint_pads(const Record& pattern) {
     }
 }
 
+double dch_footprint_compatibility_coordinate(double normalized) {
+    return std::isfinite(normalized) ? std::clamp(normalized, -dch_compatibility_limit, dch_compatibility_limit) : normalized;
+}
+
 void DchEncoder::compatibility_point(geometry::Point point, const Record& drawing) {
-    constexpr double limit = 100'000.;
-    const auto project = [](double value) { return std::isfinite(value) ? std::clamp(value, -100'000., 100'000.) : value; };
-    if (std::abs(point.x) > limit || std::abs(point.y) > limit)
+    if (std::abs(point.x) > dch_compatibility_limit || std::abs(point.y) > dch_compatibility_limit)
         notices_.add("drawing-compatibility-range", "A redundant footprint point is limited to the DCH coordinate range.",
                      drawing, "The physical point remains in the drawing extension.", Severity::info);
-    out_.number(project(point.x));
-    out_.number(project(point.y));
+    out_.number(dch_footprint_compatibility_coordinate(point.x));
+    out_.number(dch_footprint_compatibility_coordinate(point.y));
 }
 
 void DchEncoder::footprint_drawings(const Record& pattern) {
@@ -446,17 +493,19 @@ void DchEncoder::footprint_drawings(const Record& pattern) {
     const auto width = wire_number(pattern.number("Width")), height = wire_number(pattern.number("Height"));
     const auto drawings = records_.children(pattern, "Shapes", "Shape");
     count(drawings.size());
-    for (const auto& drawing : drawings) {
+    for (std::size_t slot = 0; slot < drawings.size(); ++slot) {
+        const auto& drawing = drawings[slot];
         const auto vertices = records_.children(drawing, "Points_New", "pt");
         if (!vertices.empty() && (width == 0. || height == 0.))
             throw std::invalid_argument("DCH footprint compatibility points require nonzero dimensions");
-        const auto kind = drawing.integer("Type");
+        const auto type = drawing.integer("Type");
+        const auto kind = dch_inactive_drawing_boundary(type, slot, drawings.size()) ? 0 : type;
         const auto normalized = [&](const Record& point) {
             return geometry::Point{wire_number(point.number("X")) / width, wire_number(point.number("Y")) / height};
         };
         integer(kind);
-        const auto corners = kind == 6 ? 3u : (kind > 0 && kind < 8 ? 2u : 0u);
-        for (std::size_t i = 0; i != 3; ++i)
+        const auto corners = dch_used_footprint_corners(kind);
+        for (std::size_t i = 0; i != dch_reserved_footprint_corners; ++i)
             compatibility_point(i < corners && i < vertices.size() ? normalized(vertices[i]) : geometry::Point{}, drawing);
         out_.boolean(drawing.boolean("Locked"));
         integer(drawing.integer("Layer"));

@@ -27,7 +27,7 @@ const std::string source = R"xml(<Library Type="DipTrace-PatternLibrary" Version
         <Points><Item X="0" Y="2"/></Points><TextLines><TextLine>Value &amp; &#937;</TextLine></TextLines></Shape></Shapes>
     <Holes><Hole Id="9" X="0" Y="0" Diam=".2" HoleDiam=".1"/></Holes>
     <Dimensions><Dimension Connected1="Pad" SubObject1="0" Point1="2" Connected2="Shape" SubObject2="20" Point2="1"/>
-      <Dimension Connected1="Terminal" Object1="1" SubObject1="0" Point1="2" Connected2="Hole" SubObject2="9"/>
+      <Dimension Connected1="Terminal" Object1="42" SubObject1="0" Point1="2" Connected2="Hole" SubObject2="9"/>
       <Dimension Connected1="Shape" SubObject1="20" Point1="99" Connected2="Pad" SubObject2="99"/></Dimensions>
     <Groups><Group Id="77"/><Item Number="80" Enabled="N"/></Groups>
     <DefPad Style="S"/><Origin X="0" Y="0" Common="Hide"/><RecoveryCode Generator="N">authored</RecoveryCode>
@@ -63,6 +63,108 @@ void verify_fiducial_diameter() {
     check(std::abs(footprint(other).number("Height") - 1.2) < 1e-15);
 }
 
+void verify_arc_footprint_frame() {
+    const auto source = R"xml(<Library Type="DipTrace-PatternLibrary" Version="5.3.5.1" Units="mm">
+      <PadStyles><PadStyle Name="Main" Type="Surface">
+        <MainStack Shape="Rectangle" Width="1" Height="1"/>
+      </PadStyle></PadStyles>
+      <Patterns>
+        <Pattern Name="Near-centered"><DefPad Style="Main"/><Origin X=".25" Y="0"/><Shapes><Shape Id="0" Type="Arc">
+          <Points><Point X="-2.999999" Y="-4"/><Point X="3.000001" Y="4"/><Point X="-3.999999" Y="-3"/></Points>
+        </Shape></Shapes></Pattern>
+        <Pattern Name="Offset"><DefPad Style="Main"/><Origin X=".25" Y="0"/><Shapes><Shape Id="0" Type="Arc">
+          <Points><Point X="-2" Y="-4"/><Point X="4" Y="4"/><Point X="-3" Y="-3"/></Points>
+        </Shape></Shapes></Pattern>
+      </Patterns>
+    </Library>)xml";
+    const auto document = pattern::read_libxml(source);
+    const auto patterns = document.root().child("Library").child("Patterns");
+    const auto first_x = [](const Record& pattern) {
+        return pattern.child("Shapes").child("Shape").child("Points_New").child("pt").number("X");
+    };
+    const auto centered = patterns.child("Pattern"), shifted = patterns.child("Pattern", 1);
+    const auto first = -2.999999 * 3.;
+    check(centered.number("OriginX") == .75 && first_x(centered) == first);
+    check(std::abs(shifted.number("OriginX") + 2.25) < 1e-12 && std::abs(first_x(shifted) + 9.) < 1e-12);
+    for (const auto version : {"4.3.0.5", "5.3.5.1"}) {
+        const auto text = pattern::write_libxml(document, {.version = version});
+        const auto reopened = pattern::read_libxml(text);
+        const auto kept = footprint(reopened);
+        check(kept.number("OriginX") == .75 && std::abs(first_x(kept) - first) < 1e-12);
+        check(without_nonce(pattern::write_libxml(reopened, {.version = version})) == without_nonce(text));
+    }
+}
+
+void verify_unnamed_pad_shape_codes() {
+    const std::string source = R"xml(<Library Type="DipTrace-PatternLibrary" Version="4.3.0.5" Units="mm">
+        <PadStyles>
+          <PadStyle Name="Main" Type="Through" Hole=".5"><MainStack Shape="10" Width="1" Height="1"/></PadStyle>
+          <PadStyle Name="Other" Type="Surface"><MainStack Shape="Rectangle" Width="1" Height="1"/></PadStyle>
+        </PadStyles>
+        <Patterns><Pattern Name="Shapes"><DefPad Style="Main"/>
+          <Pads><Pad Id="1" Style="Main" X="-2"><Number>1</Number></Pad>
+            <Pad Id="2" Style="Other" X="2" DefStyle="N"><Number>2</Number></Pad></Pads>
+        </Pattern></Patterns>
+    </Library>)xml";
+    for (const auto& [label, expected] : {std::pair{"10", 10}, {"", 5}}) {
+        auto xml = source;
+        replace(xml, "Shape=\"10\"", std::string("Shape=\"") + label + "\"");
+        ConversionReport report;
+        const auto initial = pattern::read_libxml(xml, {.diagnostics = {&report}});
+        check(report.notices.size() == (expected == 5 ? 1 : 0));
+        if (expected == 5)
+            check(report.notices.front().rule == "empty-pad-shape"
+                  && report.notices.front().severity == Severity::info);
+        const auto check_shape = [](const Document& doc, int shape) {
+            const auto body = footprint(doc);
+            const auto pads = body.child("Pads").children("Pad");
+            check(body.integer("PadShape") == shape);
+            check(pads[0].integer("PadShape_New") == shape && pads[0].boolean("Standard"));
+            check(pads[1].integer("PadShape_New") == 2 && !pads[1].boolean("Standard"));
+        };
+        check_shape(initial, expected);
+        check_shape(pattern::read_lib(pattern::write_lib(initial)), expected);
+        check_shape(pattern::read_asc(pattern::write_asc(initial)), expected);
+        for (const auto version : pattern::xml_write_versions())
+            check_shape(pattern::read_libxml(pattern::write_libxml(initial, {.version = std::string(version)})), expected);
+    }
+}
+
+void verify_empty_terminal_spelling() {
+    const std::string source = R"xml(<Library Type="DipTrace-PatternLibrary" Version="5.3.5.1" Units="mm">
+      <PadStyles><PadStyle Name="Main" Type="Surface">
+        <MainStack Shape="Rectangle" Width="1" Height="1"/>
+        <Terminals><Terminal Shape="None" X=".25" Y=".5" Angle="90" Width=".3" Height=".4"/></Terminals>
+      </PadStyle></PadStyles>
+      <Patterns><Pattern Name="Terminals"><DefPad Style="Main"/><Pads>
+        <Pad Id="1" Style="Main" X="0" Y="0"><Number>1</Number></Pad>
+      </Pads></Pattern></Patterns>
+    </Library>)xml";
+    for (const auto spelling : {"None", ""}) {
+        auto input = source;
+        replace(input, "Shape=\"None\"", std::string("Shape=\"") + spelling + "\"");
+        const auto original = pattern::read_libxml(input);
+        const auto verify = [](const Document& document) {
+            const auto body = footprint(document);
+            const auto pad = body.child("Pads").child("Pad");
+            for (const auto& owner : {body, pad}) {
+                const auto terminal = owner.child("PadTerminal");
+                check(terminal.integer("Type") == -1);
+                check(std::abs(terminal.number("X") - .75) < 1e-14);
+                check(std::abs(terminal.number("Y") + 1.5) < 1e-14);
+                check(std::abs(terminal.number("ShapeWidth") - .9) < 1e-14);
+                check(std::abs(terminal.number("ShapeHeight") - 1.2) < 1e-14);
+            }
+        };
+        verify(original);
+        for (const auto version : pattern::xml_write_versions()) {
+            const auto output = pattern::write_libxml(original, {.version = std::string(version)});
+            check(output.find("Shape=\"None\"") != output.npos);
+            verify(pattern::read_libxml(output));
+        }
+    }
+}
+
 void verify() {
     ConversionReport report; pattern::XmlInputContext context; context.diagnostics = {&report, "input", "control"};
     const auto original = source; auto document = pattern::read_libxml(source, context); document.validate(); check(source == original);
@@ -79,7 +181,7 @@ void verify() {
     check(!shapes[1].has("Width") && shapes[0].number("Width") == .1*3);
     check(dimensions[0].target("Attachment1") == pads[0] && dimensions[0].integer("Anchor1") == 2);
     check(dimensions[0].target("Attachment2") == shapes[0].child("Points_New").children("pt")[1]);
-    check(dimensions[1].target("Attachment1") == pads[0].child("PadTerminal").child("ShapePoints").children("pt")[1]);
+    check(dimensions[1].target("Attachment1") == pads[1].child("PadTerminal").child("ShapePoints").children("pt")[1]);
     check(dimensions[1].target("Attachment2") == p.child("Holes").child("Hole"));
     check(std::holds_alternative<UnresolvedReference>(dimensions[2].get("Attachment1")) && dimensions[2].target("AttachmentContainer1") == shapes[0]
         && std::holds_alternative<UnresolvedReference>(dimensions[2].get("Attachment2")));
@@ -138,6 +240,8 @@ void verify() {
 }
 }
 int main() {
-    try { verify(); verify_fiducial_diameter(); std::cout << checks << " pattern XML input checks passed\n"; return 0; }
+    try { verify(); verify_fiducial_diameter(); verify_unnamed_pad_shape_codes();
+          verify_empty_terminal_spelling(); verify_arc_footprint_frame();
+          std::cout << checks << " pattern XML input checks passed\n"; return 0; }
     catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
 }

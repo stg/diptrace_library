@@ -14,6 +14,14 @@ inline bool pcb_board_box(std::int64_t kind) {
     return kind >= 2 && kind <= 5; // Rectangles and obrounds, outlined or filled.
 }
 
+inline bool pcb_board_geometric_drawing(std::int64_t kind) {
+    return (kind >= 0 && kind <= 5) || kind == 8 || kind == 9;
+}
+
+inline bool pcb_board_filled_drawing(std::int64_t kind) {
+    return kind == 3 || kind == 5 || kind == 9; // Filled rectangle, filled obround, or polygon.
+}
+
 inline std::array<geometry::Point, 2> ordered_box(geometry::Point first, geometry::Point second) {
     return {{{std::min(first.x, second.x), std::min(first.y, second.y)},
              {std::max(first.x, second.x), std::max(first.y, second.y)}}};

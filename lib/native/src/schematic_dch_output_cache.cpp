@@ -1,7 +1,6 @@
 #include "schematic_dch_encoder.hpp"
 
 #include <diptrace/detail/catalogue_codec.hpp>
-#include <diptrace/detail/numeric.hpp>
 #include <algorithm>
 
 namespace diptrace::detail {
@@ -46,9 +45,6 @@ void DchEncoder::early_extensions(const Record& schematic, const SchematicKeyPla
 
 void DchEncoder::cached_definition(const Record& definition, const SchematicKeyPlan& keys) {
     const auto part = definition.child("Part"), pattern = definition.child("Pattern");
-    if (options_.diagnostics.report && !text_or_empty(part, "Datasheet").empty())
-        notices_.add("cached-symbol-datasheet", "DCH omits the cached symbol's datasheet.", part,
-                     "The value stays in the model.");
     out_.boolean(part.boolean("Enabled"));
     integer(part.integer("PartType"));
     out_.text(part.text("PartName"));
@@ -70,15 +66,7 @@ void DchEncoder::cached_definition(const Record& definition, const SchematicKeyP
     symbol_drawings(part, false);
     count(0);
     user_fields(part);
-    if (options_.diagnostics.report)
-        for (const auto& field : records_.children(part, "UserFields", "UserField")) {
-            const auto label_options = {"Show", "Align", "Horz", "Vert"};
-            const auto label_position = {"X", "Y", "Angle"};
-            if (std::ranges::any_of(label_options, [&](auto name) { return field.integer(name) != 0; })
-                    || std::ranges::any_of(label_position, [&](auto name) { return field.number(name) != 0.; }))
-                notices_.add("cached-label-options", "DCH omits cached user-field label choices.", field,
-                             "The field name and value remain in the output.");
-        }
+    report_cached_user_field_label_omissions(notices_, part);
     integer(part.integer("ModelType"));
     out_.text(part.text("ModelString"));
     text_rows(part, "ModelBody", "Line", "Text");
@@ -86,7 +74,7 @@ void DchEncoder::cached_definition(const Record& definition, const SchematicKeyP
     const auto verification = std::get<Tuple>(part.get("Verification"));
     count(verification.size());
     for (const auto& state : verification) out_.boolean(std::get<bool>(state));
-    out_.text(part.text("ModelNote"));
+    out_.text(text_or_empty(part, "Datasheet"));
     component_classification(part);
 }
 
@@ -107,15 +95,7 @@ void DchEncoder::library_cache(const Record& schematic, const SchematicKeyPlan& 
         return;
     }
     const auto cache = schematic.child("CacheLib");
-    if (options_.diagnostics.report) {
-        std::vector<Record> patterns;
-        if (cache.child_count("PatternCategories")) {
-            for (const auto& slot : slots)
-                for (const auto& definition : slot.children("Definition")) patterns.push_back(definition.child("Pattern"));
-            for (const auto& part : records_.children(schematic, "Components", "Part")) patterns.push_back(records_.footprint(part));
-        }
-        report_omitted_schematic_resources(cache, notices_, patterns);
-    }
+    if (options_.diagnostics.report) records_.report_omitted_resources(schematic, notices_);
     if (cache.child_count("Categories")) write_categories(out_, cache.child("Categories"));
     else count(0);
     text_rows(cache, "Subfolders", "Folder", "Name");
@@ -157,10 +137,8 @@ void DchEncoder::common_extensions(const Record& root, const Record& schematic, 
     if (schematic.child_count("CacheLib"))
         for (const auto& slot : records_.children(schematic.child("CacheLib"), "Slots", "Slot"))
             for (const auto& definition : slot.children("Definition")) pad_masks(definition.child("Pattern"));
-    const auto step = schematic.child("Settings").number("GridSize");
-    const auto divisor = step >= .000001 ? std::clamp(round_integral(1000. / step), 1., 100'000.) : 100'000.;
-    out_.number(step * divisor);
-    rounded_integer(divisor);
+    out_.number(grid_numerator_);
+    integer(grid_divisor_);
 }
 
 } // namespace diptrace::detail

@@ -49,21 +49,32 @@ void read_vector(LibraryImport& rows, Node drawing, Fields& fields, std::size_t 
     polygons->end();
 }
 
-void read_text_lines(LibraryImport& rows, Node drawing, std::optional<Reader> input,
+bool read_text_lines(LibraryImport& rows, Node drawing, std::int64_t kind, std::optional<Reader> input,
         std::optional<std::u16string_view> compatibility_line) {
     const auto lines = rows.append("TextLines", drawing, "TextLine");
     const auto add = [&](std::u16string_view line) {
         (void)rows.append("TextLine", lines, "pt", {{"Text", std::u16string(line)}});
     };
+    const bool geometric = pcb_board_geometric_drawing(kind);
     if (input) {
+        bool first = true;
         while (input->next_kind() == Kind::open) {
             input->begin(u"TextLine");
             const auto line = input->text();
             input->end();
+            if (geometric && first && line.empty() && input->next_kind() == Kind::close) {
+                input->end();
+                return true;
+            }
             add(line);
+            first = false;
         }
         input->end();
-    } else if (compatibility_line) add(*compatibility_line);
+    } else if (compatibility_line) {
+        if (geometric && compatibility_line->empty()) return true;
+        add(*compatibility_line);
+    }
+    return false;
 }
 
 void bind_layer(LibraryImport& rows, Node drawing, std::int64_t family, std::int64_t selected,
@@ -148,7 +159,8 @@ GraphicKeys read_board_drawings(LibraryImport& rows, Node board, std::optional<R
     GraphicKeys keys;
     if (!input) return keys;
     const auto list = rows.append("PcbBoardDrawings", board, "Shapes");
-    std::size_t degenerate = 0, cleared_nets = 0, rasters = 0, unresolved_pictures = 0;
+    std::size_t degenerate = 0, cleared_nets = 0, rasters = 0, unresolved_pictures = 0, empty_lines = 0;
+    std::size_t inactive_strokes = 0;
     while (input->next_kind() == Kind::open) {
         input->begin(u"Shape");
         const auto where = input->position();
@@ -192,6 +204,10 @@ GraphicKeys read_board_drawings(LibraryImport& rows, Node board, std::optional<R
         values.clear();
         for (const auto& field : drawing_picture_fields) if (const auto value = take(fields, field.saved))
             add_field(values, rows.definition(drawing_type, field.model), *value);
+        if (pcb_board_filled_drawing(kind)) {
+            if (const auto stroke = take(fields, u"PenWidth"); stroke && read_field(*stroke, length) != -1.) ++inactive_strokes;
+            values.push_back({"PenWidth", -1.});
+        }
         read_named(rows, drawing_type, fields, values);
         rows.update(drawing_type, drawing, values);
         bind_layer(rows, drawing, family, layer, refs, where);
@@ -199,13 +215,15 @@ GraphicKeys read_board_drawings(LibraryImport& rows, Node board, std::optional<R
         const auto vertices = rows.append("Points", drawing, "Points");
         for (const auto& point : points)
             (void)rows.append("Point", vertices, "pt", {{"X", point.x}, {"Y", point.y}});
-        read_text_lines(rows, drawing, text_lines, compatibility_line);
+        if (read_text_lines(rows, drawing, kind, text_lines, compatibility_line)) ++empty_lines;
     }
     input->end();
     note_import(diagnostics, degenerate, "degenerate-board-drawing", "Removed degenerate filled board drawings", Severity::info);
     note_import(diagnostics, cleared_nets, "unavailable-graphic-net", "Cleared unavailable board drawing net assignments", Severity::warning);
     note_import(diagnostics, rasters, "picture-raster-cache", "Discarded derived raster cache indices", Severity::info);
     note_import(diagnostics, unresolved_pictures, "unresolved-picture-reference", "Retained picture references awaiting explicit filenames", Severity::warning);
+    note_import(diagnostics, empty_lines, "pcb-geometric-empty-line", "Omitted empty PCB drawing compatibility lines", Severity::info);
+    note_import(diagnostics, inactive_strokes, "pcb-filled-drawing-stroke", "Cleared unused stroke widths on filled board drawings", Severity::info);
     return keys;
 }
 

@@ -249,8 +249,9 @@ void RouteInput::bind(const std::unordered_map<std::int64_t, Node>& saved_nets, 
     bind_pairs(removed, saved_nets, classes, trace_at, scopes);
 
     std::unordered_map<const PcbImportTrace*, std::vector<Node>> trace_points;
+    std::size_t recovered_separate_ends = 0;
     const auto bind_endpoints = [&](const PcbImportTrace& trace, std::int64_t net, std::size_t at,
-                                    std::optional<PcbImportPairScopes::Side> scope) {
+                                    std::optional<PcbImportPairScopes::Side> scope, std::int64_t peer = -1) {
         if (!trace.trace) return;
         if (trace.group >= 0) {
             const auto selected = groups_.find(trace.group);
@@ -275,6 +276,10 @@ void RouteInput::bind(const std::unordered_map<std::int64_t, Node>& saved_nets, 
                 try { target = scopes.target(rows_, end, net, scope); }
                 catch (const ReferenceError& error) { throw asc::Error(at, error.what()); }
             }
+            if (!target && scope && peer >= 0) {
+                target = scopes.recover_separate_endpoint(rows_, trace, side, *scope, trace_at(net, peer));
+                if (target) ++recovered_separate_ends;
+            }
             if (!target) throw asc::Error(at, "unavailable PCB ASC trace endpoint");
             rows_.resolve(*trace.trace, side == 0 ? "Target1" : "Target2", *target);
         }
@@ -285,7 +290,8 @@ void RouteInput::bind(const std::unordered_map<std::int64_t, Node>& saved_nets, 
         for (std::size_t side = 0; side < pair.data.nets.size(); ++side)
             for (std::size_t i = 0; i < pair.data.separate[side].size(); ++i)
                 bind_endpoints(pair.data.separate[side][i].route, pair.data.nets[side], pair.trace_positions[side][i],
-                    PcbImportPairScopes::Side{&pair.data, side});
+                    PcbImportPairScopes::Side{&pair.data, side}, pair.data.separate[side][i].peer);
+    report_recovered_separate_endpoints(recovered_separate_ends, "asc", diagnostics_);
     // Keep only the keyed target handles needed by the later board pass.
     // Raw route and pair construction data can now be released.
     if (targets) {
@@ -327,24 +333,32 @@ void RoutingOutput::ratlines(const Record& board) {
 
 void RoutingOutput::write_trace(const Record& trace, std::string_view saved_kind, bool separate) {
     begin(saved_kind);
+    const std::array modes{pcb_route_mode(trace, "Connected1"), pcb_route_mode(trace, "Connected2")};
     for (const auto side : {1, 2}) {
         const auto suffix = std::to_string(side);
-        const auto mode = pcb_route_mode(trace, "Connected" + suffix);
         field(trace, "Connect" + suffix, "Object" + suffix);
         const bool normal_columns = side == 1 || separate;
         field(trace, (normal_columns ? "ConnectL" : "ConnectP") + suffix, "SubObject" + suffix);
         field(trace, (normal_columns ? "ConnectP" : "ConnectL") + suffix, "Point" + suffix);
-        value("ConnectMode" + suffix, mode, trace);
-        if (!separate) {
-            value("ConnectedToLine" + suffix, mode == trace_end, trace);
-            value(side == 1 ? "FreeEnd1" : "FreeEnd21", mode == free_end, trace);
-        }
+        if (separate) value("ConnectMode" + suffix, modes[side - 1], trace);
+    }
+    if (!separate) {
+        value("ConnectedToLine1", modes[0] == trace_end, trace);
+        value("ConnectedToLine2", modes[1] == trace_end, trace);
+        value("FreeEnd1", modes[0] == free_end, trace);
+        value("FreeEnd21", modes[1] == free_end, trace);
+        if (trace.has("Selected")) field(trace, "Selected");
     }
     value("Group", trace.integer("GroupId"), trace);
     value("OldNumber", static_cast<std::int64_t>(trace.ordinal()), trace);
-    if (separate) field(trace, "NetLine_Link", "TraceId");
-    else value("PairLine_Link", pcb_separate_trace_backlink(trace), trace);
-    if (trace.has("Selected")) field(trace, "Selected");
+    if (separate) {
+        field(trace, "NetLine_Link", "TraceId");
+        if (trace.has("Selected")) field(trace, "Selected");
+    } else {
+        value("PairLine_Link", pcb_separate_trace_backlink(trace), trace);
+        value("ConnectMode1", modes[0], trace);
+        value("ConnectMode2", modes[1], trace);
+    }
     begin("Points");
     const auto vertices = trace.child("Points").children("Point");
     const bool has_arc = vertices.size() > 2 && std::any_of(vertices.begin() + 1, vertices.end() - 1,
@@ -397,8 +411,8 @@ void RoutingOutput::write_polygons(const Record& net) {
     begin("Teardrops");
     for (const auto& polygon : pcb_children(net, "Teardrops", "Teardrop")) {
         begin("Teardrop");
-        for (const auto name : {"DrawX", "DrawY"}) if (polygon.has(name)) field(polygon, name);
         field(polygon, "Layer", "Lay");
+        for (const auto name : {"DrawX", "DrawY"}) if (polygon.has(name)) field(polygon, name);
         if (polygon.child_count("Points")) {
             begin("Points");
             for (const auto& point : pcb_children(polygon, "Points", "pt")) {

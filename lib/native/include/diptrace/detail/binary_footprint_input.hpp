@@ -5,6 +5,7 @@
 
 #include <array>
 #include <functional>
+#include <map>
 
 namespace diptrace::detail {
 
@@ -12,10 +13,34 @@ std::vector<geometry::Point> read_binary_pad_geometry(wire::Reader& input, Libra
     std::optional<LibraryImport::Node> pad, std::string_view type, bool keep_empty_points, bool capture);
 void read_binary_pad_terminals(wire::Reader& input, LibraryImport& rows, std::optional<LibraryImport::Node> owner,
     double (*angle)(double) = nullptr);
-void read_binary_paste_segments(wire::Reader& input, LibraryImport& rows, std::optional<LibraryImport::Node> owner);
+void read_binary_paste_segments(wire::Reader& input, LibraryImport& rows,
+    std::optional<LibraryImport::Node> owner, bool keep_empty = true);
+
+// Exact source positions in half ticks of the four-place output grid.
+// Only odd positions are retained. Zero denotes an axis without a midpoint.
+using DrawingMidpoint = std::array<std::int64_t, 2>;
+struct LegacyDrawingMidpoint {
+    std::size_t drawing, point;
+    DrawingMidpoint position;
+};
+struct LegacyFootprintFrame {
+    geometry::Point size, origin, center;
+    std::vector<std::size_t> resampled_drawings{};
+};
+struct LegacyFootprintGrid {
+    std::map<std::string, std::int64_t> drawing_midpoints;
+    std::map<std::string, std::array<std::int64_t, 2>> saved_extents;
+    std::map<std::string, LegacyFootprintFrame> drawing_frames;
+};
+LegacyFootprintGrid legacy_pattern_footprint_grid(std::span<const std::uint8_t> data, bool include_frames = false);
+LegacyFootprintGrid legacy_component_footprint_grid(std::span<const std::uint8_t> data, bool include_frames = false,
+    bool include_physical_extents = false);
+void record_legacy_footprint_grid(std::string_view footprint, geometry::Point origin, geometry::Point size,
+    std::span<const LegacyDrawingMidpoint> points, LegacyFootprintGrid& result);
+
 std::pair<std::int64_t, std::vector<geometry::Point>> expand_normalized_footprint_drawing(std::int64_t kind,
     const std::array<geometry::Point, 3>& controls, std::vector<geometry::Point> outline,
-    geometry::Point size, std::int64_t orientation);
+    geometry::Point size, std::int64_t orientation, std::vector<DrawingMidpoint>* midpoints = nullptr);
 
 struct BinaryFootprintFeatures {
     bool unicode_text;
@@ -49,9 +74,11 @@ protected:
     void terminals(std::optional<Node> owner);
     void segments(std::optional<Node> owner);
     bool read_pads(std::optional<Node> pattern);
-    bool read_footprint_graphics(std::optional<Node> pattern);
+    bool read_footprint_graphics(std::optional<Node> pattern, std::vector<LegacyDrawingMidpoint>* midpoints = nullptr,
+        std::vector<std::size_t>* resampled_drawings = nullptr);
+    bool read_physical_groups(std::optional<Node> pattern, unsigned legacy_tables, const Diagnostics&, std::string_view format);
     bool read_library_model(std::optional<Node> pattern);
-    bool refresh_pad_membership(Node pattern);
+    void refresh_pad_membership(Node pattern, std::vector<std::size_t>* changed_ordinals);
 
 private:
     const AnsiDecoder& ansi_decoder_;

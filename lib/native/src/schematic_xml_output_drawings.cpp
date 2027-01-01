@@ -2,6 +2,7 @@
 #include "schematic_angles.hpp"
 #include "xml_footprint_output.hpp"
 
+#include <algorithm>
 #include <numbers>
 
 namespace diptrace::detail {
@@ -38,8 +39,9 @@ void SchematicXmlEncoder::drawing(const Record& row) {
         out_.attribute("VertAlign", xml_label(row.integer("TextVert"), vertical, vertical[2]));
     } else {
         if (const auto width = row.number("PenWidth"); width > -1.) out_.attribute("LineWidth", units_.from_shared(width));
-        out_.attribute("Color", row.integer("Color"));
-        if ((type == 5 || type == 7) && row.integer("BrushColor") != 0)
+        const auto color = row.integer("Color");
+        out_.attribute("Color", color);
+        if ((type == 5 || type == 7) && row.integer("BrushColor") != color)
             notices_.add("sheet-drawing-fill-color", "DCHXML omits the separate fill color.", row,
                 "The stored fill color remains editable in the source document.");
     }
@@ -84,6 +86,10 @@ void SchematicXmlEncoder::drawing(const Record& row) {
             for (const auto& line : lines) field("TextLine", line.text("Text"));
             out_.end();
         }
+    } else if (notices_.enabled() && std::ranges::any_of(schematic_children(row, "TextLine", "pt"),
+            [](const Record& line) { return !line.text("Text").empty(); })) {
+        notices_.add("non-text-drawing-content", "DCHXML omits stored text on a non-text sheet drawing.", row,
+            "DCH and ASC can retain the stored text.");
     }
     if (picture) {
         auto actual = row.text("Picture_File");

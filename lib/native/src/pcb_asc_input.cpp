@@ -82,6 +82,7 @@ private:
     PcbHierarchyBlocks blocks_;
     const Diagnostics& diagnostics_;
     std::optional<double> routing_width_, routing_clearance_;
+    std::vector<PcbNetRoutingCopy> net_routing_copies_;
 };
 
 Document Input::decode(Reader source) {
@@ -112,7 +113,7 @@ Document Input::decode(Reader source) {
     auto board_fields = index_fields(board_input);
     board_input.end();
     Values values;
-    mapped(board_fields, "Board", settings::board, values);
+    for (const auto group : settings::board) mapped(board_fields, "Board", group, values);
     mapped(board_fields, "Board", settings::project_library_header, values);
     mapped(board_fields, "Board", settings::project_library_sort, values);
     for (const auto label : pcb_marking_labels) for (const auto side : pcb_marking_sides) {
@@ -232,7 +233,16 @@ Document Input::decode(Reader source) {
         if (read_field(*pictures, &Reader::strict_integer) < 0)
             throw asc::Error(pictures->position(), "negative PCB ASC picture count");
     reject_remaining(board_fields);
-    return rows_.finish();
+    auto automatic_refdes = complete_pcb_markings(rows_, board, "asc", diagnostics_);
+    for (auto& target : automatic_refdes) target.printed_center = pads.placements.at(target.component).printed_center;
+    auto model = rows_.finish();
+    rebuild_pcb_automatic_refdes(model, automatic_refdes, diagnostics_);
+    if (!net_routing_copies_.empty()) {
+        const auto nets = model.root().child("Board").child("Nets").children("Net");
+        for (std::size_t i = 0; i < nets.size(); ++i)
+            report_pcb_net_routing_copy(diagnostics_, "asc", nets[i], net_routing_copies_.at(i));
+    }
+    return model;
 }
 
 Value Input::current(Node node, std::string_view type, std::string_view name) {
@@ -267,7 +277,7 @@ void Input::named(Fields fields, std::string_view type, Values& output) {
 void Input::panel(Node board, Fields& fields) {
     constexpr auto type = "PcbPanel";
     Values values;
-    mapped(fields, type, settings::panel, values);
+    for (const auto group : settings::panel) mapped(fields, type, group, values);
     const bool positions = std::ranges::any_of(settings::panel_tabs, [&](const auto& name) { return fields.contains(name.saved); });
     if (values.empty() && !positions) return;
     const auto panel = rows_.append(type, board, "Panel", values);
@@ -339,7 +349,7 @@ void Input::document_settings(Node board, Fields& fields) {
     if (!values.empty()) (void)rows_.append("PcbSheetSettings", board, "SheetSettings", values);
 
     Values display, layer_panel, routing;
-    mapped(options, "PcbSettings", settings::display, display);
+    for (const auto group : settings::display) mapped(options, "PcbSettings", group, display);
     mapped(fields, "PcbLayerPanel", settings::layer_panel, layer_panel);
     mapped(options, "PcbRoutingSettings", settings::routing, routing);
     if (const auto field = take(options, u"TraceWidth")) routing_width_ = read_field(*field, length);
@@ -361,7 +371,7 @@ void Input::document_settings(Node board, Fields& fields) {
 void Input::design_rules(Node board, Fields& fields) {
     constexpr auto type = "PcbDesignRules";
     Values values;
-    mapped(fields, type, settings::drc, values);
+    for (const auto group : settings::drc) mapped(fields, type, group, values);
     auto clearances = take(fields, u"DRC_LayClearances");
     auto sizes = take(fields, u"DRC_LaySizes");
     if (values.empty() && !clearances && !sizes) return;
@@ -880,8 +890,9 @@ void Input::class_properties(Node owner, Reader input, bool uniform, bool differ
             constexpr auto type = "PcbClassLayerProperty";
             const bool first = classes_.size() == 1 && index == 0;
             const auto apply = [&](const char* name, std::optional<double> preference, bool default_slot) {
-                if (preference && ((default_slot && first) ||
-                        (differential && std::get<double>(current(*row, type, name)) <= -1.)))
+                if (preference && ((default_slot && first) || differential)
+                        && (!rows_.assembler().has(*row, rows_.field(type, name))
+                            || rows_.number(type, *row, name) <= 0.))
                     rows_.update(type, *row, {{name, *preference}});
             };
             apply("Width", routing_width_, true);
@@ -1094,6 +1105,9 @@ GraphicKeys Input::nets(Node board, std::optional<Reader> field, PlacedPads& pad
             const auto key = read_field(require(fields, u"Number", where), &Reader::strict_integer);
             const auto rule = take(fields, u"NetClass");
             const auto selected = rule ? read_field(*rule, &Reader::strict_integer) : -1;
+            PcbNetRoutingCopy routing_copy;
+            if (const auto copy = take(fields, u"Width")) routing_copy.width = read_field(*copy, length);
+            if (const auto copy = take(fields, u"Clearance")) routing_copy.clearance = read_field(*copy, length);
             for (const auto name : {u"ViaSize", u"ViaRing"})
                 if (const auto copy = take(fields, name)) (void)read_field(*copy, length);
             if (const auto copy = take(fields, u"ThroughVia")) (void)read_field(*copy, &Reader::boolean);
@@ -1110,6 +1124,7 @@ GraphicKeys Input::nets(Node board, std::optional<Reader> field, PlacedPads& pad
                 rows_.assembler().erase_closed_subtrees(std::span{&net, 1});
                 continue;
             }
+            if (diagnostics_.report) net_routing_copies_.push_back(routing_copy);
             if (key < 0 || !saved.emplace(key, net).second) throw asc::Error(where, "invalid or duplicate PCB ASC net key");
             if (selected >= 0) {
                 if (static_cast<std::uint64_t>(selected) >= classes_.size()) throw asc::Error(where, "unavailable PCB ASC net class");

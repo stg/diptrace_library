@@ -8,7 +8,12 @@
 #include <unordered_map>
 #include <unordered_set>
 
-namespace diptrace::detail { class PcbCachePadLayout; struct PcbPlacementConnections; }
+namespace diptrace::detail {
+class PcbCachePadLayout;
+struct PcbPlacementConnections;
+struct PcbPlacementOutput;
+struct PcbCaptionDrawing;
+}
 
 namespace diptrace::detail::pcb_asc {
 
@@ -17,13 +22,6 @@ inline constexpr std::pair<std::u16string_view, std::u16string_view> pad_aliases
     {u"PadShape", u"PadShape_New"}, {u"CustomSwell", u"CustomSwell_New"}, {u"CustomShrink", u"CustomShrink_New"},
     {u"TopMask_State", u"DisableTopMask"}, {u"BotMask_State", u"DisableBottomMask"},
     {u"TopPaste_State", u"DisableTopPaste"}, {u"BotPaste_State", u"DisableBottomPaste"},
-};
-inline constexpr std::pair<std::u16string_view, std::u16string_view> teardrop_fields[]{
-    {u"Teardrop_PadVia", u"PadVia"}, {u"Teardrop_Smd", u"Smd"}, {u"Teardrop_Trace", u"Trace"},
-    {u"Teardrop_TJunction", u"TJunc"}, {u"Teardrop_PadVia_Width", u"PadViaWidth"},
-    {u"Teardrop_PadVia_Length", u"PadViaLength"}, {u"Teardrop_Smd_Width", u"SmdWidth"},
-    {u"Teardrop_Smd_Length", u"SmdLength"}, {u"Teardrop_Trace_Length", u"TraceLength"},
-    {u"Teardrop_TJunction_Length", u"TJuncLength"},
 };
 Fields take_teardrop_fields(Fields&);
 void read_teardrop_fields(LibraryImport&, Node owner, Fields&);
@@ -35,7 +33,11 @@ struct SavedPad {
 
 class PlacedPads {
 public:
-    struct Placement { Node component, pattern; std::size_t begin, end; };
+    struct Placement {
+        Node component, pattern;
+        std::size_t begin, end;
+        geometry::Point printed_center{};
+    };
 
     void add(std::int64_t component, std::int64_t key, SavedPad);
     void add_placement(std::int64_t key, Placement, std::optional<LocalFootprint>);
@@ -90,6 +92,7 @@ private:
     const PcbHierarchyBlocks& blocks_;
     const Diagnostics& diagnostics_;
     bool show_fiducials_ = true;
+    bool rotate_markings_{};
     bool keep_footprints_ = false;
     PlacedPads pads_;
     PcbDimensionImport imported_dimensions_;
@@ -103,32 +106,36 @@ private:
 class PlacementOutput : protected AscFieldOutput {
 protected:
     using AscFieldOutput::AscFieldOutput;
-    void placements(const Record& board);
+    void placements(const Record& board, const text::Layout* layout);
     void teardrops(const Record& owner);
-    void cached_component(const Record& slot);
+    Record cached_component(const Record& slot);
 
 private:
     struct CacheRows;
+    void default_teardrops(const Record& owner);
     void cached_symbol(const Record&, const Record& pattern, const PcbCachePadLayout&);
-    void cached_footprint(const Record&, const Record& primary_symbol, const PcbCachePadLayout&);
+    void cached_footprint(const Record&, const Record& primary_symbol, const PcbCachePadLayout&, bool net_port);
     void cached_pad(const Record&, const Record& pattern, std::size_t key, const CacheRows& groups);
     void cached_drawing(const Record&, const Record& pattern, const CacheRows& groups);
     void cached_dimensions(const Record&, const CacheRows& groups, const CacheRows& shapes, const CacheRows& holes,
                            const PcbCachePadLayout&);
     void cached_user_fields(const Record&, bool symbol);
-    CacheRows cached_groups(const Record&, std::string_view collection, std::string_view item);
+    CacheRows cached_groups(const Record&, std::string_view collection);
+    void write_cached_groups(const CacheRows&, std::string_view collection, std::string_view item);
     std::int64_t cached_group_key(const Record&, const CacheRows&);
     void cached_lines(const std::vector<Record>& lines);
-    void component(const Record&, bool show_fiducials);
+    void cached_pad_points(const Record&, std::string_view collection, std::string_view saved);
+    void component(const PcbPlacementOutput&);
     void pad(const Record&, const Record& pattern, std::size_t key, std::int64_t connection, geometry::Point shift);
-    void drawing(const Record&, const Record& pattern, geometry::Point shift);
+    void drawing(const Record&, const PcbPlacementOutput&);
+    void caption(const PcbPlacementOutput&, const PcbCaptionDrawing&);
     void hole(const Record&, geometry::Point shift);
     void dimensions(const Record& pattern, geometry::Point shift);
     void model(const Record& pattern, bool cached = false);
     void terminals(const Record&);
     void points(const Record&, std::string_view kind, std::string_view saved, std::string_view row = "pt",
                 geometry::Point shift = {});
-    void paste(const Record&, std::string_view kind);
+    void paste(const Record&, std::string_view kind, bool emit_empty = false);
     void classifications(const Record&, std::string_view kind, std::string_view row, std::string_view saved = {});
     void internal_connections(const Record&, const PcbPlacementConnections&);
     void owned_fields(const Record&, std::initializer_list<std::string_view> excluded,

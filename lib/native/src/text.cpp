@@ -105,10 +105,19 @@ geometry::Bounds aligned_box(geometry::Point anchor, Metrics size, int horizonta
         geometry::Point{result(origin.x + down.x), result(origin.y + down.y)}};
     return *geometry::point_bounds(points);
 }
+Layout::Layout(std::shared_ptr<const SystemFontMetrics> system, double resolution, double font_scale)
+    : Layout(std::move(system), builtin_vector_font(), resolution, font_scale) {
+    explicit_vector_ = false;
+}
 Layout::Layout(std::shared_ptr<const SystemFontMetrics> system, const VectorFont& vector, double resolution, double font_scale)
     : system_(std::move(system)), vector_(vector), resolution_(resolution), font_scale_(font_scale) {
     finite(resolution); finite(font_scale);
     if (resolution <= 0 || font_scale <= 0) throw std::invalid_argument("text resolution and font scale must be positive");
+}
+Layout Layout::with_default_vector(VectorProfile profile) const {
+    auto layout = *this;
+    if (!explicit_vector_) layout.vector_ = builtin_vector_font(profile);
+    return layout;
 }
 double Layout::point_size(double size, double divisor) const {
     finite(divisor);

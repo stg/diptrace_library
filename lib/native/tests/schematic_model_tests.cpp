@@ -14,7 +14,9 @@
 #include <iostream>
 #include <cmath>
 #include <numbers>
+#include <set>
 #include <stdexcept>
+#include <tuple>
 
 namespace {
 using namespace diptrace;
@@ -68,6 +70,50 @@ void placed_records() {
     rejects<std::out_of_range>([&] { (void)components.add("Part", schematic::new_part(foreign_page, u"Foreign", u"U1")); });
     require(document.memory().records == before && components.child_count("Part") == 2, "add cannot keep a foreign reference");
     document.validate();
+}
+
+void net_class_routing_dimensions() {
+    auto document = schematic::new_schematic(u"Routing rules");
+    const auto drawing = document.root().child("Schematic");
+    auto rule = drawing.child("NetClasses").child("NetClass");
+    rule.update({{"Width", .75}, {"Clearance", 0.}});
+    auto nets = drawing.child("Nets");
+    auto first = nets.add("Net", schematic::new_net(u"First"));
+    auto second = nets.add("Net", schematic::new_net(u"Second"));
+    first.set("Class", rule);
+    second.set("Class", rule);
+    require(first.number("Width") == .75 && second.number("Clearance") == 0. &&
+        first.field_definition("Width")->unit == "shared length", "net dimensions reflect the assigned class and its units");
+    rejects([&] { first.set("Width", 1.5); });
+    rejects([&] { first.remove("Width"); });
+    rule.set("Width", 1.25);
+    require(first.number("Width") == 1.25 && second.number("Width") == 1.25, "one edit updates every net using the class");
+
+    const auto xml_model = schematic::read_dchxml(schematic::write_dchxml(document));
+    const auto native_model = schematic::read_dch(schematic::write_dch(xml_model));
+    const auto native_drawing = native_model.root().child("Schematic");
+    const auto saved = native_drawing.child("Nets").child("Net");
+    require(saved.number("Width") == 1.25 && saved.number("Clearance") == 0. &&
+        saved.target("Class") == native_drawing.child("NetClasses").child("NetClass"),
+        "DCHXML and DCH retain the authoritative class, including zero clearance");
+
+    auto asc = schematic::write_asc(document);
+    const auto net_width = asc.find(u"(Width 1.25)", asc.find(u"(Nets"));
+    require(net_width != asc.npos, "ASC materializes the assigned routing value on the net");
+    asc.replace(net_width, std::u16string_view{u"(Width 1.25)"}.size(), u"(Width 1.5)");
+    ConversionReport report;
+    const auto reopened = schematic::read_asc(asc, {.diagnostics = {&report}});
+    const auto reopened_net = reopened.root().child("Schematic").child("Nets").child("Net");
+    require(reopened_net.number("Width") == 1.25 && std::ranges::any_of(report.notices, [](const auto& notice) {
+        return notice.rule == "schematic-net-class-routing-copy" && notice.severity == Severity::info &&
+            notice.paths == std::vector<std::string>{"/Schematic[1]/Nets[1]/Net[1]/Width"};
+    }), "ASC reports a stale net routing copy and derives the current class value");
+
+    first.set("Class", Null{});
+    const auto unassigned = schematic::read_dch(schematic::write_dch(document)).root().child("Schematic").child("Nets").child("Net");
+    require(first.number("Width") == -1. && second.number("Width") == 1.25 &&
+        !unassigned.target("Class") && unassigned.integer("NetClass") == -1 && unassigned.number("Width") == -1.,
+        "an unassigned net stays unassigned across a DCH save");
 }
 
 void pad_activity_follows_slot() {
@@ -297,6 +343,31 @@ void multipart_export_projection() {
             }), "the writer reports and leaves the original named footprint editable");
     }
 
+    auto unnamed = document.clone();
+    const auto unnamed_parts = unnamed.root().child("Schematic").child("Components");
+    unnamed_parts.child("Part", 0).set("RefDes", u"");
+    unnamed_parts.child("Part", 1).set("RefDes", u"");
+    unnamed_parts.child("Part", 0).child("Pins").child("Pin").set("Number", std::int64_t{-1});
+    const auto unnamed_second = unnamed_parts.child("Part", 1);
+    auto private_pin = unnamed_second.child("Pins").add("Pin", schematic::new_pin());
+    private_pin.set("Pad", unnamed_second.child("Pattern").child("Pads").child("Pad", 2));
+    schematic::XmlOutputContext xml_context;
+    xml_context.diagnostics.report = &report;
+    report.clear();
+    for (const auto& saved : {schematic::read_dch(schematic::write_dch(unnamed, {52, {&report}})),
+                              schematic::read_asc(schematic::write_asc(unnamed, context)),
+                              schematic::read_dchxml(schematic::write_dchxml(unnamed, xml_context))}) {
+        const auto reopened = saved.root().child("Schematic").child("Components");
+        const auto target = reopened.child("Part", 1).child("Pins").child("Pin").target("Pad");
+        require(reopened.child("Part", 0).child("Pattern").text("Name") == u"Unpopulated"
+            && reopened.child("Part", 1).child("Pattern").text("Name") == u"Package"
+            && target && target->text("StringNumber") == u"2",
+            "unnamed placements keep their own footprints in every schematic format");
+    }
+    require(std::ranges::none_of(report.notices, [](const auto& note) {
+        return note.rule == "multipart-footprint-selection";
+    }), "a missing reference designator has no multipart footprint donor");
+
     auto assigned = second.child("Pins").add("Pin", schematic::new_pin());
     assigned.set("Pad", terminal);
     pin.set("Pad", Null{});
@@ -357,6 +428,43 @@ void public_asc_input() {
     require(restored_simulator.target("GroundNet") == restored.child("Nets").child("Net")
             && restored_simulator.child("sim_ac").child("Item").text("Value") == u"Extra",
             "the ASC model writes DCH with ordinary simulation identities and settings");
+}
+
+void asc_placed_pad_boundaries() {
+    auto source = schematic::new_schematic();
+    const auto design = source.root().child("Schematic");
+    const auto part = design.child("Components").add("Part",
+        schematic::new_part(design.child("Pages").child("Page"), u"Connector", u"J1"));
+    auto footprint = part.child("Pattern");
+    footprint.set("CustomSwell_New", 0.25);
+    auto pads = footprint.child("Pads");
+    auto first = pads.add("Pad", detail::default_schematic_pad());
+    auto terminal = pads.add("Pad", detail::default_schematic_pad());
+    auto last = pads.add("Pad", detail::default_schematic_pad());
+    first.set("CustomSwell_New", 1.5);
+    last.set("PadMask_Percent", 70.);
+    terminal.update({{"Number_New", std::int64_t{1}}, {"Name", u"Signal"}, {"PadWidth_New", 2.}, {"PadHeight_New", 2.},
+        {"DisableTopMask", std::int64_t{1}}, {"CustomSwell_New", 0.125}, {"PadMask_Percent", 60.}});
+
+    const auto loaded = schematic::read_asc(schematic::write_asc(source));
+    const auto saved = schematic::read_dch(schematic::write_dch(loaded));
+    for (const auto* document : {&loaded, &saved}) {
+        const auto pattern = document->root().child("Schematic").child("Components").child("Part").child("Pattern");
+        const auto rows = pattern.child("Pads");
+        require(rows.child_count("Pad") == 3 && pattern.number("CustomSwell_New") == 0.25,
+            "placed ASC restores boundary slots without changing the saved footprint default");
+        for (auto position : {0, 2}) {
+            const auto boundary = rows.child("Pad", position);
+            for (auto field : {"CustomSwell_New", "CustomShrink_New", "PadMask_Percent", "PadMask_EdgeGap",
+                               "PadMask_SegmentGap", "PadMask_SegmentSide"})
+                require(boundary.number(field) == 0., "placed ASC initializes omitted boundary mask and paste fields");
+        }
+        const auto pad = rows.child("Pad", 1);
+        require(pad.text("Name") == u"Signal" && pad.follows_ordinal("Number_New")
+            && pad.integer("DisableTopMask") == 1 && pad.number("CustomSwell_New") == 0.125
+            && pad.number("CustomShrink_New") == -1000. && pad.number("PadMask_Percent") == 60.,
+            "the physical pad retains its independent override, inherited value and settings");
+    }
 }
 
 void asc_output_connectivity() {
@@ -645,6 +753,9 @@ void binary_output_prefix() {
     pin.set("NameFontMono", true);
     auto pattern = block.child("Pattern");
     pattern.update({{"Width", 3.}, {"Height", 3.}});
+    auto boundary_pads = pattern.child("Pads");
+    (void)boundary_pads.add("Pad", detail::default_schematic_pad());
+    (void)boundary_pads.add("Pad", detail::default_schematic_pad());
     auto footprint_drawing = pattern.child("Shapes").add("Shape", detail::default_schematic_footprint_drawing());
     footprint_drawing.set("Type", std::int64_t{1});
     auto footprint_points = footprint_drawing.child("Points_New");
@@ -693,6 +804,40 @@ void binary_output_prefix() {
             "known revision projections report information without rewriting the current model");
         require(saved == schematic::write_dch(restored_document, {revision, {}}),
             "native DCH output stabilizes across a complete reopen");
+        if (revision == 46) {
+            using Field = detail::DchCompatibilityField;
+            const auto spans = detail::dch_compatibility_spans(saved);
+            auto variant = saved;
+            std::set<Field> changed;
+            for (auto span = spans.rbegin(); span != spans.rend(); ++span) {
+                if (!changed.insert(span->field).second) continue;
+                const auto original = std::span(saved).subspan(span->begin, span->end - span->begin);
+                wire::Reader cursor(original);
+                wire::Writer replacement;
+                switch (span->field) {
+                    case Field::footprint_corners:
+                        replacement.number(cursor.number() == .75 ? .6 : .75);
+                        replacement.bytes(original.subspan(cursor.position()));
+                        break;
+                    case Field::geometric_empty_line:
+                        require(cursor.count("drawing lines") == 0, "geometric compatibility span marks the line count");
+                        replacement.integer(1);
+                        replacement.text(u"");
+                        break;
+                    case Field::boundary_pad_group:
+                    case Field::boundary_drawing_kind:
+                    case Field::drawing_boundary_pad:
+                        replacement.integer(cursor.integer() == 0 ? -1 : 0);
+                        break;
+                }
+                const auto data = std::move(replacement).finish();
+                variant.erase(variant.begin() + span->begin, variant.begin() + span->end);
+                variant.insert(variant.begin() + span->begin, data.begin(), data.end());
+            }
+            require(changed.size() == 3 && variant != saved, "fixture varies all three typed DCH compatibility ranges");
+            require(schematic::write_dch(schematic::read_dch(variant), {revision, {}}) == saved,
+                "changes to compatibility spans leave the authoritative DCH data intact");
+        }
     }
     require(net.integer("HiddenId") == 50 && pin.boolean("NameFontMono") && sim.integer("tp") == 10
         && footprint_points.child("pt").number("X") == 1.00005,
@@ -749,7 +894,7 @@ void net_members() {
     schematic::assign_net(second, power);
     require(!signal_members.child_count("pt") && power_members.child("pt", 1) == member && second.target("Net") == power,
         "reassignment moves the existing member after the current rows");
-    require(!signal.target("Class") && power.integer("NetClass") == 0, "an unspecified net class uses the default view");
+    require(!signal.target("Class") && power.integer("NetClass") == -1, "an unassigned net has no class selector");
     auto classes = drawing.child("NetClasses");
     auto selected_class = classes.child("NetClass");
     power.set("Class", selected_class);
@@ -872,6 +1017,75 @@ void projected_symbol_markings() {
     require(hidden.hidden == std::vector<std::size_t>{1} && hidden.captions.size() == 2
         && vacancy.child("Points_New").child("pt").number("X") == 9.,
         "an explicitly hidden generated caption keeps its source decoration and does not become a vacancy");
+}
+
+void stable_asc_generated_caption() {
+    auto document = schematic::new_schematic();
+    auto design = document.root().child("Schematic");
+    auto part = design.child("Components").add("Part",
+        schematic::new_part(design.child("Pages").child("Page"), u"Connector", u"J1"));
+    part.set("Height", 15.478125);
+    for (const auto name : {"ShowName", "ShowValue", "ShowManufacturer", "ShowDatasheet"})
+        part.set_member(name, 0, std::int64_t{2});
+    part.set_member("ShowRefDes", 0, std::int64_t{1});
+    part.set_member("ShowRefDes", 2, std::int64_t{2});
+
+    const auto asc = schematic::write_asc(document);
+    auto restored = schematic::read_asc(asc);
+    auto saved_part = restored.root().child("Schematic").child("Components").child("Part");
+    const auto caption = saved_part.child("Shapes").child("Shape");
+    require(caption.boolean("MarkingGenerated") && caption.child("Points_New").child("pt").number("Y") == -7.739,
+        "the automatic caption uses the ASC height on the first save");
+    require(schematic::write_asc(restored) == asc, "caption and bounds repeat exactly after opening ASC");
+    require(part.number("Height") == 15.478125 && part.child("Shapes").child_count("Shape") == 0,
+        "caption projection leaves the editable design unchanged");
+
+    saved_part.set("Height", 20.);
+    const auto edited = schematic::read_asc(schematic::write_asc(restored));
+    const auto edited_caption = edited.root().child("Schematic").child("Components").child("Part")
+        .child("Shapes").child("Shape");
+    require(edited_caption.child("Points_New").child("pt").number("Y") == -10.,
+        "a dimension edit recalculates the saved caption position");
+}
+
+void stable_asc_marking_angles() {
+    auto document = schematic::new_schematic();
+    auto design = document.root().child("Schematic");
+    auto part = design.child("Components").add("Part",
+        schematic::new_part(design.child("Pages").child("Page"), u"Connector", u"J1"));
+    constexpr auto quarter = std::numbers::pi / 2.;
+    const std::pair<std::string_view, double> markings[]{
+        {"ShowRefDes", quarter}, {"ShowName", 2. * quarter}, {"ShowValue", 3. * quarter},
+        {"ShowManufacturer", 2. * quarter}, {"ShowDatasheet", 3. * quarter},
+    };
+    const auto angle = [](const Record& owner, std::string_view field) {
+        return std::get<double>(std::get<Tuple>(owner.get(field)).back());
+    };
+    for (const auto& [field, exact] : markings) {
+        auto value = std::get<Tuple>(part.get(field));
+        value.back() = exact;
+        part.set(field, std::move(value));
+    }
+    const auto asc = schematic::write_asc(document);
+    const auto restored = schematic::read_asc(asc);
+    const auto saved = restored.root().child("Schematic").child("Components").child("Part");
+    const auto binary = schematic::read_dch(schematic::write_dch(restored));
+    const auto binary_part = binary.root().child("Schematic").child("Components").child("Part");
+    for (const auto& [field, exact] : markings) {
+        require(angle(saved, field) == exact && angle(binary_part, field) == exact,
+            "ASC marking angles restore the same exact quarter turns as DCH");
+    }
+    require(schematic::write_asc(restored) == asc, "restoring marking angles keeps ASC output stable");
+
+    auto changed = asc;
+    const auto start = changed.find(u"(ShowRefDes ");
+    const auto end = changed.find(u')', start);
+    const auto number = changed.find(u"1.5708", start);
+    require(number < end, "ASC includes the canonical quarter-turn print on the reference marking");
+    changed.replace(number, 6, u"1.5709");
+    const auto off_grid = schematic::read_asc(changed);
+    require(angle(off_grid.root().child("Schematic").child("Components").child("Part"), "ShowRefDes") == 1.5709,
+        "an explicit angle outside the canonical spelling remains available for editing");
 }
 
 void asc_export_options() {
@@ -1239,9 +1453,11 @@ void binary_placed_symbol() {
             const auto settings = input.rows().append("Settings", head.schematic, "Settings", {{"PartFontSize", std::int64_t{2}}});
             const auto users = *input.rows().child(pending.part, "UserFields");
             input.rows().update("ComponentUserField", input.rows().children(users, "UserField").front(), {{"Name", u"  "}});
+            for (const auto name : {u"RATING", u"Part Code", u"PartCode"})
+                (void)input.rows().append("ComponentUserField", users, "UserField", {{"Name", name}});
             input.modernize_labels(head, settings, std::array{pending});
-            input.modernize_user_field_names(std::array{pending});
         }
+        input.modernize_user_fields(head, std::array{pending});
         const auto document = input.rows().finish();
         const auto drawing = document.root().child("Schematic");
         const auto part = drawing.child("Components").child("Part");
@@ -1255,10 +1471,18 @@ void binary_placed_symbol() {
             const auto label = std::get<Tuple>(part.get("ShowName"));
             require(label == Tuple{std::int64_t{1}, std::int64_t{1}, std::int64_t{8}, std::int64_t{0}, std::int64_t{-1},
                 12., -5., std::numbers::pi / 2.}, "legacy label choices produce one current position and angle");
-            const auto global = drawing.child("ShowUserfield_Global").child("pt");
+            const auto registry = drawing.child("ShowUserfield_Global");
+            const auto global = registry.child("pt");
             require(global.text("Name") == u"Rating" && global.text("Value") == u"rating" && global.integer("Align") == 7
                 && part.child("UserFields").child("UserField").text("Name") == u"Untitled", "global keys and empty label names modernize");
-        }
+            const auto blank = registry.child("pt", 1), code = registry.child("pt", 2);
+            require(registry.child_count("pt") == 3 && global.integer("Show") == 1
+                && blank.text("Name") == u"Untitled" && blank.text("Value") == u"untitled"
+                && code.text("Name") == u"Part Code" && code.text("Value") == u"partcode"
+                && code.integer("Show") == 2 && code.integer("Align") == 7,
+                "legacy user-field choices keep saved selectors and complete the table in first-use order");
+        } else require(!drawing.child_count("ShowUserfield_Global"),
+            "modern placed fields do not synthesize a registry before the saved extension is read");
         const auto pin = part.child("Pins").child("Pin");
         require(pin.text("StringNumber") == u"A17" && pin.boolean("FConnect") && pin.boolean("Hidden")
             && pin.number("X") == 4.25 && pin.number("NameFontSize") == 8. && !pin.target("Net"), "pin facts are independent of pending net binding");
@@ -1281,6 +1505,38 @@ void binary_placed_symbol() {
     }
 }
 
+void legacy_label_text_envelope() {
+    constexpr int version = 39;
+    for (const auto& [text_x, enabled, position] : {
+             std::tuple{-9.9, true, 2}, std::tuple{-10.1, true, 8}, std::tuple{-10.1, false, 2}}) {
+        auto bytes = dch_preamble(version, 1.);
+        placed_symbol_bytes(bytes, version);
+        detail::DchInput input(bytes.data());
+        const auto head = input.preamble();
+        std::array symbols{input.placed_symbol(head)};
+        auto& pending = symbols.front();
+        *pending.legacy_labels = {detail::DchPlacedLabel{0, 2}, detail::DchPlacedLabel{1}};
+        input.rows().update("Part", pending.part, {{"Width", 21.}, {"Height", 21.}});
+        const auto shapes = *input.rows().child(pending.part, "Shapes");
+        const auto shape = input.rows().children(shapes, "Shape").front();
+        input.rows().update("SymbolDrawing", shape, {{"Enabled", enabled}, {"FontSize", std::int64_t{2}}, {"TextAngle", 0.}});
+        const auto points = *input.rows().child(shape, "Points_New");
+        input.rows().update("Point", input.rows().children(points, "pt").front(), {{"X", text_x}, {"Y", 0.}});
+        const auto lines = *input.rows().child(shape, "TextLine");
+        input.rows().update("TextLine", input.rows().children(lines, "pt").front(), {{"Text", u"X"}});
+        const auto settings = input.rows().append("Settings", head.schematic, "Settings");
+        input.modernize_labels(head, settings, symbols);
+        const auto document = input.rows().finish();
+        const auto part = document.root().child("Schematic").child("Components").child("Part");
+        const auto label = std::get<Tuple>(part.get("ShowRefDes"));
+        require(std::get<std::int64_t>(label.at(2)) == position,
+            "legacy text just outside the original selection inset makes the caption explicit");
+        if (position == 8)
+            require(std::get<double>(label.at(5)) == 0. && std::get<double>(label.at(6)) == -10.5,
+                "legacy text keeps the original top-edge caption anchor");
+    }
+}
+
 void legacy_label_font_context() {
     struct Font final : text::SystemFontMetrics {
         text::Metrics measure(std::u16string_view line, std::u16string_view family, double size) const override {
@@ -1300,7 +1556,10 @@ void legacy_label_font_context() {
     const text::Layout layout(std::make_shared<Font>());
     input.modernize_labels(head, settings, symbols, {5, u"Fixture Sans", &layout});
     const auto document = input.rows().finish();
-    const auto part = document.root().child("Schematic").child("Components").child("Part");
+    const auto design = document.root().child("Schematic");
+    require(design.child("Settings").text("MarkingFontName") == u"Fixture Sans",
+        "regenerated labels use the selected legacy system family on subsequent exports");
+    const auto part = design.child("Components").child("Part");
     require(std::get<Tuple>(part.get("ShowRefDes")) == Tuple{std::int64_t{0}, std::int64_t{0},
         std::int64_t{8}, std::int64_t{0}, std::int64_t{1}, -1., -1., std::numbers::pi / 2.},
         "measured legacy marking uses the selected free edge and keeps the stored font size");
@@ -1592,7 +1851,7 @@ void binary_library_cache() {
             && cache.child("Categories").child("Category").child("Type").child("Subtype").integer("Index") == 9,
             "local cache paths and classification keys");
         require(part.child("Pins").child("Pin").text("ModelSig") == u"wiper"
-            && part.text("ModelNote") == u"Use low current"
+            && part.text("Datasheet") == u"Use low current" && part.text("ModelNote") == u"Use low current"
             && part.child("UserFields").child("UserField").text("Value") == u"1%"
             && std::get<Tuple>(part.get("Verification")) == Tuple{true, false, true, false, false, false, false},
             "cached symbol model, pin, user field and normalized verification flags");
@@ -1628,7 +1887,7 @@ void asc_library_cache() {
     auto part = definition.add("Part", {"CachedPart", {{"Enabled", true}, {"PartType", zero}, {"PartName", u""},
         {"ShowNumbers", zero}, {"Type", zero}, {"Number2", zero}, {"Width", 8.}, {"Height", 4.},
         {"LockProperties", false}, {"Origin_X", 0.}, {"Origin_Y", 0.}, {"ModelType", zero}, {"ModelString", u""},
-        {"ModelNote", u""}, {"SubfolderIndex", zero}, {"Component_CategoryName", u""},
+        {"Datasheet", u""}, {"SubfolderIndex", zero}, {"Component_CategoryName", u""},
         {"Component_CategoryIndex", zero}, {"Name", u"First variant"}, {"RefDes", u"R"},
         {"Verification", Tuple{false, false, false, false, false, false, false}}},
         {{"Suppliers", {"Suppliers", {}, {}}}}});
@@ -1657,11 +1916,11 @@ void asc_library_cache() {
     add_drawing(7, u"");
     add_drawing(7, u"Marking");
     auto pins = part.add("Pins", {"CachedPins", {}, {}});
-    (void)pins.add("Pin", {"CachedPin", {{"Enabled", true}, {"Locked", false}, {"ModelSig", u""}, {"Type", zero},
+    const auto source_pin = pins.add("Pin", {"CachedPin", {{"Enabled", true}, {"Locked", false}, {"ModelSig", u""}, {"Type", zero},
         {"Orientation", zero}, {"Length", 1.}, {"Name", u"Signal"}, {"ShowName", true}, {"PinNumXShift", 0.},
         {"PinNumYShift", 0.}, {"PinNameXShift", 0.}, {"PinNameYShift", 0.}, {"ElectricType", zero},
         {"NameFontSize", 2.}, {"NameFontWidth", 0.}, {"NameFontScale", 1.}, {"PinNameRotate", 0.},
-        {"PinNumRotate", 0.}, {"X", 0.}, {"Y", 0.}, {"Pad", terminal}}, {}});
+        {"PinNumRotate", 0.}, {"X", 0.}, {"Y", 0.}, {"Pad", terminal}, {"NameFontMono", true}}, {}});
     auto variant = definition.copy_to(first, "Definition");
     variant.child("Part").set("Name", u"Second variant");
     auto another = first.copy_to(slots, "Slot");
@@ -1673,21 +1932,30 @@ void asc_library_cache() {
     another.move_to(slots, "Slot", 0);
     require(active.target("Slot") == first && active.integer("SlotIndex") == 1,
         "the test reorders the selected cache slot before writing it");
-    const auto ascii = schematic::write_asc(document);
+    ConversionReport report;
+    const auto ascii = schematic::write_asc(document, {.diagnostics = Diagnostics{&report}});
     const auto restored = schematic::read_asc(ascii);
     const auto restored_design = restored.root().child("Schematic");
     const auto restored_slot = restored_design.child("CacheLib").child("Slots").child("Slot", 1);
     const auto restored_links = restored_design.child("DesignCache_Links");
+    const auto restored_primary = restored_slot.child("Definition");
     const auto restored_variant = restored_slot.child("Definition", 1);
     require(restored_links.child("Link").target("Slot") == restored_slot
         && restored_links.child("Link", 1).integer("SlotIndex") == 777
         && !restored_links.child("Link", 1).target("Slot"), "ASC restores the active and literal cache entries");
     require(restored_variant.child("Part").text("Name") == u"Second variant"
-        && restored_variant.child("Pattern").integer("TopMask_State") == 3
-        && restored_variant.child("Part").child("Pins").child("Pin").target("Pad")
-            == restored_variant.child("Pattern").child("Pads").child("Pad", 1),
-        "ASC restores each cached symbol and the shared footprint defaults");
-    const auto restored_drawings = restored_variant.child("Pattern").child("Shapes");
+        && restored_primary.child("Pattern").integer("TopMask_State") == 3
+        && restored_primary.child("Part").child("Pins").child("Pin").target("Pad")
+            == restored_primary.child("Pattern").child("Pads").child("Pad", 1)
+        && restored_variant.child("Pattern").child("Pads").child_count("Pad") == 0
+        && !restored_variant.child("Part").child("Pins").child("Pin").target("Pad"),
+        "ASC restores each cached symbol and attaches its only footprint to the primary variant");
+    const auto restored_pin = restored_variant.child("Part").child("Pins").child("Pin");
+    require(restored_pin.has("NameFontMono") && !restored_pin.boolean("NameFontMono")
+        && source_pin.boolean("NameFontMono") && std::ranges::any_of(report.notices, [](const auto& notice) {
+            return notice.rule == "monospaced-font" && notice.severity == Severity::warning;
+        }), "ASC imports the proportional pin font and reports the omitted authored choice");
+    const auto restored_drawings = restored_primary.child("Pattern").child("Shapes");
     const auto text_lines = [&](std::size_t index) { return restored_drawings.child("Shape", first_drawing + index).child("TextLine"); };
     require(text_lines(0).child_count("pt") == 0 && text_lines(1).child_count("pt") == 1
         && text_lines(1).child("pt").text("Text").empty() && text_lines(2).child_count("pt") == 0
@@ -1697,7 +1965,78 @@ void asc_library_cache() {
     require(schematic::write_asc(restored) == ascii, "footprint drawing text is stable on repeated ASC output");
     auto variant_pad = variant.child("Pattern").child("Pads").child("Pad", 1);
     variant_pad.set("StringNumber", u"02");
-    rejects<ReferenceError>([&] { (void)schematic::write_asc(document); });
+    require(schematic::write_asc(document, {.diagnostics = Diagnostics{&report}}) == ascii
+        && variant.child("Part").child("Pins").child("Pin").target("Pad") == variant_pad
+        && std::ranges::any_of(report.notices, [](const auto& notice) {
+            return notice.rule == "cached-secondary-pad-assignment" && notice.severity == Severity::warning;
+        }), "ASC reports the omitted secondary assignment and leaves its distinct target intact in the source");
+}
+
+void stable_asc_footprint_compatibility_points() {
+    auto document = schematic::new_schematic();
+    auto design = document.root().child("Schematic");
+    auto part = design.child("Components").add("Part",
+        schematic::new_part(design.child("Pages").child("Page"), u"Connector", u"J1"));
+    auto shapes = part.child("Pattern").child("Shapes");
+    const auto add_shape = [&](std::int64_t type, std::initializer_list<geometry::Point> vertices) {
+        auto shape = shapes.add("Shape", detail::default_schematic_footprint_drawing());
+        shape.set("Type", type);
+        auto points = shape.child("Points_New");
+        for (const auto point : vertices)
+            (void)points.add("pt", {"Point", {{"X", point.x}, {"Y", point.y}}, {}});
+    };
+    add_shape(0, {});
+    add_shape(2, {{-.25, -.25}, {.25, .25}});
+    add_shape(1, {{.12344, -.10126}, {-.12344, .10126}});
+    add_shape(0, {});
+
+    const auto asc = schematic::write_asc(document);
+    const auto restored = schematic::read_asc(asc);
+    const auto points = restored.root().child("Schematic").child("Components").child("Part")
+        .child("Pattern").child("Shapes").child("Shape", 2).child("Points_New");
+    require(points.child("pt").number("X") == .1234 && points.child("pt").number("Y") == -.1013,
+        "ASC retains the drawing coordinates at its saved precision");
+    require(schematic::write_asc(restored) == asc,
+        "normalized ASC drawing coordinates agree with the first saved absolute coordinates");
+}
+
+void stable_asc_footprint_at_rounded_pad_angle() {
+    auto document = schematic::new_schematic();
+    auto design = document.root().child("Schematic");
+    auto part = design.child("Components").add("Part",
+        schematic::new_part(design.child("Pages").child("Page"), u"Connector", u"J1"));
+    auto pattern = part.child("Pattern");
+    pattern.set("OriginX", .9329);
+    auto pads = pattern.child("Pads");
+    (void)pads.add("Pad", detail::default_schematic_pad());
+    auto pad = pads.add("Pad", detail::default_schematic_pad());
+    pad.update({{"StringNumber", u"1"}, {"Number_New", Null{}}, {"X", 2.7249},
+        {"PadShape_New", std::int64_t{1}}, {"PadWidth_New", .9}, {"PadHeight_New", 2.55},
+        {"PadAngle", std::numbers::pi / 2.}});
+    (void)pads.add("Pad", detail::default_schematic_pad());
+    auto drawings = pattern.child("Shapes");
+    (void)drawings.add("Shape", detail::default_schematic_footprint_drawing());
+    auto drawing = drawings.add("Shape", detail::default_schematic_footprint_drawing());
+    drawing.set("Type", std::int64_t{1});
+    auto points = drawing.child("Points_New");
+    (void)points.add("pt", {"Point", {{"X", -4.}, {"Y", 0.}}, {}});
+    (void)points.add("pt", {"Point", {{"X", 0.}, {"Y", 0.}}, {}});
+    (void)drawings.add("Shape", detail::default_schematic_footprint_drawing());
+
+    const auto asc = schematic::write_asc(document);
+    const auto restored = schematic::read_asc(asc);
+    const auto footprint = restored.root().child("Schematic").child("Components").child("Part").child("Pattern");
+    const auto terminal = footprint.child("Pads").child("Pad", 1);
+    require(footprint.number("OriginX") == .9329 && terminal.number("X") == 2.7249
+        && terminal.number("PadAngle") == 1.5708, "the first ASC save keeps the frame and stores the angle at its text precision");
+    require(schematic::write_asc(restored) == asc, "the printed quarter-turn does not shift the ASC selection frame");
+
+    pad.set("PadAngle", 1.571);
+    const auto rotated = schematic::read_asc(schematic::write_asc(document));
+    const auto rotated_footprint = rotated.root().child("Schematic").child("Components").child("Part").child("Pattern");
+    const auto rotated_pad = rotated_footprint.child("Pads").child("Pad", 1);
+    require(rotated_footprint.number("OriginX") == .933 && rotated_pad.number("X") == 2.725
+        && rotated_pad.number("PadAngle") == 1.571, "an independently angled pad still selects its geometric frame");
 }
 
 void legacy_symbol_geometry() {
@@ -1738,41 +2077,55 @@ void legacy_symbol_geometry() {
 
 void legacy_embedded_library() {
     constexpr int version = 29;
-    auto bytes = dch_preamble(version, 1., 0, 1, 5);
-    for (int i = 0; i < 5; ++i) {
+    const std::array names{u"Signal", u"Sense", u"Signal", u"Alternate", u"Skipped", u"Port", u""};
+    const std::array references{u"J4", u"R6", u"J5", u"J4", u"J7", u"", u"Q1"};
+    auto bytes = dch_preamble(version, 1., 0, 1, static_cast<int>(names.size()));
+    for (std::size_t i = 0; i != names.size(); ++i) {
         placed_symbol_bytes(bytes, version);
         footprint_bytes(bytes, version);
     }
     detail::DchInput input(bytes.data());
     const auto head = input.preamble();
     std::vector<detail::DchPlacedSymbol> symbols;
-    const std::array names{u"Signal", u"Sense", u"Signal", u"Alternate", u"Skipped"};
-    const std::array references{u"J4", u"R6", u"J5", u"J4", u"J7"};
     for (std::size_t i = 0; i != names.size(); ++i) {
         auto symbol = input.placed_symbol(head);
         (void)input.placed_footprint(symbol.part);
         input.rows().update("Part", symbol.part, {{"Name", names[i]}, {"RefDes", references[i]}, {"Enabled", i != 4}});
         symbols.push_back(std::move(symbol));
     }
+    input.rows().update("Part", symbols[5].part, {{"PartType", std::int64_t{2}}});
     const auto users = *input.rows().child(symbols.front().part, "UserFields");
     input.rows().update("ComponentUserField", input.rows().children(users, "UserField").front(), {{"Name", u"  "}});
+    const auto disabled_users = *input.rows().child(symbols[4].part, "UserFields");
+    input.rows().update("ComponentUserField", input.rows().children(disabled_users, "UserField").front(),
+        {{"Name", u"Only Disabled"}});
     (void)input.rows().append("SheetDrawings", head.schematic, "Shapes");
     const auto settings = input.rows().append("Settings", head.schematic, "Settings");
     input.project_extensions(head, settings, {});
     input.modernize_labels(head, settings, symbols);
     input.modernize_geometry(symbols, {});
     input.modernize_cache(head, symbols);
-    input.modernize_user_field_names(symbols);
+    input.modernize_user_fields(head, symbols);
     const auto document = input.finish_records();
     document.validate();
     const auto schematic = document.root().child("Schematic");
+    require(std::ranges::none_of(schematic.child("ShowUserfield_Global").children("pt"),
+        [](const auto& row) { return row.text("Name") == u"Only Disabled"; }),
+        "disabled placed fields do not populate the legacy global choices");
     const auto slots = schematic.child("CacheLib").child("Slots");
     const auto first = slots.child("Slot");
-    require(slots.child_count("Slot") == 2 && first.child_count("Definition") == 2
+    require(slots.child_count("Slot") == 3 && first.child_count("Definition") == 2
         && first.child("Definition", 1).child("Part").text("Name") == u"Alternate"
         && slots.child("Slot", 1).child("Definition").child("Part").text("Name") == u"Sense"
-        && schematic.integer("DesignCache_Count") == 1 && schematic.child("DesignCache_Links").child_count("Link") == 2,
+        && schematic.integer("DesignCache_Count") == 2 && schematic.child("DesignCache_Links").child_count("Link") == 3,
         "first-use symbol names keep only the first physical component and all its variants");
+    const auto placed = schematic.child("Components");
+    const auto port = placed.child("Part", 5);
+    require(placed.child_count("Part") == names.size() && port.text("Name") == u"Port" && port.text("RefDes").empty()
+        && port.child("Pattern").child("Pads").child_count("Pad") != 0
+        && slots.child("Slot", 2).child("Definition").child("Part").text("Name").empty()
+        && placed.child("Part", 6).text("RefDes") == u"Q1",
+        "a late unassigned port keeps its placed data, and an assigned blank name still creates a cache entry");
     require(schematic.child("DesignCache_Links").child("Link").target("Slot") == first,
         "synthesized links are published as slot identities");
     const auto original = schematic.child("Components").child("Part");
@@ -1796,6 +2149,74 @@ void legacy_embedded_library() {
         && pattern.child("Shapes").child("Shape").integer("Type") == 0
         && placed_pattern.child("Shapes").child("Shape").integer("Type") == 7,
         "copied patterns own their links and their drawing boundary settings");
+}
+
+void stable_dch_grid_encoding() {
+    const auto document = schematic::new_schematic();
+    auto settings = document.root().child("Schematic").child("Settings");
+    const auto just_above_half_tick = std::nextafter(.47625, 1.);
+    for (const auto source : {just_above_half_tick, 1000. / 91.5, 1000. / 2307.5, std::nextafter(400., 0.)}) {
+        settings.set("GridSize", source);
+        for (const auto version : schematic::dch_write_versions()) {
+            const auto first = schematic::write_dch(document, {.version = version});
+            const auto reopened = schematic::read_dch(first);
+            const auto saved = reopened.root().child("Schematic").child("Settings").number("GridSize");
+            require(std::abs(saved - source) < .0001 && schematic::write_dch(reopened, {.version = version}) == first,
+                "the saved grid fraction and legacy field are stable across DCH saves");
+            if (source == just_above_half_tick)
+                require(saved == .47625, "the compatibility field follows the fractional grid at a rounding tie");
+        }
+        require(settings.number("GridSize") == source, "grid output preserves the editable input value");
+    }
+}
+
+void stable_dch_footprint_drawing_boundaries() {
+    auto document = schematic::new_schematic();
+    auto design = document.root().child("Schematic");
+    auto part = design.child("Components").add("Part",
+        schematic::new_part(design.child("Pages").child("Page"), u"Connector", u"J1"));
+    auto pattern = part.child("Pattern");
+    pattern.update({{"Width", 18.}, {"Height", 12.}});
+    auto shapes = pattern.child("Shapes");
+    for (const auto kind : {-1, -1, 1, -1}) {
+        auto shape = shapes.add("Shape", detail::default_schematic_footprint_drawing());
+        shape.set("Type", std::int64_t{kind});
+        auto points = shape.child("Points_New");
+        for (const auto x : {-3., 3.})
+            (void)points.add("pt", {"Point", {{"X", x}, {"Y", 2.}}, {}});
+    }
+
+    const auto normal = schematic::write_dch(document);
+    const auto layout = detail::dch_footprint_layouts(normal);
+    const auto& drawings = layout.placed.at(0).drawings;
+    const std::array expected{0, -1, 1, 0};
+    require(drawings.size() == expected.size(), "DCH keeps the interior drawing slots");
+    for (std::size_t i = 0; i < drawings.size(); ++i)
+        require(drawings[i].type == expected[i], "DCH emits zero only for the equivalent inactive boundary kind");
+
+    wire::Writer old_kind;
+    old_kind.integer(-1);
+    auto old_file = normal;
+    std::size_t boundaries = 0;
+    for (const auto& range : detail::dch_compatibility_spans(normal)) {
+        if (range.field != detail::DchCompatibilityField::boundary_drawing_kind) continue;
+        require(range.end - range.begin == old_kind.data().size(), "reserved kind occupies one saved integer");
+        std::ranges::copy(old_kind.data(), old_file.begin() + range.begin);
+        ++boundaries;
+    }
+    require(boundaries == 2, "only the two inactive boundary kinds are equivalent");
+    const auto restored = schematic::read_dch(old_file);
+    const auto saved = restored.root().child("Schematic").child("Components").child("Part")
+        .child("Pattern").child("Shapes");
+    for (std::size_t i = 0; i < expected.size(); ++i) {
+        const auto shape = saved.child("Shape", i);
+        const auto points = shape.child("Points_New");
+        require(shape.integer("Type") == expected[i] && points.child_count("pt") == 2
+            && points.child("pt", 0).number("X") == -3. && points.child("pt", 1).number("Y") == 2.,
+            "import normalizes the reserved drawing kind and preserves the physical points");
+    }
+    require(schematic::write_dch(restored) == normal && shapes.child("Shape").integer("Type") == -1,
+        "reserved drawing normalization settles on the first write and leaves the edited source unchanged");
 }
 
 void binary_common_extensions() {
@@ -2438,11 +2859,21 @@ void compact_asc_records() {
     const auto kept_pattern = kept_part.child("Pattern");
     const auto kept_pads = kept_pattern.child("Pads");
     const auto kept_pad = kept_pads.child("Pad", 1);
+    const auto kept_dimension = kept_pattern.child("Dimensions").child("Dimension");
     require(kept_pads.child_count("Pad") == 3 && kept_pad.integer("Number_New") == 1
         && kept_pin.target("Pad") == kept_pad
-        && kept_pattern.child("Dimensions").child("Dimension").target("Attachment1") == kept_pad
+        && kept_dimension.target("Attachment1") == kept_pad
         && kept_pattern.child("InternalConnections").child("IntCon").target("Pad1") == kept_pad,
         "ASC compacts pads using the same current identity for pins, dimensions and pad links");
+    require(kept_dimension.get("FontMono") == Value{false}, "ASC dimensions without a font flag use proportional text");
+    auto with_font = ascii;
+    const auto dimension_start = with_font.find(u"(Dimension\n");
+    require(dimension_start != std::u16string::npos, "the ASC fixture includes a dimension");
+    with_font.insert(dimension_start + std::u16string_view{u"(Dimension"}.size(), u" (FontMono \"Y\")");
+    const auto explicit_font = schematic::read_asc(with_font);
+    require(explicit_font.root().child("Schematic").child("Components").child("Part").child("Pattern")
+                .child("Dimensions").child("Dimension").get("FontMono") == Value{true},
+        "ASC reading retains an explicit monospaced dimension font");
     require(schematic::write_dch(document) == before && schematic::write_asc(reopened, context) == ascii,
         "ASC compaction preserves the source and stabilizes after reopening");
     require(std::ranges::any_of(report.notices, [](const auto& notice) {
@@ -2515,6 +2946,55 @@ void imported_route_vertices() {
     require(report.notices.empty(), "running the vertex rules again leaves the normalized case stable");
 }
 
+void imported_coincident_host_junctions() {
+    enum class OtherUse { none, active, dependent };
+    for (const bool vertical : {false, true}) for (const bool reverse : {false, true})
+        for (const auto other_use : {OtherUse::none, OtherUse::active, OtherUse::dependent}) {
+            auto document = schematic::new_schematic();
+            const auto drawing = document.root().child("Schematic");
+            const auto page = drawing.child("Pages").child("Page");
+            auto net = drawing.child("Nets").add("Net", schematic::new_net(u"Coincident host"));
+            const auto part = drawing.child("Components").add("Part", schematic::new_part(page, u"Terminal", u"J1"));
+            auto pin = part.child("Pins").add("Pin", schematic::new_pin());
+            pin.update({{"X", vertical ? 0. : 10.}, {"Y", vertical ? 10. : 0.}, {"Length", 0.}});
+            schematic::assign_net(pin, net);
+
+            auto lines = net.child("Lines");
+            auto host = lines.add("Line", vertical ? route({{10, 0, -1}, {10, 10, 1}, {10, 10, 0}, {10, 10, 0}})
+                                                   : route({{0, 10, -1}, {10, 10, 0}, {10, 10, 0}, {10, 10, 1}}));
+            host.set("Sheet", page);
+            const auto host_points = host.child("Points").children("pt");
+            auto branch = lines.add("Line", reverse
+                ? (vertical ? route({{10, 10, -1}, {0, 10, 0}}) : route({{10, 10, -1}, {10, 0, 1}}))
+                : (vertical ? route({{0, 10, -1}, {10, 10, 0}}) : route({{10, 0, -1}, {10, 10, 1}})));
+            const auto endpoint = reverse ? "Endpoint1" : "Endpoint2";
+            const auto pinned = reverse ? "Endpoint2" : "Endpoint1";
+            const auto start = reverse ? "SegmentStart1" : "SegmentStart2";
+            branch.update({{endpoint, host_points[2]}, {start, host_points[1]}, {pinned, pin}, {"Sheet", page}});
+
+            if (other_use == OtherUse::active) net.set("ActiveRoute", host_points[2]);
+            if (other_use == OtherUse::dependent) {
+                auto lead = lines.add("Line", route({{10, 10, -1}, {16, 10, 0}}));
+                lead.update({{"SegmentStart1", host_points[2]}, {"Endpoint1", host_points[3]}, {"Sheet", page}});
+            }
+            const auto points = branch.child("Points").children("pt");
+            detail::modernize_imported_net_routes(drawing, "dch", {});
+            const auto changed = other_use == OtherUse::none;
+            require(branch.target(pinned) == pin && branch.target(endpoint) == host_points[changed ? 1 : 2]
+                && branch.target(start) == host_points[changed ? 0 : 1], "a coincident selector follows the preceding leg at the same corner");
+            require(host.child("Points").child_count("pt") == (changed ? 3u : 4u) && host_points[2].valid() != changed
+                && branch.child("Points").children("pt") == points,
+                "the unused copy can be removed while all branch geometry and other uses survive");
+            if (other_use == OtherUse::active) require(net.target("ActiveRoute") == host_points[2], "retain the selected host handle");
+            if (other_use == OtherUse::dependent)
+                require(lines.child("Line", 2).target("SegmentStart1") == host_points[2], "retain the second branch's segment");
+            ConversionReport report;
+            detail::modernize_imported_net_routes(drawing, "dch", {&report});
+            require(report.notices.empty(), "the coincident host repair is stable on another import");
+            document.validate();
+        }
+}
+
 void imported_overlapping_junctions() {
     for (const bool vertical : {false, true}) for (const bool select_duplicate : {false, true}) {
         auto document = schematic::new_schematic();
@@ -2565,6 +3045,241 @@ void imported_overlapping_junctions() {
         require(report.notices.empty(), "overlap repair is stable when repeated");
         document.validate();
     }
+}
+
+void imported_overlaps_within_the_selected_segment() {
+    enum class DependentLead { none, perpendicular, crosses_junction, ends_before_junction };
+    for (const bool join_first : {false, true}) for (const auto lead : {DependentLead::none,
+            DependentLead::perpendicular, DependentLead::crosses_junction, DependentLead::ends_before_junction})
+        for (const bool leave_along_host : {false, true}) {
+        auto document = schematic::new_schematic();
+        const auto drawing = document.root().child("Schematic");
+        auto net = drawing.child("Nets").add("Net", schematic::new_net(u"Overlap"));
+        const auto page = drawing.child("Pages").child("Page");
+        const auto part = drawing.child("Components").add("Part", schematic::new_part(page, u"Port", u"J1"));
+        auto pin = part.child("Pins").add("Pin", schematic::new_pin());
+        const auto pin_x = leave_along_host ? 10 : -10;
+        pin.update({{"X", static_cast<double>(pin_x)}, {"Y", 0.}, {"Length", 0.}});
+        schematic::assign_net(pin, net);
+        auto lines = net.child("Lines");
+        auto host = lines.add("Line", route({{0, 0, -1}, {3, 0, 0}}));
+        host.set("Sheet", page);
+        const auto host_start = host.child("Points").child("pt");
+        const auto host_end = host.child("Points").child("pt", 1);
+        auto branch = lines.add("Line", join_first ? route({{0, 0, 0}, {0, 0, 1}, {pin_x, 0, 0}})
+                                                  : route({{pin_x, 0, -1}, {0, 0, 0}, {0, 0, 1}}));
+        const auto joined = join_first ? "Endpoint1" : "Endpoint2";
+        const auto other = join_first ? "Endpoint2" : "Endpoint1";
+        const auto segment = join_first ? "SegmentStart1" : "SegmentStart2";
+        branch.update({{joined, host_end}, {segment, host_start}, {other, pin}, {"Sheet", page}});
+        const auto points = branch.child("Points");
+        const auto handle = points.child("pt", 1);
+        const auto end = points.child("pt", join_first ? 0 : 2);
+        net.set("ActiveRoute", handle);
+        if (lead != DependentLead::none) {
+            const auto x = lead == DependentLead::perpendicular ? 0 : lead == DependentLead::crosses_junction ? 7 : 2;
+            const auto y = lead == DependentLead::perpendicular ? 7 : 0;
+            const auto peer = drawing.child("Components").add("Part", schematic::new_part(page, u"Peer", u"J2"));
+            auto peer_pin = peer.child("Pins").add("Pin", schematic::new_pin());
+            peer_pin.update({{"X", double(x)}, {"Y", double(y)}, {"Length", 0.}});
+            schematic::assign_net(peer_pin, net);
+            auto dependent = lines.add("Line", route({{0, 0, -1}, {x, y, int(y != 0)}}));
+            dependent.update({{"Endpoint1", join_first ? handle : end},
+                {"SegmentStart1", join_first ? end : handle}, {"Endpoint2", peer_pin}, {"Sheet", page}});
+        }
+
+        ConversionReport report;
+        detail::modernize_imported_net_routes(drawing, "dch", {&report});
+        const auto spans_join = lead == DependentLead::none || lead == DependentLead::crosses_junction;
+        const auto expected = leave_along_host && spans_join ? 3. : 0.;
+        require(end.number("X") == expected && handle.number("X") == expected,
+            "an overlap can shorten when any dependent lead already traverses the new junction");
+        require(branch.target(joined) == host_end && branch.target(segment) == host_start &&
+                branch.target(other) == pin && net.target("ActiveRoute") == handle,
+            "shortening an overlapping lead preserves its segment, pin and selected handle");
+        require(points.child_count("pt") == 3 && host_start.number("X") == 0. && host_end.number("X") == 3.,
+            "shortening the branch preserves the host and the bend direction handle");
+        if (lead != DependentLead::none) {
+            const auto dependent = lines.child("Line", 2);
+            require(dependent.target("Endpoint1") == (join_first ? handle : end) &&
+                    dependent.target("SegmentStart1") == (join_first ? end : handle) &&
+                    dependent.child("Points").child("pt").number("X") == 0. &&
+                    dependent.child("Points").child("pt").number("Y") == 0.,
+                "shortening preserves the dependent lead's geometry and attachment");
+        }
+        report.clear();
+        detail::modernize_imported_net_routes(drawing, "dch", {&report});
+        require(report.notices.empty(), "a shortened overlap is stable on another import");
+        document.validate();
+    }
+}
+
+void imported_overlaps_at_the_host_corner() {
+    for (const bool vertical : {false, true}) for (const bool selected : {false, true}) {
+        auto document = schematic::new_schematic();
+        const auto drawing = document.root().child("Schematic");
+        auto net = drawing.child("Nets").add("Net", schematic::new_net(u"Corner"));
+        const auto page = drawing.child("Pages").child("Page");
+        const auto part = drawing.child("Components").add("Part", schematic::new_part(page, u"Port", u"J1"));
+        auto pin = part.child("Pins").add("Pin", schematic::new_pin());
+        pin.update({{"X", vertical ? 0. : 10.}, {"Y", vertical ? 10. : 0.}, {"Length", 0.}});
+        schematic::assign_net(pin, net);
+        auto lines = net.child("Lines");
+        auto host = lines.add("Line", vertical ? route({{0, 0, -1}, {0, 3, 1}, {5, 3, 0}})
+                                               : route({{0, 0, -1}, {3, 0, 0}, {3, 5, 1}}));
+        host.set("Sheet", page);
+        const auto host_points = host.child("Points");
+        const auto corner = host_points.child("pt", 1);
+        const auto continuation = host_points.child("pt", 2);
+        auto branch = lines.add("Line", vertical ? route({{0, 10, -1}, {0, 0, 1}, {0, 0, 0}})
+                                                 : route({{10, 0, -1}, {0, 0, 0}, {0, 0, 1}}));
+        branch.update({{"Endpoint1", pin}, {"Endpoint2", corner},
+            {"SegmentStart2", host_points.child("pt")}, {"Sheet", page}});
+        const auto points = branch.child("Points");
+        const auto handle = points.child("pt", 1);
+        const auto end = points.child("pt", 2);
+        if (selected) net.set("ActiveRoute", handle);
+
+        ConversionReport report;
+        detail::modernize_imported_net_routes(drawing, "dch", {&report});
+        require(branch.target("Endpoint1") == pin && branch.target("Endpoint2") == continuation &&
+                branch.target("SegmentStart2") == corner,
+            "a shortened overlap ending at a corner selects the following host segment");
+        require(end.number(vertical ? "Y" : "X") == 3. && end.integer("Dir") == (vertical ? 1 : 0) &&
+                points.child_count("pt") == (selected ? 3u : 2u) &&
+                (!selected || net.target("ActiveRoute") == handle),
+            "the corner adopts the straight lead direction and retains an explicitly selected handle");
+        require(host_points.child_count("pt") == 3 && corner.number(vertical ? "Y" : "X") == 3.,
+            "the existing host corner and geometry stay fixed");
+
+        report.clear();
+        detail::modernize_imported_net_routes(drawing, "dch", {&report});
+        require(report.notices.empty(), "the corner selector is stable through repeated import");
+        document.validate();
+    }
+}
+
+void imported_corner_handles() {
+    for (const bool join_first : {false, true}) for (const bool selected : {false, true})
+        for (const bool has_previous : {false, true}) {
+            auto document = schematic::new_schematic();
+            const auto drawing = document.root().child("Schematic");
+            auto net = drawing.child("Nets").add("Net", schematic::new_net(u"Corner"));
+            const auto page = drawing.child("Pages").child("Page");
+            const auto part = drawing.child("Components").add("Part", schematic::new_part(page, u"Port", u"J1"));
+            auto pin = part.child("Pins").add("Pin", schematic::new_pin());
+            pin.update({{"X", -8.}, {"Y", 0.}, {"Length", 0.}});
+            schematic::assign_net(pin, net);
+
+            auto lines = net.child("Lines");
+            const auto host = lines.add("Line", has_previous ? route({{0, 8, -1}, {0, 0, 1}, {0, 0, 0}, {20, 0, 0}})
+                                                              : route({{0, 0, -1}, {20, 0, 0}}));
+            const auto host_points = host.child("Points").children("pt");
+            const auto corner = host_points[host_points.size() - 2];
+            const auto end = host_points.back();
+            auto branch = lines.add("Line", join_first ? route({{0, 0, 0}, {0, 0, 1}, {-8, 0, 0}})
+                                                       : route({{-8, 0, -1}, {0, 0, 0}, {0, 0, 1}}));
+            const auto joined = join_first ? "Endpoint1" : "Endpoint2";
+            const auto other = join_first ? "Endpoint2" : "Endpoint1";
+            const auto start = join_first ? "SegmentStart1" : "SegmentStart2";
+            branch.update({{joined, end}, {start, corner}, {other, pin}});
+            const auto points = branch.child("Points");
+            const auto interior = points.child("pt", 1);
+            if (selected) net.set("ActiveRoute", interior);
+
+            ConversionReport report;
+            detail::modernize_imported_net_routes(drawing, "dch", {&report});
+            require(branch.target(joined) == (has_previous ? corner : end)
+                && branch.target(start) == (has_previous ? host_points.front() : corner)
+                && branch.target(other) == pin && host.child("Points").child_count("pt") == (has_previous ? 3u : 2u),
+                "the selected segment changes only at an existing corner, with the same host and pin");
+            require(points.child_count("pt") == (has_previous && !selected ? 2u : 3u)
+                && (!selected || net.target("ActiveRoute") == interior),
+                "only unreferenced redundant handles may be removed");
+            if (has_previous) require(points.child("pt", 1).integer("Dir") == 0, "the handle follows the straight lead");
+            require(report.notices.size() == (has_previous ? 1u : 0u), "reports reflect actual corner modernization");
+            report.clear();
+            detail::modernize_imported_net_routes(drawing, "dch", {&report});
+            require(report.notices.empty(), "settled corner handles keep their references on another load pass");
+            document.validate();
+        }
+}
+
+void imported_corner_handles_on_covered_leads() {
+    for (const bool vertical : {false, true}) for (const bool dependent : {false, true}) {
+        auto document = schematic::new_schematic();
+        const auto drawing = document.root().child("Schematic");
+        auto net = drawing.child("Nets").add("Net", schematic::new_net(u"Covered lead"));
+        const auto page = drawing.child("Pages").child("Page");
+        const auto part = drawing.child("Components").add("Part", schematic::new_part(page, u"Port", u"J1"));
+        auto pin = part.child("Pins").add("Pin", schematic::new_pin());
+        pin.update({{"X", vertical ? 4. : -8.}, {"Y", vertical ? -8. : 4.}, {"Length", 0.}});
+        schematic::assign_net(pin, net);
+        auto lines = net.child("Lines");
+        auto host = lines.add("Line", vertical ? route({{4, 3, -1}, {0, 3, 0}, {0, 7, 1}})
+                                               : route({{3, 4, -1}, {3, 0, 1}, {7, 0, 0}}));
+        host.set("Sheet", page);
+        const auto host_points = host.child("Points").children("pt");
+        auto branch = lines.add("Line", vertical ? route({{4, -8, -1}, {0, -8, 0}, {0, 7, 1}, {0, 7, 0}})
+                                                 : route({{-8, 4, -1}, {-8, 0, 1}, {7, 0, 0}, {7, 0, 1}}));
+        branch.update({{"Endpoint1", pin}, {"SegmentStart2", host_points[1]}, {"Endpoint2", host_points[2]}, {"Sheet", page}});
+        const auto points = branch.child("Points").children("pt");
+        net.set("ActiveRoute", points[2]);
+        if (dependent) {
+            auto lead = lines.add("Line", vertical ? route({{0, 7, -1}, {6, 7, 0}})
+                                                   : route({{7, 0, -1}, {7, 6, 1}}));
+            lead.update({{"SegmentStart1", points[2]}, {"Endpoint1", points[3]}, {"Sheet", page}});
+        }
+
+        ConversionReport report;
+        detail::modernize_imported_net_routes(drawing, "dch", {&report});
+        const auto axis = vertical ? "Y" : "X";
+        require(branch.target("Endpoint1") == pin && branch.target("SegmentStart2") == host_points[dependent ? 1 : 0]
+            && branch.target("Endpoint2") == host_points[dependent ? 2 : 1], "a covered lead joins the nearest existing host corner");
+        require(points[2].number(axis) == (dependent ? 7. : 3.) && points[3].number(axis) == points[2].number(axis)
+            && net.target("ActiveRoute") == points[2] && points[3].integer("Dir") == (dependent ? !vertical : vertical),
+            "a selected branch handle is retained and a dependent branch keeps its geometry");
+        require(host_points[1].number(axis) == 3. && host_points[2].number(axis) == 7., "the covered segment remains on the host");
+        report.clear();
+        detail::modernize_imported_net_routes(drawing, "dch", {&report});
+        require(report.notices.empty(), "the overlap repair settles on the first load");
+        document.validate();
+    }
+}
+
+void short_junction_pin_checks_require_a_proposed_repair() {
+    auto document = schematic::new_schematic();
+    const auto drawing = document.root().child("Schematic");
+    const auto page = drawing.child("Pages").child("Page");
+    auto components = drawing.child("Components");
+    auto nets = drawing.child("Nets");
+    auto net = nets.add("Net", schematic::new_net(u"Branch"));
+    const auto part = components.add("Part", schematic::new_part(page, u"Port", u"J1"));
+    auto pins = part.child("Pins");
+    auto pin = pins.add("Pin", schematic::new_pin());
+    pin.update({{"X", -15.}, {"Y", 1.}, {"Length", 0.}});
+    schematic::assign_net(pin, net);
+    auto wires = net.child("Lines");
+    auto host = wires.add("Line", route({{-10, 0, -1}, {10, 0, 0}}));
+    host.set("Endpoint1", pin);
+    const auto host_points = host.child("Points");
+    auto branch = wires.add("Line", route({{0, 0, -1}, {0, 10, 1}}));
+    const auto branch_points = branch.child("Points");
+    branch.update({{"Endpoint1", host_points.child("pt", 1)}, {"SegmentStart1", host_points.child("pt")}});
+
+    ConversionReport report;
+    detail::modernize_imported_net_routes(drawing, "asc", {&report});
+    require(report.notices.empty() && branch_points.child_count("pt") == 2 && host.target("Endpoint1") == pin,
+        "a settled branch does not defer a repair because of its host pin coordinates");
+
+    auto tail = branch_points.child("pt", 1);
+    tail.set("X", 3.);
+    detail::modernize_imported_net_routes(drawing, "asc", {&report});
+    require(report.notices.size() == 1 && report.notices.front().rule == "route-normalization-deferred"
+        && report.notices.front().severity == Severity::warning && tail.number("X") == 3.
+        && branch.target("Endpoint1") == host_points.child("pt", 1),
+        "a proposed junction change still defers when the host pin cannot be verified");
+    document.validate();
 }
 
 void imported_short_junctions() {
@@ -3181,22 +3896,27 @@ void binary_simulation_and_recent_fields() {
 int main() {
     try {
         placed_records();
+        net_class_routing_dimensions();
         public_asc_output_version();
         pad_activity_follows_slot();
         hierarchy_edits();
         hierarchy_export_projection();
         multipart_export_projection();
         public_asc_input();
+        asc_placed_pad_boundaries();
         asc_output_connectivity();
         binary_output_prefix();
         stable_binary_caption_geometry();
         net_members();
         bound_symbol_text_edits();
         projected_symbol_markings();
+        stable_asc_generated_caption();
+        stable_asc_marking_angles();
         asc_export_options();
         cache_prefix_edits();
         binary_prefix();
         binary_placed_symbol();
+        legacy_label_text_envelope();
         legacy_label_font_context();
         binary_bound_text_storage();
         binary_placed_footprint();
@@ -3206,15 +3926,25 @@ int main() {
         compact_asc_records();
         coalesce_edited_routes();
         imported_route_vertices();
+        imported_coincident_host_junctions();
         imported_overlapping_junctions();
+        imported_overlaps_within_the_selected_segment();
+        imported_overlaps_at_the_host_corner();
+        imported_corner_handles();
+        imported_corner_handles_on_covered_leads();
+        short_junction_pin_checks_require_a_proposed_repair();
         imported_short_junctions();
         binary_canceled_buses();
         binary_layout_and_settings();
         binary_early_extensions();
         binary_library_cache();
         asc_library_cache();
+        stable_asc_footprint_compatibility_points();
+        stable_asc_footprint_at_rounded_pad_angle();
         legacy_symbol_geometry();
         legacy_embedded_library();
+        stable_dch_grid_encoding();
+        stable_dch_footprint_drawing_boundaries();
         binary_common_extensions();
         binary_drawing_extensions();
         binary_project_extensions();

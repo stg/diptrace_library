@@ -17,7 +17,7 @@ LibraryImport::Node append_part(LibraryImport& rows, LibraryImport::Node definit
         {"Component_CategoryName", u""}, {"Component_CategoryIndex", -1}, {"Datasheet", u""},
         {"Name", u""}, {"RefDes", u""}, {"Verification", Tuple(7, Value{false})}};
     if (pcb) values.push_back({"Number1", 0});
-    else values.insert(values.end(), {{"HierarchyPage", 0}, {"ModelNote", u""}});
+    else values.push_back({"HierarchyPage", 0});
     return rows.append(part_type, definition, "Part", values);
 }
 
@@ -37,8 +37,11 @@ XmlCachedSymbol::XmlCachedSymbol(LibraryImport& rows, Node definition, Node cate
       groups_(rows_.append(pcb_ ? "PcbLocalGroups" : "LocalGroups", variant_.part, "Groups")),
       model_(rows_.append("ModelBody", variant_.part, "ModelBody")),
       users_(rows_.append("ComponentUserFields", variant_.part, "UserFields")),
-      supplier_(rows_.append("Suppliers", variant_.part, "Suppliers", {{"PartNumber", u""}, {"Manufacturer", u""},
-          {"Pattern", u""}, {"Supplier", u""}, {"Currency", u""}, {"SourceLocator", u""}})),
+      supplier_([&]() -> std::optional<Node> {
+          if (pcb_) return std::nullopt;
+          return rows_.append("Suppliers", variant_.part, "Suppliers", {{"PartNumber", u""}, {"Manufacturer", u""},
+              {"Pattern", u""}, {"Supplier", u""}, {"Currency", u""}, {"SourceLocator", u""}});
+      }()),
       categories_(rows_.append("Classifications", variant_.part, "Component_CategoryTypes")) {}
 
 void XmlCachedSymbol::notice(std::string rule, std::string message, Severity severity) const {
@@ -99,9 +102,17 @@ void XmlCachedSymbol::end(std::string_view, xml::Position) {
         break;
     case Element::suppliers: {
         std::vector<NamedValue> supplier;
-        for (const auto name : {"PartNumber", "Manufacturer", "Pattern", "Supplier", "Currency"})
-            supplier.push_back({name, f.text(name, u"")});
-        rows_.update("Suppliers", supplier_, supplier);
+        bool assigned = false;
+        for (const auto name : {"PartNumber", "Manufacturer", "Pattern", "Supplier", "Currency"}) {
+            auto value = f.text(name, u"");
+            assigned |= !value.empty();
+            supplier.push_back({name, std::move(value)});
+        }
+        if (supplier_) rows_.update("Suppliers", *supplier_, supplier);
+        else if (assigned) {
+            supplier.push_back({"SourceLocator", u""});
+            (void)rows_.append("Suppliers", variant_.part, "Suppliers", supplier);
+        }
         break;
     }
     case Element::user: {

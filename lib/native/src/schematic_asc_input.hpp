@@ -55,6 +55,7 @@ private:
     void suppliers(Reader, Node part);
     [[nodiscard]] PlacedPin* placed_pin(std::int64_t part, std::int64_t pin);
     void bind_pin_net_claims();
+    void bind_pin_pads(Node part, Node pattern, bool placed);
     void cache(Reader, Node schematic);
     void cache_links(Reader, Node schematic);
     void simulation(Reader, Node schematic);
@@ -89,6 +90,7 @@ private:
     SavedConnectivity connectivity_;
     SavedRouteKeys part_keys_;
     std::vector<PlacedSymbol> parts_;
+    std::vector<Node> unavailable_pin_pads_;
 };
 
 void bind_local_group(LibraryImport&, Node, std::string_view type, std::span<const Node> groups,

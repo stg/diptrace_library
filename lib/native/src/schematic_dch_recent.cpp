@@ -1,9 +1,38 @@
 #include "schematic_dch_input.hpp"
 #include "schematic_dch_revisions.hpp"
 
+#include <algorithm>
+#include <numbers>
+
 namespace diptrace::detail {
 namespace {
 using Node = LibraryImport::Node;
+
+bool empty_drawing_boundary_pad(LibraryImport& rows, Node pad) {
+    const auto position = rows.integer("Pad", pad, "Number_New");
+    if ((position != -1 && position != 0) || rows.integer("Pad", pad, "PadShape_New") != 0
+            || rows.integer("Pad", pad, "PadHoleType") != 0 || rows.boolean("Pad", pad, "Sided")
+            || rows.boolean("Pad", pad, "SurfacePad"))
+        return false;
+    auto& assembler = rows.assembler();
+    const auto group_field = rows.field("Pad", "GroupRef");
+    if (assembler.target_ordinal(pad, group_field)) return false;
+    const auto group = assembler.get(pad, group_field);
+    if (!std::holds_alternative<Null>(group) && group != Value{std::int64_t{-1}})
+        return false;
+    for (const auto name : {"Name", "StringNumber"})
+        if (!std::get<std::u16string>(rows.get("Pad", pad, name)).empty()) return false;
+    const auto angle = rows.number("Pad", pad, "PadAngle");
+    if (angle != 0. && angle != std::numbers::pi / 2.) return false;
+    for (const auto field : {"X", "Y", "PadShape_X", "PadShape_Y", "PadCorner"})
+        if (rows.number("Pad", pad, field) != 0.) return false;
+    const auto size = rows.number("Pad", pad, "PadWidth_New");
+    if ((size != -1. && size != 0.) || rows.number("Pad", pad, "PadHeight_New") != size
+            || rows.number("Pad", pad, "PadHole") != size || rows.number("Pad", pad, "PadHoleH") != size)
+        return false;
+    if (!rows.children(pad, "PadTerminal").empty()) return false;
+    return std::ranges::all_of(rows.children(pad), [&](Node child) { return rows.children(child).empty(); });
+}
 }
 
 void DchInput::recent_extensions(const DchPreamble& head, Node settings_record, Node simulator,
@@ -14,8 +43,19 @@ void DchInput::recent_extensions(const DchPreamble& head, Node settings_record, 
     if (version_ >= pattern_pad_links_since) {
         const auto link_pads = [&](Node pattern) {
             const auto pads = rows_.children(*rows_.child(pattern, "Pads"), "Pad");
+            std::optional<bool> empty_boundary;
             for (const auto shape : rows_.children(*rows_.child(pattern, "Shapes"), "Shape")) {
+                const auto start = input_.position();
                 const auto slot = integer();
+                // Revision 48 text imports can save zero for an unassigned
+                // drawing. A blank opening slot has no physical pad to bind.
+                if (version_ == pattern_pad_links_since && pads.size() > 1 && (slot == 0 || (compatibility_ && slot == -1))) {
+                    if (!empty_boundary) empty_boundary = empty_drawing_boundary_pad(rows_, pads.front());
+                    if (*empty_boundary) {
+                        compatibility_field(DchCompatibilityField::drawing_boundary_pad, start);
+                        continue;
+                    }
+                }
                 if (slot >= 0 && static_cast<std::uint64_t>(slot) < pads.size())
                     rows_.resolve(shape, "Pad", pads[static_cast<std::size_t>(slot)]);
                 else if (slot != -1)

@@ -72,13 +72,14 @@ void SchematicXmlPlacement::close(XMLFields& fields) {
     entry.variant = fields.integer("ComponentPart", 0);
     entry.sheet = fields.integer("Sheet", 0);
     entry.group = fields.integer("Group", -1);
+    if (const auto block_id = fields.take("BlockId")) entry.block_id = block_id->integer();
     const auto [turns, degrees] = placement(fields.number("Angle", 0.), entry.at);
     entry.turns = turns;
     const auto p = units_.from_xml({fields.number("X", 0.), fields.number("Y", 0.)});
     const auto default_font = fields.number("MarkingFontSize", 6.);
     std::vector<NamedValue> values{{"X", p.x}, {"Y", p.y}, {"Angle", degrees},
         {"RefDes", fields.text("RefDes", u"")}, {"PartNumber", fields.integer("PartNumber", 0)},
-        {"HiddenId", fields.integer("UpdateId", 0)}, {"PageHiddenId", fields.integer("BlockId", 0)},
+        {"HiddenId", fields.integer("UpdateId", 0)},
         {"PartName", fields.text("PartName", u"")}, {"PartDescriptor", fields.text("PartRefDes", u"")},
         {"BaseName", fields.text("BaseName", u"")}, {"PartString", fields.text("PartString", u"")},
         {"MarkingFontSize", fields.number("MarkingFontSizeFloat", default_font)}};
@@ -133,11 +134,13 @@ void SchematicXmlPlacement::pin_override(XMLFields& fields) {
     pins.push_back({fields.integer("NetId", -1), fields.boolean("NotConnected", false)});
 }
 
-void SchematicXmlPlacement::instantiate(Entry& entry, Node definition) {
+void SchematicXmlPlacement::instantiate(Entry& entry, Node definition, std::optional<Node> primary_pattern) {
     const auto symbol = rows_.child(definition, "Part").value();
     std::vector<NamedValue> values;
     copy_fields(rows_, values, "CachedPart", symbol,
         {"PartType", "Type", "HierarchyPage", "Number2", "LockProperties", "ModelType", "ModelString"});
+    const auto block = rows_.integer("CachedPart", symbol, "PartType") == 4;
+    values.push_back({"PageHiddenId", entry.block_id.value_or(block ? 0 : -1)});
     for (const auto name : entry.inherited) values.push_back({std::string(name), rows_.get("CachedPart", symbol, name)});
     const auto swap = entry.turns % 2;
     values.push_back({"Width", rows_.get("CachedPart", symbol, swap ? "Height" : "Width")});
@@ -147,25 +150,43 @@ void SchematicXmlPlacement::instantiate(Entry& entry, Node definition) {
     values.push_back({"Origin_X", origin.x});
     values.push_back({"Origin_Y", origin.y});
     rows_.update("Part", entry.node, values);
+    if (current_defaults_ && rows_.get("Part", entry.node, "BaseName") == Value{u""}) {
+        const auto label = rows_.get("Part", entry.node, "Name");
+        if (label != Value{u""}) rows_.update("Part", entry.node, {{"BaseName", label}});
+    }
 
     auto& assembler = rows_.assembler();
     (void)assembler.copy_subtree(rows_.child(symbol, "ModelBody").value(), entry.node, "ModelBody");
     const auto supplier = assembler.copy_subtree(rows_.child(symbol, "Suppliers").value(), entry.node, "Suppliers");
-    rows_.update("Suppliers", supplier, {{"MainSupplier", false}});
     (void)rows_.append("Prices", supplier, "Prices");
-    const auto footprint = assembler.copy_subtree(rows_.child(definition, "Pattern").value(), entry.node, "Pattern");
-    instantiate_pins(entry, symbol, footprint);
+    const auto pattern = primary_pattern ? *primary_pattern : rows_.child(definition, "Pattern").value();
+    const auto footprint = assembler.copy_subtree(pattern, entry.node, "Pattern");
+    const auto pad_table = rows_.child(footprint, "Pads").value();
+    const auto pad_targets = rows_.children(pad_table, "Pad");
+    // An unattached secondary cache variant has no pad rows. A placement
+    // without an inherited footprint still gets the ordinary boundary slots.
+    if (pad_targets.empty()) {
+        append_unattached_schematic_pad_slots(rows_, pad_table);
+        if (current_defaults_)
+            rows_.update("Pattern", footprint, {{"RecoveryCode_Generator", true}, {"RecoveryCode_Model", true}});
+    }
+    instantiate_pins(entry, symbol, pad_targets, primary_pattern.has_value());
     instantiate_drawings(entry, symbol);
     normalize_placed_user_field_names(rows_, entry.node);
     normalize_placed_caption_text(rows_, entry.node);
 }
 
-void SchematicXmlPlacement::instantiate_pins(Entry& entry, Node symbol, Node footprint) {
+void SchematicXmlPlacement::instantiate_pins(Entry& entry, Node symbol, const std::vector<Node>& pads, bool shared_pattern) {
     const auto source = rows_.children(rows_.child(symbol, "Pins").value(), "Pin");
     if (source.size() != entry.overrides.size()) throw xml::Error(entry.at, "XML instance pin count differs from its symbol definition");
     const auto collection = rows_.append("Pins", entry.node, "Pins");
-    const auto pads = rows_.children(rows_.child(footprint, "Pads").value(), "Pad");
     const auto pad_field = rows_.field("CachedPin", "Pad");
+    KeyMap pad_keys;
+    if (shared_pattern && rows_.integer("CachedPart", symbol, "PartType") == 0) {
+        const auto id = rows_.field("Pad", "Id");
+        for (const auto pad : pads)
+            if (rows_.assembler().has(pad, id)) pad_keys.emplace(rows_.integer("Pad", pad, "Id"), pad);
+    }
     entry.pins.reserve(source.size());
     std::vector<NamedValue> values;
     for (std::size_t index = 0; index < source.size(); ++index) {
@@ -180,9 +201,18 @@ void SchematicXmlPlacement::instantiate_pins(Entry& entry, Node symbol, Node foo
         const auto pad = rows_.assembler().target_ordinal(from, pad_field);
         values.insert(values.end(), {{"X", p.x}, {"Y", p.y}, {"Orientation", (orientation % 4 + 4 - entry.turns) % 4},
             {"Group", group_number(rows_, from, "CachedPin")}, {"NoConnect", entry.overrides[index].no_connect}});
-        if (!pad) values.push_back({"Pad", rows_.get("CachedPin", from, "Pad")});
+        std::optional<Node> target;
+        if (pad) target = pads.at(*pad);
+        else {
+            auto selector = rows_.get("CachedPin", from, "Pad");
+            if (const auto* key = std::get_if<std::int64_t>(&selector); key && *key >= 0 && !pad_keys.empty()) {
+                if (const auto resolved = pad_keys.find(*key); resolved != pad_keys.end()) target = resolved->second;
+                else selector = missing(*key);
+            }
+            if (!target) values.push_back({"Pad", std::move(selector)});
+        }
         const auto pin = rows_.append("Pin", collection, "Pin", values);
-        if (pad) rows_.resolve(pin, "Pad", pads.at(*pad));
+        if (target) rows_.resolve(pin, "Pad", *target);
         entry.pins.push_back({pin, entry.overrides[index].net_key});
     }
 }
@@ -227,7 +257,7 @@ void SchematicXmlPlacement::instantiate_drawings(Entry& entry, Node symbol) {
 }
 
 void SchematicXmlPlacement::bind(SchematicXmlLibrary* library, const KeyMap& sheets, const KeyMap& groups,
-        std::span<const Node> pages) {
+        std::span<const Node> pages, std::size_t cache_count) {
     for (auto& entry : entries_) {
         const auto definition = library ? library->definition(entry.style, entry.variant) : std::nullopt;
         if (!definition) throw xml::Error(entry.at, "unresolved XML component style or variant");
@@ -239,8 +269,8 @@ void SchematicXmlPlacement::bind(SchematicXmlLibrary* library, const KeyMap& she
             if (group == groups.end()) throw xml::Error(entry.at, "unresolved XML component group");
             rows_.resolve(entry.node, "GroupRef", group->second);
         }
-        instantiate(entry, definition->definition);
-        library->record_placement(*definition, entry.node);
+        instantiate(entry, definition->definition, definition->primary_pattern);
+        library->record_placement(*definition, entry.node, cache_count);
     }
     const auto lookup = [this](std::int64_t key) { return part(key); };
     for (const auto& entry : entries_) bind_imported_hierarchy_block(rows_, entry.node, false, pages, lookup);

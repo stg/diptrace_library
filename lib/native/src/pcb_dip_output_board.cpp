@@ -1,6 +1,7 @@
 #include "pcb_dip_encoder.hpp"
 #include "binary_grid_input.hpp"
 #include "binary_grid_output.hpp"
+#include "pcb_graphic_geometry.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -41,10 +42,27 @@ void DipEncoder::board_drawings() {
         integer(-1); // Current picture sources are written in the project section.
         integer(drawing.integer("GroupId"));
         for (const auto field : {"Color", "BrushColor", "FontColor"}) color(drawing, field);
-        numbers(drawing, {"PenWidth"});
+        const auto kind = drawing.integer("Type");
+        const auto filled = pcb_board_filled_drawing(kind);
+        const auto width = optional_number(drawing, "PenWidth", filled ? -1. : 0.);
+        out_.number(filled ? -1. : width);
+        if (filled && width != -1.)
+            notices_.add("pcb-filled-drawing-stroke", "Cleared a filled board drawing's unused stroke width.",
+                drawing, "Drawing geometry remains.", Severity::info);
         const auto points = pcb_children(drawing, "Points", "pt");
         count(points.size());
-        for (const auto& point : points) numbers(point, {"X", "Y"});
+        if (pcb_board_box(kind) && points.size() == 2) {
+            // These points describe bounds. Dimension anchors refer to the shape's fixed anchor numbers.
+            const auto corner = [](const Record& point) {
+                return geometry::Point{point.number("X"), point.number("Y")};
+            };
+            for (const auto bound : ordered_box(corner(points.front()), corner(points.back()))) {
+                out_.number(bound.x);
+                out_.number(bound.y);
+            }
+        } else {
+            for (const auto& point : points) numbers(point, {"X", "Y"});
+        }
         const auto lines = child(drawing, "TextLine");
         out_.text(lines.valid() && lines.child_count("pt") ? lines.child("pt").text("Text") : std::u16string{});
         texts(drawing, {"FontName"});
@@ -233,8 +251,15 @@ void DipEncoder::drawing_text_extensions(const Record& drawing) {
     integers(drawing, {"TextHorz", "TextVert", "TextAlign"});
     numbers(drawing, {"LineSpacing"}, 1.2);
     const auto lines = pcb_children(drawing, "TextLine", "pt");
-    count(lines.size());
-    for (const auto& line : lines) texts(line, {"Text"});
+    if (lines.size() == 1 && drawing.type() == "PcbBoardDrawing"
+            && pcb_board_geometric_drawing(drawing.integer("Type")) && lines.front().text("Text").empty()) {
+        count(0);
+        notices_.add("pcb-geometric-empty-line", "DIP omits an empty drawing compatibility line.", drawing,
+            "The geometric drawing remains available.", Severity::info);
+    } else {
+        count(lines.size());
+        for (const auto& line : lines) texts(line, {"Text"});
+    }
 }
 
 void DipEncoder::board_drawing_extensions() {

@@ -1,4 +1,5 @@
 #include "pcb_asc_placement.hpp"
+#include "pcb_teardrop_fields.hpp"
 
 #include "pcb_import.hpp"
 #include "pcb_import_frame.hpp"
@@ -91,19 +92,20 @@ std::optional<Node> PlacedPads::dimension_target(PcbDimensionTarget mode, std::i
 
 Fields take_teardrop_fields(Fields& properties) {
     Fields values;
+    // Also recover net modes written with the pad spelling by older library builds.
     rename(properties, u"TearDrop_Trace", u"Teardrop_Trace");
-    for (const auto& [boundary, field] : teardrop_fields)
-        if (auto value = properties.extract(boundary); !value.empty()) values.insert(std::move(value));
+    for (const auto& field : pcb_teardrop_fields)
+        if (auto value = properties.extract(field.asc_name); !value.empty()) values.insert(std::move(value));
     return values;
 }
 
 void read_teardrop_fields(LibraryImport& rows, Node owner, Fields& properties) {
     constexpr auto type = "TeardropParameters";
     Values values;
-    for (const auto& [boundary, field] : teardrop_fields)
-        if (const auto value = take(properties, boundary))
-            add_field(values, rows.definition(type, unicode::to_utf8(field)), *value);
-    if (!values.empty()) (void)rows.append(type, owner, "TeardropParams", values);
+    for (const auto& field : pcb_teardrop_fields)
+        if (const auto value = take(properties, field.asc_name))
+            add_field(values, rows.definition(type, field.name), *value);
+    if (!values.empty() && !default_pcb_teardrop_fields(values)) (void)rows.append(type, owner, "TeardropParams", values);
 }
 
 PlacementInput::PlacementInput(LibraryImport& rows, std::span<const Node> layers, std::span<const Node> vias,
@@ -113,6 +115,7 @@ PlacementInput::PlacementInput(LibraryImport& rows, std::span<const Node> layers
 
 PlacedPads PlacementInput::read(Node board, std::optional<Reader> input, bool keep_footprints) {
     keep_footprints_ = keep_footprints;
+    rotate_markings_ = flag(rows_, board, "Board", "CompRotate", pcb_default_rotate_markings);
     if (const auto settings = rows_.child(board, "Settings"))
         show_fiducials_ = flag(rows_, *settings, "PcbSettings", "ShowCompFiducials", true);
     const auto collection = rows_.append("PcbComponents", board, "Components");
@@ -250,7 +253,11 @@ void PlacementInput::component(Reader& input, Node collection) {
         bounds = footprint_bounds(rows_, body, physical_type, visibility == 1 || (visibility == 0 && show_fiducials_));
         size_pattern(rows_, pattern, bounds);
     }
-    if (bounds) rebase_placement(rows_, node, pattern, body, bounds->center(), !standalone);
+    if (bounds) {
+        const auto center = bounds->center();
+        rebase_placement(rows_, node, pattern, body, center, !standalone, rotate_markings_);
+        pads_.placements.back().printed_center = center;
+    }
     const auto hidden = choice(rows_, node, component_type, "HiddenId", -1);
     if (!bind_pcb_hierarchy_path(rows_, node, blocks_, positions(hierarchy), hidden, physical_type, unavailable_blocks_))
         throw asc::Error(where, "PCB ASC hierarchy path does not end in the component identity");
@@ -344,7 +351,8 @@ void PlacementInput::read_pads(Node pattern, std::int64_t component, std::option
             matching_slots.push_back(pad);
             if (dimensions) dimensions->pads.back() = pad;
         }
-        points(pad, contour, "PadPoints_New");
+        if (contour && contour->next_kind() == Kind::close) contour->end();
+        else points(pad, contour, "PadPoints_New");
         terminals(pad, terminal);
         paste(pad, top_paste, "PadMask_TopSegments");
         paste(pad, bottom_paste, "PadMask_BotSegments");
@@ -372,13 +380,14 @@ void FootprintRows::points(Node owner, std::optional<Reader> input, std::string_
 void FootprintRows::paste(Node owner, std::optional<Reader> input, std::string_view kind) {
     if (!input) return;
     const auto expected = input->next_kind() == Kind::atom ? std::optional{input->count()} : std::nullopt;
-    const auto list = rows_.append("PasteSegments", owner, kind);
+    const auto list = input->next_kind() == Kind::open
+        ? std::optional{rows_.append("PasteSegments", owner, kind)} : std::nullopt;
     std::size_t count = 0;
     while (input->next_kind() == Kind::open) {
         input->begin(u"pt");
         const auto x1 = length(*input), y1 = length(*input), x2 = length(*input), y2 = length(*input);
         input->end();
-        (void)rows_.append("PasteSegment", list, "pt", {{"X1", x1}, {"Y1", y1}, {"X2", x2}, {"Y2", y2}});
+        (void)rows_.append("PasteSegment", *list, "pt", {{"X1", x1}, {"Y1", y1}, {"X2", x2}, {"Y2", y2}});
         ++count;
     }
     input->end();
@@ -454,12 +463,13 @@ void PlacementInput::read_drawings(Node pattern, std::optional<Reader> input, Lo
         if (dimensions) dimensions->shapes.emplace_back();
         if (type <= 0) continue;
         auto coordinates = take(properties, u"Points"), lines = take(properties, u"TextLines");
+        // The placed drawing header supplies the stroke. Some ASC files repeat it as a named field.
+        if (const auto repeated_width = take(properties, u"Width")) (void)read_field(*repeated_width, length);
         rename(properties, u"Marking_Generated", u"MarkingGenerated");
         Values values{{"Type", type}, {"Locked", locked}, {"FontName", std::u16string(font)}, {"VectorFont", vector},
-            {"FontSize", size}, {"FontScale", scale}, {"FontWidth", font_width}, {"TextShow", show}};
+            {"FontSize", size}, {"FontScale", scale}, {"FontWidth", font_width}, {"UserField", show}, {"Width", width}};
         if (!properties.contains(u"Layer")) values.push_back({"Layer", layer});
         if (!properties.contains(u"TextAngle")) values.push_back({"TextAngle", angle});
-        if (!properties.contains(u"Width")) values.push_back({"Width", width});
         named(std::move(properties), drawing_type, values);
         const auto drawing = rows_.append(drawing_type, list, "Shape", values);
         if (dimensions) dimensions->shapes.back() = drawing;
@@ -511,6 +521,7 @@ void PlacementInput::dimensions(Node pattern, Reader input, LocalFootprint& obje
         };
         const std::array ends{endpoint(u"1"), endpoint(u"2")};
         Values values{{"Enabled", true}, {"Anchor1", Null{}}, {"Anchor2", Null{}}};
+        if (!properties.contains(u"FontMono")) values.push_back({"FontMono", false});
         named(std::move(properties), dimension_type, values);
         const auto dimension = rows_.append(dimension_type, list, "Dimension", values);
         if (!imported_dimensions_.bind_local(rows_, dimension, ends, objects, dimension_type, drawing_type))

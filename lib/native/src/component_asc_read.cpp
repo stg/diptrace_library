@@ -21,10 +21,9 @@ constexpr auto shape_type = "LibrarySymbolDrawing";
 
 class Decoder : private AscFootprintInput {
     struct PendingPin { Node source; std::int64_t pad; };
-    struct Member { Node source; std::string_view type; std::int64_t group; };
     struct Symbol {
-        std::vector<Member> members;
-        ComponentSlots groups;
+        std::vector<ComponentGroupSelection> members;
+        LibraryGroupKeys groups;
         std::optional<geometry::Bounds> bounds;
         void include(std::optional<geometry::Bounds> value) {
             if (value) bounds = bounds ? bounds->united(*value) : value;
@@ -35,6 +34,7 @@ class Decoder : private AscFootprintInput {
     std::optional<Node> catalogue_;
     std::vector<Entry> entries_;
     ComponentSlots folders_;
+    std::vector<std::pair<Node, std::int64_t>> symbol_folders_;
     std::vector<PendingPin> pin_links_;
 
     void pins(Node part, Symbol& symbol) {
@@ -62,11 +62,10 @@ class Decoder : private AscFootprintInput {
             }
             input.end();
             required(seen, {u"Enabled", u"Number", u"Group", u"PinNamexShift"});
-            if (!enabled) continue;
             const auto node = append_tree(draft, collection, "Pin");
             if (pad > 0) pin_links_.push_back({node, pad});
             if (group >= 0) symbol.members.push_back({node, pin_type, group});
-            symbol.include(geometry::Bounds{x, y, x, y});
+            if (enabled) symbol.include(geometry::Bounds{x, y, x, y});
         }
         input.end();
     }
@@ -91,15 +90,24 @@ class Decoder : private AscFootprintInput {
             if (input.integer() != ordinal++) error("symbol drawing indices must be consecutive from zero");
             RecordInit draft{shape_type, {}, {}};
             RecordInit vertices{"Points", {}, {}};
+            std::optional<asc::Reader> legacy_points;
             std::optional<RecordInit> text_lines;
             std::u16string old_line;
             std::int64_t kind = 0, group = -1;
-            bool enabled = true;
+            bool enabled = true, locked = false;
             Seen seen;
             while (more()) {
                 const auto name = open(&seen);
-                if (name == u"Points") { discard_points(); continue; }
-                if (name == u"Points_New") { vertices = point_rows(false); continue; }
+                if (name == u"Points") {
+                    legacy_points = input;
+                    discard_points();
+                    continue;
+                }
+                if (name == u"Points_New") {
+                    legacy_points.reset();
+                    vertices = point_rows(false);
+                    continue;
+                }
                 if (name == u"TextLines" || name == u"TextLine") {
                     if (text_lines) error("duplicate symbol text line collection");
                     text_lines = lines();
@@ -114,6 +122,7 @@ class Decoder : private AscFootprintInput {
                     auto key = name == u"Width" ? "PenWidth" : ascii(name);
                     auto value = scalar(shape_type, key);
                     if (name == u"Enabled") enabled = std::get<bool>(value);
+                    if (name == u"Locked") locked = std::get<bool>(value);
                     if (name == u"Type") kind = std::get<std::int64_t>(value);
                     put(draft, std::move(key), std::move(value));
                 }
@@ -121,25 +130,42 @@ class Decoder : private AscFootprintInput {
             }
             input.end();
             required(seen, {u"Enabled", u"Type", u"Group"});
-            if (!enabled) continue;
+            // Both tables select the same drawing points. Revisit the old table only if it won.
+            if (legacy_points && kind > 0) {
+                auto next = input;
+                input = std::move(*legacy_points);
+                vertices = point_rows(false);
+                input = std::move(next);
+                if (kind == 10 && vertices.children.size() > 1) vertices.children.resize(1);
+            }
+            if (!text_lines) {
+                text_lines = RecordInit{"TextLines", {}, {}};
+                if (!old_line.empty()) text_lines->children.push_back({"pt", {"TextLine", {{"Text", std::move(old_line)}}, {}}});
+            }
+            const auto has_text = [](const auto& line) {
+                return !std::get<std::u16string>(line.record.values.front().value).empty();
+            };
+            if (!enabled && kind == 0 && !locked && group < 0 && vertices.children.empty() &&
+                std::ranges::none_of(text_lines->children, has_text)) continue;
+            if (!enabled) put(draft, "Locked", locked);
             if (kind == 10) {
                 std::erase_if(draft.values, [](const auto& item) { return item.name == "PenWidth"; });
                 if (!seen.contains(u"FontMono")) put(draft, "FontMono", false);
             } else {
                 std::erase_if(draft.values, [](const auto& item) {
+                    if (item.name == "FontName") return std::get<std::u16string>(item.value).empty();
+                    if (item.name == "FontColor") return std::get<std::int64_t>(item.value) == 0;
                     return item.name != "Enabled" && item.name != "Locked" && item.name != "Type" && item.name != "PenWidth";
                 });
-                std::vector<geometry::Point> points;
-                points.reserve(vertices.children.size());
-                for (const auto& v : vertices.children)
-                    points.push_back({std::get<double>(v.record.values[0].value), std::get<double>(v.record.values[1].value)});
-                symbol.include(symbol_drawing_bounds(kind, points));
+                if (enabled) {
+                    std::vector<geometry::Point> points;
+                    points.reserve(vertices.children.size());
+                    for (const auto& v : vertices.children)
+                        points.push_back({std::get<double>(v.record.values[0].value), std::get<double>(v.record.values[1].value)});
+                    symbol.include(symbol_drawing_bounds(kind, points));
+                }
             }
             draft.children.push_back({"Points_New", std::move(vertices)});
-            if (!text_lines) {
-                text_lines = RecordInit{"TextLines", {}, {}};
-                if (!old_line.empty()) text_lines->children.push_back({"pt", {"TextLine", {{"Text", std::move(old_line)}}, {}}});
-            }
             if (kind != 10 && text_lines->children.size() == 1 && std::get<std::u16string>(
                     text_lines->children.front().record.values.front().value).empty()) text_lines->children.clear();
             draft.children.push_back({"TextLine", std::move(*text_lines)});
@@ -154,12 +180,13 @@ class Decoder : private AscFootprintInput {
         while (more()) {
             input.begin(u"pt");
             const auto enabled = input.boolean();
-            (void)input.integer();
+            const auto key = input.integer();
             (void)real();
             (void)real();
             input.end();
-            if (enabled) symbol.groups.push_back(append("PatternLocalGroup", collection, "pt", {{"Enabled", true}}));
-            else symbol.groups.push_back(std::nullopt);
+            std::optional<Node> group;
+            if (enabled) group = append("PatternLocalGroup", collection, "pt", {{"Enabled", true}});
+            index_library_group(symbol.groups, key, group);
         }
         input.end();
     }
@@ -179,8 +206,8 @@ class Decoder : private AscFootprintInput {
     void read_part(Node parts, Entry& entry, bool primary) {
         const auto owner = primary ? std::optional{entry.category.owner} : std::nullopt;
         auto name = std::u16string(input.text()), refdes = std::u16string(input.text());
-        if (owner) update(entry_type, *owner, {{"Name", std::move(name)}, {"RefDes", std::move(refdes)}});
         const auto part = append(part_type, parts, "Part");
+        read_component_symbol_header(*this, entry.category.owner, part, primary, std::move(name), std::move(refdes));
         Symbol symbol;
         Seen seen;
         while (more()) {
@@ -192,15 +219,18 @@ class Decoder : private AscFootprintInput {
             else if (field_name == u"ModelBody") model_body(part);
             else if (field_name == u"Suppliers") suppliers(owner, true);
             else if (field_name == u"CategoryTypes") classifications(owner, "Component_CategoryTypes", &entry.category);
-            else if (field_name == u"UserFields") users(owner);
+            else if (field_name == u"UserFields") users(primary ? entry.category.owner : part, primary);
             else {
                 if (field_name == u"Width" || field_name == u"Height") (void)real();
-                else if (field_name == u"Datasheet" || field_name == u"Manufacturer") field(entry_type, owner, ascii(field_name));
+                else if (field_name == u"Datasheet" || field_name == u"Manufacturer")
+                    read_component_symbol_description(*this, entry.category.owner, part, primary,
+                        field_name == u"Datasheet" ? "Datasheet" : "Manufacturer", std::u16string(input.text()));
                 else if (field_name == u"OriginX") field(part_type, part, "Origin_X");
                 else if (field_name == u"OriginY") field(part_type, part, "Origin_Y");
                 else if (field_name == u"SubfolderIndex") {
                     const auto folder = input.integer();
                     if (primary) entry.folder = folder;
+                    else if (folder >= 0) symbol_folders_.emplace_back(part, folder);
                 } else if (field_name == u"CategoryName") {
                     const auto label = input.text();
                     if (primary) entry.category.name = label;
@@ -218,8 +248,7 @@ class Decoder : private AscFootprintInput {
         input.end();
         required(seen, {u"Pins", u"Shapes", u"Groups", u"Layers", u"ModelBody", u"Verification",
             u"OriginX", u"OriginY", u"CategoryName", u"CategoryIndex", u"CategoryTypes"});
-        for (const auto& member : symbol.members)
-            (void)bind_component_slot(*this, member.source, member.type, "Group", member.group, symbol.groups, 0, false);
+        bind_component_symbol_groups(*this, symbol.members, symbol.groups, diagnostics_, "asc");
         center_library_symbol(*this, part, symbol.bounds);
     }
 
@@ -248,8 +277,8 @@ class Decoder : private AscFootprintInput {
     }
 
 public:
-    explicit Decoder(asc::Reader source)
-        : AscFootprintInput(std::move(source), component::schema(), component_import_prototype, true) {}
+    Decoder(asc::Reader source, const Diagnostics& diagnostics)
+        : AscFootprintInput(std::move(source), component::schema(), component_import_prototype, true, diagnostics) {}
 
     Document decode() {
         input.begin(u"Source");
@@ -302,6 +331,9 @@ public:
             resolve_category(entry.category, catalogue_, entry_type);
             (void)bind_component_slot(*this, entry.category.owner, entry_type, "Folder", entry.folder, folders_);
         }
+        for (const auto& [part, folder] : symbol_folders_)
+            (void)bind_component_slot(*this, part, part_type, "SymbolFolder", folder, folders_);
+        output.erase_closed_subtrees(unallocated_footprints);
         return finish();
     }
 };
@@ -313,7 +345,11 @@ Document read_asc(std::u16string_view input, const AscInputContext& context) {
     return read_asc(asc::Reader(input), context);
 }
 Document read_asc(asc::Reader input, const AscInputContext& context) {
-    try { return Decoder(std::move(input)).decode(); }
+    try {
+        auto document = Decoder(std::move(input), context.diagnostics).decode();
+        report_component_references(document, context.diagnostics, "asc");
+        return document;
+    }
     catch (const std::exception& error) {
         if (auto* report = context.diagnostics.report)
             report->notices.push_back({"import-failed", "asc", error.what(), {}, "", Severity::error, Operation::import_,

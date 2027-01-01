@@ -31,12 +31,13 @@ void SchematicXmlDrawings::close(XMLFields& fields, xml::Position at) {
     const auto kind = type ? type->choice(types) : std::int64_t{0};
     const auto legacy_size = fields.integer("FontSize", 6);
     const auto stroke = fields.take("LineWidth");
+    const auto color = fields.integer("Color", 0);
     if (const auto extent = fields.take("TextWidth")) (void)extent->number();
     if (const auto extent = fields.take("TextHeight")) (void)extent->number();
     const auto row = current_->row;
     rows_.update("SheetDrawing", row, {{"Type", kind}, {"Selected", fields.boolean("Selected", false)},
         {"Locked", fields.boolean("Locked", false)}, {"FontSize", fields.number("FontSizeFloat", static_cast<double>(legacy_size))},
-        {"FontColor", fields.integer("FontColor", 0)}, {"Color", fields.integer("Color", 0)},
+        {"FontColor", fields.integer("FontColor", 0)}, {"Color", color}, {"BrushColor", color},
         {"PenWidth", stroke ? units_.to_shared(stroke->number()) : -1.}, {"FontName", fields.text("FontName", u"")},
         {"VectorFont", fields.boolean("FontVector", true)}, {"FontWidth", fields.number("FontWidth", -1.)},
         {"FontScale", fields.number("FontScale", 1.)}, {"FontMono", fields.boolean("FontMono", false)},

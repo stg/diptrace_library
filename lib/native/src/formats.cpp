@@ -1,6 +1,8 @@
 #include <diptrace/detail/binary_header.hpp>
 #include <diptrace/detail/asc_header.hpp>
+#include <diptrace/detail/pattern_revision.hpp>
 #include <diptrace/detail/xml_source.hpp>
+#include <diptrace/pattern.hpp>
 #include <diptrace/unicode.hpp>
 #include <diptrace/xml.hpp>
 
@@ -9,6 +11,8 @@
 
 namespace diptrace {
 namespace {
+
+#include "generated/component_revisions.inc"
 
 struct FileFamily {
     Family family;
@@ -203,6 +207,33 @@ void write_binary_header(wire::Writer& writer, Format format, int version) {
     writer.bytes({&length, 1});
     writer.bytes(bytes(signature));
     writer.integer(version);
+}
+
+std::optional<std::size_t> binary_library_save_token_offset(std::span<const std::uint8_t> input) {
+    const auto header = binary_header(input);
+    if (!header || !header->version) return {};
+    const auto version = *header->version;
+    const bool pattern_library = header->format == Format::lib;
+    if (pattern_library) {
+        const auto supported = pattern::lib_read_versions();
+        if (std::find(supported.begin(), supported.end(), version) == supported.end()
+                || !pattern_lib_revision(version, false).extended_fonts) return {};
+    } else if (header->format != Format::eli || version < eli_extended_fonts_since
+            || std::find(std::begin(eli_input_versions), std::end(eli_input_versions), version) == std::end(eli_input_versions)) {
+        return {};
+    }
+
+    try {
+        wire::Reader cursor(input.subspan(header->body_offset));
+        if (pattern_library) (void)cursor.count("library entries");
+        (void)cursor.text(); // Library name
+        (void)cursor.text(); // Library hint
+        const auto offset = header->body_offset + cursor.position();
+        (void)cursor.take(sizeof(std::uint32_t));
+        return offset;
+    } catch (const wire::ReadError&) {
+        return {};
+    }
 }
 
 } // namespace detail

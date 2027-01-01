@@ -1,6 +1,10 @@
 #include "schematic_dch_encoder.hpp"
 #include "binary_grid_output.hpp"
 
+#include <diptrace/detail/numeric.hpp>
+
+#include <algorithm>
+
 namespace diptrace::detail {
 
 void DchEncoder::title_block(const Record& grid) {
@@ -61,7 +65,21 @@ void DchEncoder::tables(const Record& schematic, const SchematicKeyPlan& keys) {
 }
 
 void DchEncoder::settings(const Record& record) {
-    out_.number(record.number("GridSize"));
+    const auto divisor_for = [](double size) -> std::int64_t {
+        return size >= .000001 ? static_cast<std::int64_t>(std::clamp(round_integral(1000. / size), 1., 100'000.))
+                               : 100'000;
+    };
+    const auto from_ticks = [](std::int32_t ticks) { return static_cast<double>(ticks) / 10'000.; };
+    const auto step = record.number("GridSize");
+    grid_divisor_ = divisor_for(step);
+    auto numerator = wire::number_ticks(step * grid_divisor_);
+    const auto reopened_divisor = divisor_for(from_ticks(numerator) / grid_divisor_);
+    // At a divisor boundary, keep the closest wire numerator in the chosen
+    // divisor's interval. Crossing that boundary can alternate on each save.
+    if (reopened_divisor != grid_divisor_) numerator += reopened_divisor > grid_divisor_ ? 1 : -1;
+    grid_numerator_ = from_ticks(numerator);
+    // The legacy grid field follows the fractional value the reader will reopen.
+    out_.number(grid_numerator_ / grid_divisor_);
     out_.boolean(record.boolean("OriginEnabled"));
     colors(record, {"clAxis"});
     rounded_integer(record.number("BusConnectionFont"));

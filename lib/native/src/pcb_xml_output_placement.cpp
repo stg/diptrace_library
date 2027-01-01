@@ -74,8 +74,9 @@ bool matches_implicit_pattern(const Record& pattern) {
 
 bool matches_implicit_pad(const Record& pad, bool supports_note) {
     const auto number = pad.text("StringNumber"), name = pad.text("Name");
-    // Both saved label forms identify the single generated via terminal.
-    if (!((number == u"1" && (supports_note || name.empty())) || (number.empty() && name == u"1"))) return false;
+    // PCB XML reconstructs the sole via pad as number 1. Older binary and
+    // ASCII files can leave that number blank or put it in the label slot.
+    if (!(number == u"1" && (supports_note || name.empty())) && !static_via_uses_generated_pad_number(pad)) return false;
     static const auto pad_defaults = [] {
         auto fields = pcb_import_prototype("PcbPad").values;
         std::ranges::sort(fields, {}, &NamedValue::name);
@@ -90,7 +91,7 @@ bool matches_implicit_pad(const Record& pad, bool supports_note) {
     return matches_implicit_recipe(pad, pad_defaults, pad_projections, pad_children);
 }
 
-bool default_via_marking(const Record& row, std::string_view label) {
+bool default_hidden_marking(const Record& row, std::string_view label) {
     for (const auto side : pcb_marking_sides) {
         const auto prefix = pcb_marking_prefix(label, "_", side);
         if (optional_integer(row, prefix + "Show", 2) != 2) return false;
@@ -146,7 +147,7 @@ void PcbXmlEncoder::pad_endpoints(const Record& row) {
 
 void PcbXmlEncoder::ratlines() {
     const auto rows = pcb_children(board_, "Ratlines", "Ratline");
-    if (rows.empty()) return;
+    if (rows.empty() && !writes_empty_board_sections()) return;
     out_.begin("Ratlines");
     for (const auto& line : rows) {
         if (!optional_boolean(line, "Enabled", true)) {
@@ -187,7 +188,7 @@ void PcbXmlEncoder::placed_marking(const Record& row, geometry::Point shift, boo
     }
 }
 
-void PcbXmlEncoder::placed_pad(const Record& component, const Record& pad) {
+void PcbXmlEncoder::placed_pad(const Record& component, const Record& pad, std::int64_t internal_group) {
     const auto& placement = placements_.at(component.ordinal());
     const bool via = placement.kind == static_via_type;
     out_.begin("Pad");
@@ -197,13 +198,17 @@ void PcbXmlEncoder::placed_pad(const Record& component, const Record& pad) {
     else if (via && pad.boolean("Standard"))
         notices_.add("pad-style-inheritance", "Destination loads the static-via pad with individual inheritance.", pad,
             "Mask, drill and electrical settings remain available.");
-    out_.attribute("SignalDelay", optional_number(pad, "SignalDelay", 0.));
+    if (const auto delay = optional_number(pad, "SignalDelay", 0.); delay != 0.)
+        out_.attribute("SignalDelay", delay);
+    // The editor uses this selector to rebuild guides on load. The pad group
+    // comes from the same connectivity plan as the explicit group records.
+    if (!via) out_.attribute("InternalConnection", internal_group);
     if (optional_integer(pad, "ShieldGroup", -1) >= 0) {
         if (!initial_profile()) copy(pad, "ShieldGroup", {}, Form::attribute);
         else notices_.add("shield-groups", "Destination omits the pad shield-group assignment.", pad, "The physical pad remains available.");
     }
     const auto name = pad.text("Name");
-    if (current() && !name.empty() && !(via && name == u"1" && pad.text("StringNumber").empty()))
+    if (current() && !name.empty() && !(via && static_via_uses_generated_pad_number(pad)))
         scalar("Note", name);
     if (via) {
         if (!placement.style.empty() && !matches_implicit_pad(pad, current()))
@@ -252,8 +257,7 @@ void PcbXmlEncoder::placed_pad(const Record& component, const Record& pad) {
     out_.end();
 }
 
-void PcbXmlEncoder::placement_connections(const Record& component) {
-    const PcbPlacementConnections connections(component);
+void PcbXmlEncoder::placement_connections(const Record& component, const PcbPlacementConnections& connections) {
     const auto& keys = placements_.at(component.ordinal()).members[static_cast<std::size_t>(PlacedMember::pad)];
     if (!connections.authored_pairs.empty()) {
         out_.begin("IntConRecords");
@@ -273,19 +277,37 @@ void PcbXmlEncoder::placement_connections(const Record& component) {
         out_.begin("PadId");
         for (const auto pad : group.members) scalar("Item", keys.at(pad));
         out_.end();
+        std::vector<std::pair<std::size_t, std::size_t>> guides;
+        try {
+            guides = connections.ratlines(group.members);
+        } catch (const std::invalid_argument&) {
+            // XML can store pad positions beyond the positional guide grid.
+            // The editor can regenerate its optional guides from the pad group.
+        }
+        if (!guides.empty()) {
+            out_.begin("Ratlines");
+            for (const auto& [first, second] : guides) {
+                out_.begin("Ratline");
+                out_.attribute("X", keys.at(first));
+                out_.attribute("Y", keys.at(second));
+                out_.end();
+            }
+            out_.end();
+        }
         out_.end();
     }
     out_.end();
 }
 
 void PcbXmlEncoder::placed_components() {
+    const auto components = board_.child("Components").children("Component");
+    if (components.empty()) return;
     out_.begin("Components");
-    const auto has_via_styles = board_.child_count("ViaStyles") && board_.child("ViaStyles").child_count("ViaStyle");
-    for (const auto& row : board_.child("Components").children("Component")) {
+    for (const auto& row : components) {
         const auto pattern = row.child("Pattern");
         const auto via = row.target("Via");
-        const auto pads = pcb_children(pattern, "Pads", "Pad");
         const auto& plan = placements_.at(row.ordinal());
+        const PcbPlacementConnections connections(row, plan.shift);
         const auto base = std::get<std::u16string>(row.get("BaseName", u""));
         if (!base.empty() && base != pattern.text("Name"))
             notices_.add("component-base-name", "Destination omits the independent component base name.", row,
@@ -296,22 +318,31 @@ void PcbXmlEncoder::placed_components() {
         if (row.child_count("Suppliers")) {
             const auto source = row.child("Suppliers");
             const bool supplied = std::ranges::any_of(source.field_names(), [&](auto name) {
+                if (name == "MainSupplier") return false;
                 const auto value = source.get(name);
                 return !std::holds_alternative<Null>(value) && value != Value{u""} && value != Value{false};
             });
             if (supplied || !pcb_children(source, "Prices", "Quote").empty())
                 notices_.add("placed-supplier-data", "Destination omits the component's separate supplier fields.", source,
                     "The placement and source document remain editable.");
+            if (optional_boolean(source, "MainSupplier", false))
+                notices_.add("supplier-preference", "PCB XML omits the cached preferred-supplier match.", source,
+                    "The preferred-supplier match depends on application settings.", Severity::info);
         }
         out_.begin("Component");
         out_.attribute("Id", row.ordinal());
         const auto kind = plan.kind;
         const auto hidden_markings = pcb_standalone_hidden_markings(kind);
-        const auto standalone = kind == 15 || kind == static_via_type;
+        const auto mounting_hole = kind == 15;
+        const auto standalone = mounting_hole || kind == static_via_type;
+        const auto omit_placement_defaults = mounting_hole || initial_profile();
+        const auto omit_side_and_font_defaults = mounting_hole || (kind == static_via_type && initial_profile());
         if (kind == static_via_type) out_.attribute("Type", "Via");
+        else if (mounting_hole) out_.attribute("Type", "MtHole");
+        else if (kind == 14) out_.attribute("Type", "Pad");
         else out_.attribute("Type", kind);
         if (via && (kind == static_via_type || via->ordinal() != 0)) out_.attribute("ViaStyle", via->ordinal());
-        else if (!via && has_via_styles && kind != static_via_type) out_.attribute("ViaStyle", -1);
+        else if (!via && kind != static_via_type) out_.attribute("ViaStyle", -1);
         if (!plan.style.empty()) out_.attribute("PatternStyle", plan.style);
         if (current()) {
             constexpr std::string_view common[]{"Show", "Hide"}, courtyard[]{"Show", "Hide", "Show if not center"};
@@ -322,14 +353,20 @@ void PcbXmlEncoder::placed_components() {
         const auto xy = units_.xml_point(geometry::transform(plan.shift, {row.number("X"), row.number("Y")}, row.number("Angle")));
         out_.attribute("X", xy.x);
         out_.attribute("Y", xy.y);
-        copy(row, "Angle", {}, Form::attribute);
-        out_.attribute("Side", optional_boolean(row, "BottomSide", false) ? "Bottom" : "Top");
+        if (!omit_placement_defaults || row.number("Angle") != 0.) copy(row, "Angle", {}, Form::attribute);
+        const auto bottom = optional_boolean(row, "BottomSide", false);
+        if (!omit_side_and_font_defaults || bottom) out_.attribute("Side", bottom ? "Bottom" : "Top");
         constexpr std::string_view grid[]{"Pad", "Origin"};
-        out_.attribute("GridAlign", xml_label(optional_integer(row, "GsType", 0), grid));
-        out_.attribute("ShowFiducials", xml_label(optional_integer(row, "ShowFiducial", 0), shows));
-        copy(row, "Flip", "Flipped", Form::attribute);
-        copy(row, "HorzFlip", "HorizontalFlip", Form::attribute);
-        fields(row, {"Selected", "Locked", "PanelExclude", "CustomMarkingFont", "MarkingFontAll"}, Form::attribute);
+        const auto alignment = optional_integer(row, "GsType", 0);
+        if (!mounting_hole || alignment != (current() ? 1 : 0)) out_.attribute("GridAlign", xml_label(alignment, grid));
+        const auto show_fiducials = optional_integer(row, "ShowFiducial", 0);
+        if (!omit_placement_defaults || show_fiducials != 0) out_.attribute("ShowFiducials", xml_label(show_fiducials, shows));
+        if (!omit_placement_defaults || optional_boolean(row, "Flipped", false)) copy(row, "Flip", "Flipped", Form::attribute);
+        if (!omit_placement_defaults || optional_boolean(row, "HorizontalFlip", false)) copy(row, "HorzFlip", "HorizontalFlip", Form::attribute);
+        for (const auto flag : {"Selected", "Locked", "PanelExclude"})
+            if (!omit_placement_defaults || optional_boolean(row, flag, false)) copy(row, flag, {}, Form::attribute);
+        for (const auto flag : {"CustomMarkingFont", "MarkingFontAll"})
+            if (!mounting_hole || optional_boolean(row, flag, false)) copy(row, flag, {}, Form::attribute);
         if (row.integer("GroupId") >= 0) copy(row, "Group", "GroupId", Form::attribute);
         if (optional_integer(row, "ShieldGroup", -1) >= 0) {
             if (!initial_profile()) copy(row, "ShieldGroup", {}, Form::attribute);
@@ -337,47 +374,37 @@ void PcbXmlEncoder::placed_components() {
         }
         if (optional_number(row, "PlacementClearance", -1.) >= 0.) length(row, "PlacementClearance", {}, Form::attribute);
         const auto size = optional_number(row, "MarkingFontSize", 5.), nominal = round_integral(size);
-        out_.attribute("MarkingFontSize", nominal);
+        if (!omit_side_and_font_defaults || size != 5.) out_.attribute("MarkingFontSize", nominal);
         if (size != nominal) {
             if (current()) out_.attribute("MarkingFontSizeFloat", size);
             else notices_.add("fractional-font-size", "Destination rounds the placement marking font size.", row,
                 "The source document retains its exact size.");
         }
-        for (const auto name : {"Name", "RefDes", "Value", "Manufacturer", "Datasheet"}) scalar(name, row.get(name, u""));
-        if (row.has("LibPath") || row.has("LibPath_Variable")) {
-            out_.begin("LibPath");
-            scalar("Path", row.get("LibPath", u""));
-            scalar("Var", row.get("LibPath_Variable", u""));
-            out_.end();
+        if (mounting_hole || initial_profile()) {
+            for (const auto name : {"RefDes", "Name", "Value"}) scalar(name, row.get(name, u""));
+        } else {
+            for (const auto name : {"Name", "RefDes", "Value"}) scalar(name, row.get(name, u""));
         }
-        const auto category = row.get("Component_CategoryName", u"");
-        const auto index = optional_integer(row, "Component_CategoryIndex", -1);
-        const auto classifications = pcb_children(row, "Component_CategoryTypes", "CategoryType");
-        if (category != Value{u""} || index >= 0 || !classifications.empty()) {
-            out_.begin("Category");
-            out_.attribute("Index", index);
-            scalar("Name", category);
-            if (!classifications.empty()) {
-                out_.begin("CategoryTypes");
-                for (const auto& item : classifications) {
-                    out_.begin("CategoryType");
-                    for (const auto [tag, field] : {std::pair{"Type", "TypeIndex"}, {"SubType", "SubTypeIndex"}}) {
-                        out_.begin(tag);
-                        copy(item, "Index", field, Form::attribute);
-                        out_.text(item.text(tag));
-                        out_.end();
-                    }
-                    out_.end();
-                }
-                out_.end();
+        if (plan.style.empty())
+            for (const auto [field, inherited] : {std::pair{"Manufacturer", "Pattern_Manufacturer"}, {"Datasheet", "Datasheet"}}) {
+                const auto value = row.get(field, u"");
+                if (!mounting_hole || value != Value{u""} || pattern.get(inherited, u"") != Value{u""}) scalar(field, value);
             }
+        const auto path = row.get("LibPath", u""), variable = row.get("LibPath_Variable", u"");
+        if (standalone ? path != Value{u""} || variable != Value{u""} : row.has("LibPath") || row.has("LibPath_Variable")) {
+            out_.begin("LibPath");
+            scalar("Path", path);
+            scalar("Var", variable);
             out_.end();
         }
+        const auto rotates = optional_boolean(board_, "CompRotate", pcb_default_rotate_markings);
+        const auto marking_angle = pcb_marking_axes_angle(rotates, row.number("Angle"));
+        const auto marking_shift = marking_angle ? geometry::transform(plan.shift, {}, marking_angle) : plan.shift;
         for (const auto label : pcb_marking_labels) {
-            // A static via reload already hides its component markings.
-            if (kind == static_via_type && plan.style.empty() && default_via_marking(row, label)) continue;
+            // Reopening reconstructs the hidden markings of these placements.
+            if (standalone && default_hidden_marking(row, label)) continue;
             out_.begin(std::string(label) + "Marking");
-            placed_marking(row, plan.shift, hidden_markings, label);
+            placed_marking(row, marking_shift, hidden_markings, label);
             out_.end();
         }
         if (const auto users = pcb_children(row, "UserFields", "UserField"); !users.empty()) {
@@ -388,7 +415,7 @@ void PcbXmlEncoder::placed_components() {
                 enumeration(item, "Type", types, Form::attribute);
                 copy(item, "Name");
                 copy(item, "Text", "Value");
-                placed_marking(item, plan.shift, hidden_markings);
+                placed_marking(item, marking_shift, hidden_markings);
                 out_.end();
             }
             out_.end();
@@ -413,10 +440,35 @@ void PcbXmlEncoder::placed_components() {
             copy(row, "Item", "HiddenId");
             out_.end();
         }
-        out_.begin("Pads");
-        for (const auto& pad : pads) placed_pad(row, pad);
-        out_.end();
-        placement_connections(row);
+        if (!mounting_hole || !connections.pads.empty()) {
+            out_.begin("Pads");
+            for (const auto& pad : connections.pads) placed_pad(row, pad, connections.pad_group[pad.ordinal()]);
+            out_.end();
+        }
+        placement_connections(row, connections);
+        const auto category = row.get("Component_CategoryName", u"");
+        const auto index = optional_integer(row, "Component_CategoryIndex", -1);
+        const auto classifications = pcb_children(row, "Component_CategoryTypes", "CategoryType");
+        if (category != Value{u""} || index >= 0 || !classifications.empty()) {
+            out_.begin("Category");
+            out_.attribute("Index", index);
+            if (category != Value{u""}) scalar("Name", category);
+            if (!classifications.empty()) {
+                out_.begin("CategoryTypes");
+                for (const auto& item : classifications) {
+                    out_.begin("CategoryType");
+                    for (const auto [tag, field] : {std::pair{"Type", "TypeIndex"}, {"SubType", "SubTypeIndex"}}) {
+                        out_.begin(tag);
+                        copy(item, "Index", field, Form::attribute);
+                        out_.text(item.text(tag));
+                        out_.end();
+                    }
+                    out_.end();
+                }
+                out_.end();
+            }
+            out_.end();
+        }
         out_.end();
     }
     out_.end();

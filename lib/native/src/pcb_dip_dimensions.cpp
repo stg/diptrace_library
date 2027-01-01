@@ -329,7 +329,8 @@ void PcbDimensionImport::report(const Diagnostics& diagnostics, std::string_view
 
 bool PcbDimensionImport::bind_local(LibraryImport& rows, Node node, const std::array<LibraryEndpoint, 2>& ends,
         const LocalFootprint& objects, std::string_view type, std::string_view drawing_type) {
-    const bool radius = rows.integer(type, node, "Type") == radius_dimension;
+    const bool requires_attachment = rows.boolean(type, node, "Enabled")
+        && rows.integer(type, node, "Type") == radius_dimension;
     for (std::size_t i = 0; i < sides.size(); ++i) {
         const auto& end = ends[i];
         if (end.mode < 0) continue;
@@ -340,19 +341,16 @@ bool PcbDimensionImport::bind_local(LibraryImport& rows, Node node, const std::a
         }
         const auto found = resolve_library_endpoint(rows, end, objects, drawing_type);
         if (found.target) bind_resolved(rows, node, sides[i], type, found, end.point);
-        else if (radius) { ++removed; return false; }
+        else if (requires_attachment) { ++removed; return false; }
         else ++detached;
     }
     return true;
 }
 
-void DipInput::bind_dimensions(const DipPreamble& head, const DipBoardLayout& layout,
-        std::span<const DipPlacement> placements, std::span<const DipNetSlot> nets, std::span<const DipPourSlot> pours,
-        std::span<DipBoardDimension> board_dimensions, std::span<const DipCachedDefinition> definitions,
-        const Diagnostics& diagnostics) {
+void DipInput::bind_footprint_dimensions(std::span<DipPlacement> placements, std::span<DipCachedDefinition> definitions,
+        PcbDimensionImport& imported) {
     std::vector<Node> discard;
-    PcbDimensionImport imported;
-    const auto local = [&](const auto& footprint, std::string_view type, std::string_view drawing_type) {
+    const auto local = [&](auto& footprint, std::string_view type, std::string_view drawing_type) {
         if (footprint.dimensions.empty()) return;
         LocalFootprint objects;
         for (const auto& entry : footprint.pads) {
@@ -368,15 +366,24 @@ void DipInput::bind_dimensions(const DipPreamble& head, const DipBoardLayout& la
             collection->front().reset();
             collection->back().reset();
         }
-        for (const auto& dimension : footprint.dimensions) {
+        for (auto& dimension : footprint.dimensions) {
             if (!dimension.dimension) continue;
             const auto node = *dimension.dimension;
-            if (!imported.bind_local(rows_, node, dimension.ends, objects, type, drawing_type)) discard.push_back(node);
+            if (!imported.bind_local(rows_, node, dimension.ends, objects, type, drawing_type)) {
+                discard.push_back(node);
+                dimension.dimension.reset();
+            }
         }
     };
-    for (const auto& placed : placements) local(placed, "PcbPatternDimension", "PcbPatternDrawing");
-    for (const auto& cached : definitions) local(cached, "LibraryDimension", "LibraryPatternDrawing");
+    for (auto& placed : placements) local(placed, "PcbPatternDimension", "PcbPatternDrawing");
+    for (auto& cached : definitions) local(cached, "LibraryDimension", "LibraryPatternDrawing");
+    rows_.assembler().erase_closed_subtrees(discard);
+}
 
+void DipInput::bind_board_dimensions(const DipPreamble& head, const DipBoardLayout& layout,
+        std::span<const DipPlacement> placements, std::span<const DipNetSlot> nets, std::span<const DipPourSlot> pours,
+        std::span<DipBoardDimension> board_dimensions, PcbDimensionImport& imported) {
+    std::vector<Node> discard;
     if (std::ranges::any_of(board_dimensions, [](const auto& slot) { return slot.measure.dimension.has_value(); })) {
         const auto offset = input_.position();
         const DipSavedTraces traces(nets);
@@ -425,6 +432,5 @@ void DipInput::bind_dimensions(const DipPreamble& head, const DipBoardLayout& la
         }
     }
     rows_.assembler().erase_closed_subtrees(discard);
-    imported.report(diagnostics, "dip");
 }
 } // namespace diptrace::detail

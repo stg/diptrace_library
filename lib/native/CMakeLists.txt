@@ -66,6 +66,7 @@ add_library(diptrace_core STATIC
     src/schematic_asc_output_footprints.cpp src/schematic_footprint_projection.cpp
     src/schematic_asc_output_cache.cpp
     src/schematic_xml_input.cpp src/xml_grid_input.cpp src/schematic_xml_topology.cpp src/schematic_xml_drawings.cpp
+    src/schematic_group_geometry.cpp
     src/schematic_xml_library.cpp
     src/schematic_xml_placement.cpp
     src/schematic_xml_output.cpp src/schematic_xml_output_layout.cpp src/xml_grid_output.cpp src/schematic_xml_output_topology.cpp

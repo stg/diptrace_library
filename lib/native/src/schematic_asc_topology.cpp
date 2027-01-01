@@ -1,4 +1,5 @@
 #include "schematic_asc_input.hpp"
+#include "schematic_schema.hpp"
 
 namespace diptrace::detail::schematic_asc {
 namespace {
@@ -27,10 +28,24 @@ void Input::route_owners(Reader input, Node schematic, bool bus) {
         const auto key = integer(fields, u"Number");
         const auto active_line = integer(fields, u"ActiveLine"), active_point = integer(fields, u"ActivePoint");
         const auto net_class = bus ? 0 : integer(fields, u"NetClass", 0);
+        const auto selected_class = bus ? std::optional<Node>{} : at(net_classes_, net_class);
         auto lines = require(fields, u"Lines", input);
         auto members = require(fields, bus ? u"Nets" : u"Parts", input);
         auto numbers = bus ? std::optional{require(fields, u"Numbers", input)} : std::nullopt;
-        if (!bus) values.push_back({"HiddenId", static_cast<std::int64_t>(routes.owners.size())});
+        if (!bus) {
+            const auto ordinal = routes.owners.size();
+            values.push_back({"HiddenId", static_cast<std::int64_t>(ordinal)});
+            for (const auto& [field, tag] : {std::pair{"Width", u"Width"}, {"Clearance", u"Clearance"}}) {
+                if (auto copy = take(fields, tag)) {
+                    const auto saved = number(*copy);
+                    copy->end();
+                    if (diagnostics_.report) {
+                        const auto current = selected_class ? rows_.number("NetClass", *selected_class, field) : -1.;
+                        report_net_routing_copy(diagnostics_, "asc", ordinal, field, saved, current, !selected_class && net_class != -1);
+                    }
+                }
+            }
+        }
         named(type, std::move(fields), values);
         input.end();
         const auto owner = rows_.append(type, collection, type, values);
@@ -39,7 +54,7 @@ void Input::route_owners(Reader input, Node schematic, bool bus) {
             bus_members(*numbers, owner, true);
         } else {
             net_members(members, owner, routes.owners.size());
-            bind_index(rows_, owner, type, "Class", net_class, at(net_classes_, net_class));
+            if (net_class != -1) bind_index(rows_, owner, type, "Class", net_class, selected_class);
         }
         SavedRoutes saved(wires(lines, owner, bus));
         bind_saved_active_route(rows_, owner, type, saved, active_line, active_point);

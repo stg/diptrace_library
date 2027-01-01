@@ -1,9 +1,11 @@
 #include "pcb_xml_encoder.hpp"
+#include "pcb_routing_priority.hpp"
 #include "xml_output.hpp"
 
 #include "pcb_dip_encoder.hpp"
 #include "pcb_dip_wire.hpp"
 #include "pcb_markings.hpp"
+#include "pcb_static_via.hpp"
 #include "xml_footprint_output.hpp"
 #include "xml_grid_output.hpp"
 
@@ -27,6 +29,7 @@ constexpr std::string_view material_types[]{"Conductor", "Plane", "Dielectric"};
 constexpr std::string_view panel_types[]{"V-Scoring", "Tab Routing"};
 constexpr std::string_view shows[]{"Common", "Show", "Hide"};
 constexpr std::string_view alignments[]{"Common", "Center", "Top", "Bottom", "Left", "Right", "Corner", "Auto", "Position"};
+constexpr std::string_view assembly_object_fields[]{"AssyObjSilk", "AssyObjBorders", "AssyObjMarking", "AssyObjBoard", "AssyObjPads"};
 
 std::string_view declaration(std::optional<int> requested) {
     return pcb::xml_write_declaration(requested.value_or(pcb::xml_default_write_version()));
@@ -63,45 +66,14 @@ void require_board_coverage(const Record& board) {
         "OriginX", "OriginY", "CompRotate", "PatternFontVector", "CompFontMono", "CompFontName", "CompFontSize",
         "PatternFontWidth", "PatternFontScale", "PanelX", "PanelY", "PanelDX", "PanelDY", "RailShow", "RailLeft",
         "RailRight", "RailTop", "RailBottom", "ProjectLibs_Sorted", "ProjectLibs_Name", "ProjectLibs_Type", "ProjectLibs_Content",
-        "AssyObjSilk", "AssyObjBorders", "AssyObjMarking", "AssyObjBoard", "AssyObjPads", "UserField1", "UserField2",
-        "ClassToClass", "DefaultClass", "DesignCache_Count"};
+        "UserField1", "UserField2", "ClassToClass", "DefaultClass", "DesignCache_Count"};
     for (const auto field : board.field_names()) {
-        if (std::ranges::find(fields, field) != std::end(fields) || field.find("_Global_") != field.npos) continue;
+        if (std::ranges::find(fields, field) != std::end(fields)
+            || std::ranges::find(assembly_object_fields, field) != std::end(assembly_object_fields)
+            || field.find("_Global_") != field.npos) continue;
         if (std::holds_alternative<Null>(board.get(field))) continue;
         unmapped(board, field);
     }
-}
-
-constexpr std::string_view check_flags[]{"CheckClearance", "CheckSize", "CheckJumpers", "CheckCopperPours",
-    "CheckClassToClass", "CheckSilk", "CheckLength", "CheckKeepouts", "CheckSameNet", "CheckSameComponentPads", "CheckCourtyard"};
-constexpr std::string_view same_net_clearances[]{"SameTraceToTrace", "SameSmdToVia", "SameSmdToPad", "SameSmdToSmd"};
-constexpr std::string_view size_limits[]{"MinTrace", "MinDrill", "MinRing", "MaxRing", "MaxPlatedHole", "MaxNonPlatedHole"};
-
-bool equal_drc_profiles(const Record& current, const Record& previous, const PcbOutputOrder& order) {
-    if (!current.valid()) return false;
-    const auto uniform = optional_boolean(current, "AllLayers", false);
-    if (uniform != optional_boolean(previous, "AllLayers", false)
-            || current.get("Name", std::u16string{}) != previous.get("Name", std::u16string{})
-            || optional_number(current, "SilkClearance", 0.) != optional_number(previous, "SilkClearance", 0.)) return false;
-    if (std::ranges::any_of(check_flags, [&](auto field) {
-            return optional_boolean(current, field, false) != optional_boolean(previous, field, false);
-        })) return false;
-    const auto same_rows = [&](std::string_view collection, std::string_view kind, std::span<const std::string_view> names) {
-        const auto active = order.layer_rows(current, collection, kind, uniform);
-        const auto saved = order.layer_rows(previous, collection, kind, uniform);
-        return std::ranges::equal(active, saved, [&](const Record& left, const Record& right) {
-            for (const auto name : names)
-                if (optional_number(left, name, -1.) != optional_number(right, name, -1.)) return false;
-            if (kind == "LayClearance") {
-                const auto a = child(left, "ClearanceDetails"), b = child(right, "ClearanceDetails");
-                for (const auto& column : drc_clearance_columns) for (const auto field : column)
-                    if (!field.empty() && (a.valid() ? optional_number(a, field, -1.) : -1.)
-                            != (b.valid() ? optional_number(b, field, -1.) : -1.)) return false;
-            }
-            return true;
-        });
-    };
-    return same_rows("LayClearances", "LayClearance", same_net_clearances) && same_rows("LaySizes", "LaySize", size_limits);
 }
 
 } // namespace
@@ -165,7 +137,10 @@ void PcbXmlEncoder::outline() {
     const auto shield = optional_integer(board_, "ShieldGroup", -1);
     if (points.empty() && shield < 0 && std::ranges::none_of(flags, [&](auto name) { return board_.has(name); })) return;
     out_.begin("BoardOutline");
-    for (const auto name : flags) copy(board_, name, {}, Form::attribute);
+    if (!optional_boolean(board_, "Enabled", true)) copy(board_, "Enabled", {}, Form::attribute);
+    copy(board_, "Selected", {}, Form::attribute);
+    for (const auto name : {"Locked", "PanelExclude"})
+        if (optional_boolean(board_, name, false)) copy(board_, name, {}, Form::attribute);
     if (shield >= 0) {
         if (!initial_profile()) copy(board_, "ShieldGroup", {}, Form::attribute);
         else notices_.add("shield-groups", "Destination omits the outline shield-group assignment.", board_,
@@ -186,17 +161,19 @@ void PcbXmlEncoder::outline() {
     out_.end();
 }
 
-void PcbXmlEncoder::resources() {
+void PcbXmlEncoder::board_layers() {
     const auto layers = pcb_children(board_, "Layers", "Layer");
     out_.begin("CopperLayers");
     for (const auto& layer : layers) {
         out_.begin("Lay");
         out_.attribute("Id", layer.ordinal());
-        fields(layer, {"Enabled", "Locked", "Color"}, Form::attribute);
+        if (!optional_boolean(layer, "Enabled", true)) copy(layer, "Enabled", {}, Form::attribute);
+        if (optional_boolean(layer, "Locked", false)) copy(layer, "Locked", {}, Form::attribute);
         enumeration(layer, "Type", layer_types, Form::attribute);
         out_.attribute("PlanePad", xml_label(optional_integer(layer, "HoleType", 0), ring_types));
+        if (optional_integer(layer, "NetNumber", -1) != -1) copy(layer, "NetId", "NetNumber", Form::attribute);
         length(layer, "PlaneRing", "HoleRing", Form::attribute);
-        copy(layer, "NetId", "NetNumber", Form::attribute);
+        copy(layer, "Color", {}, Form::attribute);
         copy(layer, "Name");
         out_.end();
     }
@@ -214,26 +191,45 @@ void PcbXmlEncoder::resources() {
         }
         out_.end();
     }
+}
+
+void PcbXmlEncoder::via_styles() {
     const auto vias = pcb_children(board_, "ViaStyles", "ViaStyle");
-    if (!vias.empty()) {
-        out_.begin("ViaStyles");
-        for (const auto& row : vias) {
-            const bool through = row.boolean("Through");
-            const auto first = through ? 0 : row.integer("Lay1"), last = through ? -1 : row.integer("Lay2");
-            out_.begin("ViaStyle");
-            out_.attribute("Id", row.ordinal());
-            out_.attribute("Lay1", first);
-            out_.attribute("Lay2", last);
-            length(row, "Size", {}, Form::attribute);
-            length(row, "HoleSize", {}, Form::attribute);
-            copy(row, "Name");
-            out_.end();
-            if (!through && first == 0 && last == static_cast<std::int64_t>(layers.size()) - 1)
+    out_.begin("ViaStyles");
+    if (vias.empty()) {
+        // The layout editor can rebuild the net classes when the style table
+        // is missing. Supply the empty default while keeping selections unset.
+        out_.begin("ViaStyle");
+        out_.attribute("Id", std::int64_t{0});
+        out_.attribute("Size", 0.);
+        out_.attribute("HoleSize", 0.);
+        out_.begin("Name"); out_.text(default_pcb_via_style_name); out_.end();
+        out_.end();
+        notices_.add("pcb-default-via-style", "DIPXML initializes an empty through-via style when the board supplies none.",
+            board_, "Net class definitions and existing selections are retained.", Severity::info);
+    }
+    for (const auto& row : vias) {
+        out_.begin("ViaStyle");
+        out_.attribute("Id", row.ordinal());
+        if (!row.boolean("Through")) {
+            const auto first = row.integer("Lay1"), last = row.integer("Lay2");
+            if (first == 0 && last == static_cast<std::int64_t>(order_.layers().size()) - 1)
                 notices_.add("via-full-stack-span", "Destination represents a full stack span as a through via.", row,
                     "The same current copper layers are spanned.", Severity::info);
+            else {
+                out_.attribute("Lay1", first);
+                out_.attribute("Lay2", last);
+            }
         }
+        length(row, "Size", {}, Form::attribute);
+        length(row, "HoleSize", {}, Form::attribute);
+        copy(row, "Name");
         out_.end();
     }
+    out_.end();
+}
+
+void PcbXmlEncoder::groups() {
     const auto groups = pcb_children(board_, "Groups", "Group");
     if (!groups.empty()) {
         out_.begin("Groups");
@@ -247,6 +243,9 @@ void PcbXmlEncoder::resources() {
         }
         out_.end();
     }
+}
+
+void PcbXmlEncoder::hierarchy_sheets() {
     const auto sheets = pcb_children(board_, "HierarchySheets", "HSheet");
     if (!sheets.empty()) {
         out_.begin("HierarchySheets");
@@ -266,6 +265,9 @@ void PcbXmlEncoder::resources() {
         }
         out_.end();
     }
+}
+
+void PcbXmlEncoder::assembly_variants() {
     const auto variants = pcb_children(board_, "AssemblyVariants", "AssemblyVariant");
     if (!variants.empty()) {
         out_.begin("AssemblyVariants");
@@ -295,9 +297,18 @@ void PcbXmlEncoder::stack() {
     out_.end();
 }
 
+bool PcbXmlEncoder::needs_default_net_class() const {
+    if (!order_.classes().empty()) return false;
+    const auto nets = child(board_, "Nets");
+    return nets.valid() && nets.child_count("Net") != 0;
+}
+
 void PcbXmlEncoder::net_classes() {
     const auto& classes = order_.classes();
-    if (classes.empty()) return;
+    if (classes.empty()) {
+        if (needs_default_net_class()) write_default_net_class();
+        return;
+    }
     if (classes.front().ordinal() != 0)
         notices_.add("default-class-position", "Destination saves the default net class first.", board_,
             "Class settings and assignments retain their identities.", Severity::info);
@@ -305,8 +316,7 @@ void PcbXmlEncoder::net_classes() {
     for (const auto& row : classes) {
         const bool uniform = optional_boolean(row, "AllLayers", false);
         const auto properties = order_.layer_rows(row, "LayProperties", "LayProperty", uniform);
-        if (!uniform) {
-            if (properties.size() != order_.layers().size()) throw ReferenceError("DIPXML needs a rule for every copper layer");
+        if (!uniform && !properties.empty()) {
             std::unordered_set<std::u16string> names;
             for (const auto& layer : order_.layers())
                 if (!names.emplace(layer.text("Name")).second) throw ReferenceError("DIPXML class properties require distinct layer names");
@@ -351,8 +361,9 @@ void PcbXmlEncoder::net_classes() {
         for (const auto name : {"RoutePriority", "RouteMaxVias", "RouteMaxIncorrectWay"})
             out_.attribute(name, optional_boolean(row, name, false));
         out_.attribute("RouteAllLayers", optional_boolean(row, "RouteAllLayers", false));
-        for (const auto name : {"PriorityValue", "MaxViasValue"})
-            out_.attribute(name, optional_integer(row, name, 0));
+        out_.attribute("PriorityValue", projected_pcb_routing_priority(
+            row, profile_.compare(dipxml_minimum_priority_version) >= 0, notices_));
+        out_.attribute("MaxViasValue", optional_integer(row, "MaxViasValue", 0));
         out_.attribute("MaxIncorrectWayValue", optional_number(row, "MaxIncorrectWayValue", 0.));
         out_.begin("RouteLayers");
         for (const auto& flag : order_.layer_rows(row, "RouteLayers", "Item"))
@@ -362,6 +373,54 @@ void PcbXmlEncoder::net_classes() {
         out_.end();
     }
     out_.end();
+}
+
+void PcbXmlEncoder::write_default_net_class() {
+    out_.begin("NetClasses");
+    out_.begin("NetClass");
+    out_.attribute("Id", 0);
+    out_.attribute("UpdateId", 0);
+    out_.attribute("Type", "Normal");
+    out_.attribute("AllLayers", true);
+    out_.attribute("AllVias", true);
+    out_.attribute("CheckLength", false);
+    out_.attribute("PerformDRC", false);
+    out_.attribute("Phase", units_.from_shared(6.));
+    out_.attribute("Phase_ErrorLength", units_.from_shared(15.));
+    out_.attribute("MaxUncoupledLength", units_.from_shared(30.));
+    out_.attribute("Tolerance", units_.from_shared(6.));
+    out_.attribute("LengthDelta", units_.from_shared(7.62));
+    scalar("Name", std::u16string{u"Default"});
+    out_.begin("LayProperties");
+    out_.begin("LayProperty");
+    out_.attribute("Width", 0.);
+    out_.attribute("Clearance", 0.);
+    out_.attribute("MinWidth", units_.from_shared(.03));
+    out_.attribute("MaxWidth", units_.from_shared(300.));
+    out_.begin("LayerName");
+    out_.end();
+    out_.begin("ClearanceDetails");
+    out_.end();
+    out_.end();
+    out_.end();
+    out_.begin("AllowedVias");
+    scalar("ViaStyle", std::int64_t{0});
+    out_.end();
+    out_.begin("Autorouting");
+    out_.attribute("RoutePriority", false);
+    out_.attribute("RouteMaxVias", false);
+    out_.attribute("RouteMaxIncorrectWay", false);
+    out_.attribute("RouteAllLayers", true);
+    out_.attribute("PriorityValue", profile_.compare(dipxml_minimum_priority_version) >= 0 ? 1 : 0);
+    out_.attribute("MaxViasValue", 10'000);
+    out_.attribute("MaxIncorrectWayValue", 30'000);
+    out_.begin("RouteLayers");
+    out_.end();
+    out_.end();
+    out_.end();
+    out_.end();
+    notices_.add("pcb-xml-default-net-class", "DIPXML initializes a default routing class for the board's nets.",
+        board_, "DipTrace uses it when the nets have no class selected.", Severity::info);
 }
 
 void PcbXmlEncoder::class_clearances() {
@@ -382,6 +441,10 @@ void PcbXmlEncoder::class_clearances() {
     };
     out_.begin("ClassToClass");
     copy(board_, "Enabled", "ClassToClass", Form::attribute);
+    if (cells.empty()) {
+        out_.end();
+        return;
+    }
     out_.begin("CTC_Cells");
     for (const auto& [keys, row] : cells) {
         out_.begin("Cell");
@@ -414,9 +477,12 @@ void PcbXmlEncoder::drc_profile(const Record& profile, bool previous) {
     const auto uniform = optional_boolean(profile, "AllLayers", false);
     out_.begin(previous ? "LastDRC" : "DRC");
     out_.attribute("AllLayers", uniform);
-    for (const auto name : check_flags) copy(profile, name, {}, Form::attribute);
+    for (const auto name : pcb_drc_check_flags) copy(profile, name, {}, Form::attribute);
     length(profile, "SilkClearance", {}, Form::attribute);
-    copy(profile, "Name");
+    if (current()) copy(profile, "Name", {}, Form::attribute);
+    else if (!profile.text("Name").empty())
+        notices_.add("drc-profile-name", "This DIPXML revision omits the design-rule profile name.",
+            profile, "The active rules and their limits are retained.");
     if (!previous) fields(profile, {"ShowList", "RealTimeMode", "DRCDone"});
     else if (profile.has("ShowList") || profile.has("RealTimeMode") || profile.has("DRCDone"))
         notices_.add("previous-check-ui", "Destination omits check-window state from the previous rules.", profile,
@@ -427,7 +493,7 @@ void PcbXmlEncoder::drc_profile(const Record& profile, bool previous) {
         out_.attribute("Lay", uniform ? std::int64_t{0} : rule.integer("Lay"));
         // The XML reader supplies zero for omitted same-net values. Materialize
         // the model's inherited setting when the field was absent instead.
-        for (const auto name : same_net_clearances)
+        for (const auto name : pcb_drc_same_net_fields)
             out_.attribute(name, units_.from_shared(optional_number(rule, name, -1.)));
         if (const auto details = child(rule, "ClearanceDetails"); details.valid()) {
             out_.begin("ClearanceDetails");
@@ -442,7 +508,7 @@ void PcbXmlEncoder::drc_profile(const Record& profile, bool previous) {
     for (const auto& rule : order_.layer_rows(profile, "LaySizes", "LaySize", uniform)) {
         out_.begin("LaySize");
         out_.attribute("Lay", uniform ? std::int64_t{0} : rule.integer("Lay"));
-        for (const auto name : size_limits) length(rule, name, {}, Form::attribute);
+        for (const auto name : pcb_drc_size_fields) length(rule, name, {}, Form::attribute);
         out_.end();
     }
     out_.end();
@@ -455,7 +521,7 @@ void PcbXmlEncoder::design_rules() {
     if (!previous.valid()) return;
     if (current()) drc_profile(previous, true);
     else {
-        const bool same = equal_drc_profiles(active, previous, order_);
+        const bool same = equal_pcb_drc_profiles(active, previous, order_);
         notices_.add("previous-design-rules", same ? "Destination omits previous check rules identical to the current rules."
             : "Destination omits the separate previous design-rule settings.", previous,
             "The current rules are retained.", same ? Severity::info : Severity::warning);
@@ -466,29 +532,46 @@ void PcbXmlEncoder::routing_settings(const Record& routing) {
     constexpr std::string_view routers[]{"Shape", "Grid"};
     out_.begin("Routing");
     enumeration(routing, "Router", routers);
-    const auto routing_value = [&](std::string_view name) {
-        const auto value = routing.get(name, Null{});
-        if (std::holds_alternative<Null>(value)) return -1.;
-        if (const auto real = std::get_if<double>(&value)) return *real;
-        return static_cast<double>(std::get<std::int64_t>(value));
+    struct Fallback {
+        std::optional<double> value;
+        bool conflicting = false;
+
+        void add(double candidate) {
+            if (candidate > 0.) return;
+            if (!value) value = candidate;
+            else if (*value != candidate) conflicting = true;
+        }
     };
-    const auto width = routing_value("TraceWidth"), clearance = routing_value("TraceClearance");
-    bool emit_width = true, emit_clearance = true;
+    Fallback width, clearance;
     for (const auto& net_class : order_.classes()) {
         if (optional_integer(net_class, "Type", 0) != 1) continue;
-        for (const auto& rule : pcb_children(net_class, "LayProperties", "LayProperty")) {
-            const auto value = optional_number(rule, "Width", -1.);
-            if (value <= -1. && value != width) emit_width = false;
-            for (const auto name : {"Clearance", "DifClearance"}) {
-                const auto value = optional_number(rule, name, -1.);
-                if (value <= -1. && value != clearance) emit_clearance = false;
-            }
+        const auto uniform = optional_boolean(net_class, "AllLayers", false);
+        for (const auto& rule : order_.layer_rows(net_class, "LayProperties", "LayProperty", uniform)) {
+            width.add(optional_number(rule, "Width", -1.));
+            clearance.add(optional_number(rule, "Clearance", -1.));
+            clearance.add(optional_number(rule, "DifClearance", -1.));
         }
     }
-    // The explicit default class rule already carries these values. Omit its
-    // compatibility copies if reloading them would replace inherited pair rules.
-    if (emit_width) length(routing, "TraceWidth");
-    if (emit_clearance) length(routing, "TraceClearance");
+    const auto write_fallback = [&](std::string_view name, const Fallback& fallback) {
+        if (!fallback.value) {
+            if (needs_default_net_class()) scalar(name, 0.);
+            else length(routing, name);
+            return;
+        }
+        // Positive default rules are already explicit in the class. A
+        // nonpositive default and the pair entries share the XML fallback.
+        auto value = fallback.conflicting ? -1. : *fallback.value;
+        if (!std::holds_alternative<Null>(routing.get(name, Null{}))) {
+            const auto default_value = routing.number(name);
+            if (default_value <= 0.) value = default_value;
+        }
+        scalar(name, units_.from_shared(value), Form::element);
+        if (fallback.conflicting || value != *fallback.value)
+            notices_.add("xml-differential-class-fallback", "DIPXML shares a routing fallback among classes.", routing,
+                std::string(name) + " cannot retain distinct nonpositive class values.", Severity::warning);
+    };
+    write_fallback("TraceWidth", width);
+    write_fallback("TraceClearance", clearance);
     for (const auto name : {"BoardClearance", "ViaSize", "ViaHole", "FanoutLength"}) length(routing, name);
     if (optional_number(routing, "PadClearance", 0.) != 0. || optional_integer(routing, "ViaApply", 0) != 0)
         notices_.add("routing-default-options", "Destination omits separate default pad clearance and via-application choices.",
@@ -564,14 +647,16 @@ void PcbXmlEncoder::sheet() {
 
 void PcbXmlEncoder::markings() {
     out_.begin("Markings");
-    copy(board_, "CompRotate");
+    scalar("CompRotate", optional_boolean(board_, "CompRotate", pcb_default_rotate_markings));
     copy(board_, "FontVector", "PatternFontVector");
     copy(board_, "FontName", "CompFontName");
     copy(board_, "FontWidth", "PatternFontWidth");
     copy(board_, "FontScale", "PatternFontScale");
     font_size(board_, "CompFontSize");
-    if (current()) copy(board_, "FontMono", "CompFontMono");
-    else if (optional_boolean(board_, "CompFontMono", false))
+    const auto mono = optional_boolean(board_, "CompFontMono", false);
+    if (current()) {
+        if (optional_boolean(board_, "PatternFontVector", true) || mono) scalar("FontMono", mono);
+    } else if (mono)
         notices_.add("monospaced-font", "Destination omits monospaced vector-font selection.", board_, "Current font settings remain editable.");
     for (const auto label : pcb_marking_labels) {
         const auto silk = pcb_marking_prefix(label, "_Global_", "Silk"), assy = pcb_marking_prefix(label, "_Global_", "Assy");
@@ -625,6 +710,7 @@ void PcbXmlEncoder::settings() {
     const auto settings = child(board_, "Settings");
     out_.begin("Settings");
     markings();
+    assembly_variants();
     if (settings.valid()) {
         out_.begin("Grid");
         copy(settings, "Visible", "GridEnabled");
@@ -675,6 +761,9 @@ void PcbXmlEncoder::settings() {
     else if (optional_boolean(board_, "SchemNetClasses", false))
         notices_.add("schematic-net-classes", "Destination omits schematic net-class synchronization.", board_, "Current net-class settings remain.");
     out_.end();
+}
+
+void PcbXmlEncoder::connectivity_check() {
     if (const auto check = child(board_, "ConnectivityCheck"); check.valid()) {
         out_.begin("ConnectivityCheck");
         fields(check, {"Traces", "Shapes", "CopperPours"}, Form::attribute);
@@ -712,8 +801,20 @@ void PcbXmlEncoder::paths() {
 
 void PcbXmlEncoder::encode() {
     require_board_coverage(board_);
-    if (board_.has("AssyObjSilk") || board_.has("AssyObjBorders") || board_.has("AssyObjMarking") || board_.has("AssyObjBoard") || board_.has("AssyObjPads"))
-        notices_.add("assembly-object-choices", "Destination omits independent assembly-object choices.", board_, "Assembly display settings remain.");
+    if (auto* report = options_diagnostics_.report) {
+        std::vector<std::string> disabled, enabled;
+        const auto prefix = board_.path() + '/';
+        for (const auto name : assembly_object_fields) if (board_.has(name))
+            (board_.boolean(name) ? enabled : disabled).push_back(prefix + std::string(name));
+        if (!disabled.empty()) report->notices.push_back({"pcb-xml-assembly-object-defaults", "dipxml",
+            "DIPXML omits disabled assembly-object choices.", std::move(disabled),
+            "Binary output restores the disabled choices.", Severity::info, Operation::export_,
+            options_diagnostics_.file, options_diagnostics_.label});
+        if (!enabled.empty()) report->notices.push_back({"assembly-object-choices", "dipxml",
+            "DIPXML omits enabled assembly-object choices.", std::move(enabled),
+            "Assembly display settings remain available.", Severity::warning, Operation::export_,
+            options_diagnostics_.file, options_diagnostics_.label});
+    }
     for (const auto name : {"UserField1", "UserField2"}) if (board_.has(name)) {
         const bool empty = board_.text(name).empty();
         notices_.add(empty ? "empty-document-fields" : "document-fields", "Destination omits a legacy document field.", board_,
@@ -726,26 +827,33 @@ void PcbXmlEncoder::encode() {
     library_catalogues();
     out_.begin("Board");
     outline();
-    resources();
+    panel();
+    sheet();
+    settings();
+    paths();
+    board_layers();
     stack();
+    hierarchy_sheets();
+    via_styles();
     net_classes();
     class_clearances();
     design_rules();
+    connectivity_check();
     length_rules();
-    drawings();
-    dimensions();
-    pours();
-    panel();
-    sheet();
-    tables();
-    settings();
-    paths();
     placed_components();
-    differential_pairs(false);
-    differential_pairs(true);
-    nets();
     ratlines();
+    const auto pairs = pcb_children(board_, "DifferentialPairs", "DifferentialPair");
+    index_differential_pairs(pairs);
+    nets();
+    differential_pairs(pairs, false);
+    differential_pairs(pcb_children(board_, "RemovedDifferentialPairs", "RemovedDifferentialPair"), true);
+    const auto filled = pours();
+    drawings();
     design_checks();
+    tables();
+    dimensions();
+    groups();
+    if (!filled.empty()) write_pour_fills(filled);
     out_.end();
     out_.end();
 }

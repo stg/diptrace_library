@@ -57,15 +57,17 @@ void Input::cache(Reader input, Node schematic) {
         entry.end();
         if (variants.empty() || !physical)
             throw asc::Error(entry.position(), "incomplete schematic ASC cache definition");
-        std::optional<Node> first_pattern;
-        for (auto symbol : variants) {
+        for (std::size_t index = 0; index != variants.size(); ++index) {
+            const bool owns_footprint = index == 0;
             const auto definition = rows_.append("LibraryDefinition", slot, "Definition");
-            const auto part = cached_part(symbol, definition);
-            const auto pattern = first_pattern
-                ? rows_.assembler().copy_subtree(*first_pattern, definition, "Pattern")
-                : footprint(*physical, definition, true);
-            if (!first_pattern) first_pattern = pattern;
-            bind_schematic_pin_pads(rows_, part, pattern, false);
+            const auto part = cached_part(variants[index], definition);
+            if (owns_footprint) {
+                const auto pattern = footprint(*physical, definition, true);
+                bind_pin_pads(part, pattern, false);
+            } else {
+                // Secondary pin numbers remain literal without a local footprint.
+                (void)rows_.append_tree(unattached_cached_schematic_pattern(), definition, "Pattern");
+            }
             bind_imported_hierarchy_block(rows_, part, true, pages_, lookup);
         }
     }
@@ -100,7 +102,7 @@ Node Input::cached_part(Reader input, Node definition) {
     rename_field(fields, u"CategoryName", u"Component_CategoryName");
     rename_field(fields, u"CategoryIndex", u"Component_CategoryIndex");
     values.push_back({"HierarchyPage", integer(fields, u"Number1", 0)});
-    values.push_back({"ModelNote", u""});
+    values.push_back({"Datasheet", u""});
     named("CachedPart", std::move(fields), values);
     const auto part = rows_.append("CachedPart", definition, "Part", values);
     const auto local = local_groups(groups, part, "Groups");

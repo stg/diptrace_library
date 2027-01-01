@@ -1,14 +1,22 @@
 #include "xml_footprint_output.hpp"
+#include "pad_defaults.hpp"
+#include "pcb_markings.hpp"
+#include "pcb_static_via.hpp"
+#include "pcb_xml_vocabulary.hpp"
 #include "xml_catalog_output.hpp"
+#include "xml_pad_mask.hpp"
 #include "schematic_footprint_projection.hpp"
 #include "schematic_output_records.hpp"
+#include "schematic_schema.hpp"
 
 #include <diptrace/detail/footprint_model.hpp>
 #include <diptrace/detail/numeric.hpp>
+#include <diptrace/schematic.hpp>
 #include <diptrace/unicode.hpp>
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <map>
 #include <numbers>
 #include <random>
@@ -17,10 +25,13 @@
 namespace diptrace::detail {
 namespace {
 #include "generated/physical_xml_vocabulary.inc"
-std::string pad_shape(std::int64_t value, bool terminal) {
-    if (value == (terminal ? -1 : 5)) return {};
-    for (const auto& [code, name] : pad_shapes) if (code == value && !(terminal && code == 20)) return std::string(name);
-    return std::to_string(value);
+constexpr std::int64_t legacy_main_pad_shape = 10;
+std::optional<std::string_view> pad_shape_label(std::int64_t value, bool terminal) {
+    if (terminal && value == -1) return "None";
+    if (!terminal && value == 5) return std::string_view{};
+    for (const auto& [code, name] : pad_shapes)
+        if (code == value && !(terminal && code == 20)) return name;
+    return std::nullopt;
 }
 bool individual(const Record& value) { return value.type() == "LibraryPad" || value.type() == "Pad" || value.type() == "PcbPad"; }
 auto children_if(const Record& source, std::string_view section, std::string_view kind = {}) {
@@ -28,72 +39,130 @@ auto children_if(const Record& source, std::string_view section, std::string_vie
     const auto child = source.child(section);
     return kind.empty() ? child.children() : child.children(kind);
 }
-std::array<double, 13> style_reals(const Record& value, const SchematicPadProjection* view) {
+std::array<double, 13> style_reals(const Record& value, const SchematicPadProjection* view, bool reflect = false) {
     return {view ? view->width : value.number(individual(value) ? "PadWidth_New" : "PadWidth"),
         view ? view->height : value.number(individual(value) ? "PadHeight_New" : "PadHeight"),
-        value.number("PadHole"), value.number("PadHoleH"), value.number("PadShape_X"), value.number("PadShape_Y"),
+        value.number("PadHole"), value.number("PadHoleH"), (reflect ? -1. : 1.) * value.number("PadShape_X"), value.number("PadShape_Y"),
         view ? view->corner : value.number("PadCorner"),
         value.number("PadMask_Percent"), value.number("PadMask_EdgeGap"), value.number("PadMask_SegmentGap"), value.number("PadMask_SegmentSide"),
         value.number("CustomSwell_New"), value.number("CustomShrink_New")};
 }
-std::array<std::int64_t, 8> style_integers(const Record& value) {
-    return {value.integer(individual(value) ? "PadShape_New" : "PadShape"), value.integer("PadHoleType"),
+std::array<std::int64_t, 8> style_integers(const Record& value, bool swap_sides = false) {
+    std::array<std::int64_t, 8> fields{value.integer(individual(value) ? "PadShape_New" : "PadShape"), value.integer("PadHoleType"),
         value.integer(individual(value) ? "DisableTopMask" : "TopMask_State"), value.integer(individual(value) ? "DisableBottomMask" : "BotMask_State"),
         value.integer(individual(value) ? "DisableTopPaste" : "TopPaste_State"), value.integer(individual(value) ? "DisableBottomPaste" : "BotPaste_State"),
         value.boolean("SurfacePad") ? 1 : 0, detail::optional_boolean(value, "Sided", false) ? 1 : 0};
+    if (swap_sides) {
+        std::swap(fields[2], fields[3]);
+        std::swap(fields[4], fields[5]);
+    }
+    return fields;
 }
+
+bool default_mask_paste_settings(const Record& source) {
+    const auto states = style_integers(source);
+    if (std::ranges::any_of(std::span{states}.subspan(2, 4), [](auto state) { return state != 0; })) return false;
+    if (source.number("PadMask_Percent") != 50. || std::ranges::any_of(xml_pad_segment_lengths, [&](const auto& field) {
+            return source.number(field.field) != field.default_length;
+        }))
+        return false;
+    for (const auto name : {"PadMask_TopSegments", "PadMask_BotSegments"})
+        if (source.child_count(name) && source.child(name).child_count("pt")) return false;
+    return true;
+}
+
 void mix(std::size_t& hash, std::size_t value) { hash ^= value + 0x9e3779b9u + (hash << 6) + (hash >> 2); }
-template<class Visit> void point_values(const Record& owner, std::string_view kind, Visit visit) {
+template<class Visit> void point_values(const Record& owner, std::string_view kind, bool reflect, Visit visit) {
     if (!owner.child_count(kind)) return;
-    for (const auto& row : owner.child(kind).children("pt")) { visit(row.number("X")); visit(row.number("Y")); }
+    for (const auto& row : owner.child(kind).children("pt")) {
+        visit((reflect ? -1. : 1.) * row.number("X"));
+        visit(row.number("Y"));
+    }
 }
+double style_coordinate(const Record& row, std::string_view field, bool reflect) {
+    if (reflect) {
+        if (field == "X1") return -row.number("X2");
+        if (field == "X2") return -row.number("X1");
+        if (field == "X" || field == "Angle") return -row.number(field);
+    }
+    return row.number(field);
+}
+
 constexpr std::string_view terminal_reals[]{"X", "Y", "Angle", "ShapeWidth", "ShapeHeight", "ShapeCorner"};
 constexpr std::string_view segment_reals[]{"X1", "Y1", "X2", "Y2"};
-template<class Real, class Integer> void style_values(const Record& owner, const SchematicPadProjection* view, Real real, Integer integer) {
-    for (const auto value : style_reals(owner, view)) real(value);
-    for (const auto value : style_integers(owner)) integer(value);
+double terminal_coordinate(const Record& row, std::string_view field, bool reflect, bool swap_sides) {
+    if (reflect && !swap_sides && field == "Angle") return reflected_footprint_angle(row.number(field));
+    return style_coordinate(row, field, reflect);
+}
+
+template<class Real, class Integer>
+void style_values(const Record& owner, const SchematicPadProjection* view, bool implicit_top_side, bool reflect,
+                  Real real, Integer integer) {
+    // Implicit-top library styles exchange the mask sides as well as
+    // mirroring the stack.
+    const bool swap_sides = implicit_top_side && reflect;
+    for (const auto value : style_reals(owner, view, reflect)) real(value);
+    const auto states = style_integers(owner, swap_sides);
+    // Keep both nominal sides in the same bucket. Equality decides whether
+    // the caller may use a style whose declared side differs.
+    for (const auto value : std::span{states}.first(states.size() - 1)) integer(value);
     if (view) for (const auto p : view->points) { real(p.x); real(p.y); }
-    else point_values(owner, individual(owner) ? "PadPoints_New" : "PadPoints", real);
+    else point_values(owner, individual(owner) ? "PadPoints_New" : "PadPoints", reflect, real);
     integer(static_cast<std::int64_t>(owner.child_count("PadTerminal")));
     for (const auto& terminal : owner.children("PadTerminal")) {
-        integer(terminal.integer("Type")); for (const auto name : terminal_reals) real(terminal.number(name));
+        integer(terminal.integer("Type"));
+        for (const auto name : terminal_reals) real(terminal_coordinate(terminal, name, reflect, swap_sides));
         integer(terminal.child_count("ShapePoints") ? static_cast<std::int64_t>(terminal.child("ShapePoints").child_count("pt")) : 0);
-        point_values(terminal, "ShapePoints", real);
+        point_values(terminal, "ShapePoints", reflect, real);
     }
-    for (const auto name : {"PadMask_TopSegments", "PadMask_BotSegments"}) {
+    std::string_view segment_tables[]{"PadMask_TopSegments", "PadMask_BotSegments"};
+    if (swap_sides) std::swap(segment_tables[0], segment_tables[1]);
+    for (const auto name : segment_tables) {
         const auto list = children_if(owner, name, "pt");
         integer(static_cast<std::int64_t>(list.size()));
-        for (const auto& segment : list) for (const auto coordinate : segment_reals) real(segment.number(coordinate));
+        for (const auto& segment : list)
+            for (const auto coordinate : segment_reals) real(style_coordinate(segment, coordinate, reflect));
     }
 }
-bool same_rows(const Record& a, std::string_view ak, const Record& b, std::string_view bk, std::span<const std::string_view> fields) {
+
+bool same_rows(const Record& a, std::string_view ak, const Record& b, std::string_view bk,
+               std::span<const std::string_view> fields, bool reflect = false) {
     const auto aa = a.child_count(ak) ? a.child(ak).children("pt") : std::vector<Record>{};
     const auto bb = b.child_count(bk) ? b.child(bk).children("pt") : std::vector<Record>{};
     if (aa.size() != bb.size()) return false;
-    for (std::size_t i = 0; i < aa.size(); ++i) for (const auto field : fields) if (aa[i].number(field) != bb[i].number(field)) return false;
+    for (std::size_t i = 0; i < aa.size(); ++i) for (const auto field : fields)
+        if (aa[i].number(field) != style_coordinate(bb[i], field, reflect)) return false;
     return true;
 }
+
+enum class StyleSide { exact, ignore, orient, pcb_reflected };
+
 bool same_style(const Record& a, const SchematicPadProjection* av, const Record& b, const SchematicPadProjection* bv,
-        bool ignore_side = false) {
-    if (style_reals(a, av) != style_reals(b, bv)) return false;
-    const auto ai = style_integers(a), bi = style_integers(b);
-    if (!std::ranges::equal(std::span{ai}.first(ignore_side ? ai.size() - 1 : ai.size()),
-                           std::span{bi}.first(ignore_side ? bi.size() - 1 : bi.size()))) return false;
+                StyleSide side = StyleSide::exact) {
+    const bool swap_sides = side == StyleSide::orient &&
+        optional_boolean(a, "Sided", false) != optional_boolean(b, "Sided", false);
+    const bool reflect = swap_sides || side == StyleSide::pcb_reflected;
+    if (style_reals(a, av) != style_reals(b, bv, reflect)) return false;
+    const auto ai = style_integers(a), bi = style_integers(b, swap_sides);
+    const auto count = side == StyleSide::exact || side == StyleSide::pcb_reflected ? ai.size() : ai.size() - 1;
+    if (!std::ranges::equal(std::span{ai}.first(count), std::span{bi}.first(count))) return false;
     constexpr std::string_view xy[]{"X", "Y"};
     const auto ak = individual(a) ? "PadPoints_New" : "PadPoints", bk = individual(b) ? "PadPoints_New" : "PadPoints";
     if (av && bv) { if (av->points != bv->points) return false; }
     else if (av) { if (av->points != schematic_points(b, bk)) return false; }
     else if (bv) { if (schematic_points(a, ak) != bv->points) return false; }
-    else if (!same_rows(a, ak, b, bk, xy)) return false;
+    else if (!same_rows(a, ak, b, bk, xy, reflect)) return false;
     const auto aa = a.children("PadTerminal"), bb = b.children("PadTerminal");
     if (aa.size() != bb.size()) return false;
     for (std::size_t i = 0; i < aa.size(); ++i) {
         if (aa[i].integer("Type") != bb[i].integer("Type")) return false;
-        for (const auto field : terminal_reals) if (aa[i].number(field) != bb[i].number(field)) return false;
-        if (!same_rows(aa[i], "ShapePoints", bb[i], "ShapePoints", xy)) return false;
+        for (const auto field : terminal_reals)
+            if (aa[i].number(field) != terminal_coordinate(bb[i], field, reflect, swap_sides)) return false;
+        if (!same_rows(aa[i], "ShapePoints", bb[i], "ShapePoints", xy, reflect)) return false;
     }
-    for (const auto name : {"PadMask_TopSegments", "PadMask_BotSegments"}) if (!same_rows(a, name, b, name, segment_reals)) return false;
-    return true;
+    constexpr std::string_view top = "PadMask_TopSegments", bottom = "PadMask_BotSegments";
+    return same_rows(a, top, b, swap_sides ? bottom : top, segment_reals, reflect)
+        && same_rows(a, bottom, b, swap_sides ? top : bottom, segment_reals, reflect);
 }
 
 bool schematic_emits(const Record& row, std::size_t count) {
@@ -109,6 +178,43 @@ bool schematic_emits(const Record& row, std::size_t count) {
     return !index || (owner && owner->type() == "Part" ? row.follows_ordinal("Number_New") : *index >= 0);
 }
 
+bool has_nonzero_drawing_points(const Record& row) {
+    return std::ranges::any_of(children_if(row, "Points_New", "pt"), [](const auto& point) {
+        return point.number("X") != 0. || point.number("Y") != 0.;
+    });
+}
+
+bool library_emits_drawing(const Record& row) {
+    const auto type = row.integer("Type");
+    return type == 0 ? has_nonzero_drawing_points(row) : type > 0;
+}
+
+bool empty_inactive_cached_pad(const Record& pad, bool boundary) {
+    // Terminals have their own diagnostic. Empty containers carry no pad data.
+    if (std::ranges::any_of(pad.children(), [](const Record& child) {
+            return child.kind() != "PadTerminal" && (child.child_count() || !child.field_names().empty());
+        })) return false;
+    static const auto cleared = [] {
+        const auto schema = schematic::schema();
+        return std::array{Document(schema, default_schematic_pad()).root(),
+            Document(schema, cleared_schematic_pad_slot()).root(), Document(schema, schematic_xml_boundary_pad()).root()};
+    }();
+    const auto fields = pad.field_names();
+    const bool clear_mask = boundary && pad.number("CustomSwell_New") == 0. && pad.number("CustomShrink_New") == 0.;
+    return std::ranges::any_of(cleared, [&](const Record& blank) {
+        return fields == blank.field_names() && std::ranges::all_of(fields, [&](std::string_view field) {
+            if (field == "Number_New" || field == "Index" || field == "PadTerminalCount"
+                    || pad.get(field) == blank.get(field)) return true;
+            if (!boundary) return false;
+            // Legacy saves can leave a rotation, an unbound zero group or
+            // a cleared mask pair on an otherwise empty boundary pad.
+            if (field == "PadAngle") return std::remainder(pad.number(field), std::numbers::pi / 2.) == 0.;
+            if (field == "Group") return pad.integer(field) == 0 && std::holds_alternative<Null>(pad.get("GroupRef"));
+            return clear_mask && (field == "CustomSwell_New" || field == "CustomShrink_New");
+        });
+    });
+}
+
 bool generated_pcb_marking(const Record& record) {
     return record.kind() == "Shape" && record.integer("Type") == 7 && optional_boolean(record, "MarkingGenerated", false);
 }
@@ -122,6 +228,7 @@ public:
         Record source;
         std::unique_ptr<SchematicPadProjection> projection;
         bool reflect;
+        bool implicit_top_side;
     };
     std::vector<Style> sources;
     std::vector<Record> declared;
@@ -132,21 +239,40 @@ public:
         declared.push_back(source);
     }
 
-    std::string generated_name(std::string key) const {
+    std::string generated_name(std::size_t index) const {
+        auto key = "PadT" + std::to_string(index);
         while (declared_names_.contains(key)) key += '_';
         return key;
     }
 
     std::size_t include(const Record& source, std::optional<std::size_t> excluded = {},
-            const SchematicPadProjection* projection = nullptr, bool reflect = false) {
+            const SchematicPadProjection* projection = nullptr, bool reflect = false, bool implicit_top_side = false,
+            bool share_symmetric_sides = false) {
         std::size_t hash = 0;
-        style_values(source, projection, [&](double value) { mix(hash, std::hash<double>{}(value)); },
+        style_values(source, projection, implicit_top_side, reflect,
+            [&](double value) { mix(hash, std::hash<double>{}(value)); },
             [&](std::int64_t value) { mix(hash, std::hash<std::int64_t>{}(value)); });
         auto& candidates = candidates_[hash];
-        for (const auto id : candidates) if (id != excluded && sources[id].reflect == reflect &&
-            same_style(source, projection, sources[id].source, sources[id].projection.get())) return id;
+        const auto side = implicit_top_side ? StyleSide::orient : StyleSide::exact;
+        for (const auto id : candidates) {
+            const auto& candidate = sources[id];
+            if (id == excluded || candidate.implicit_top_side != implicit_top_side) continue;
+            if (!implicit_top_side && candidate.reflect != reflect) {
+                const auto* candidate_view = candidate.projection.get();
+                const auto matches = reflect
+                    ? same_style(candidate.source, candidate_view, source, projection, StyleSide::pcb_reflected)
+                    : same_style(source, projection, candidate.source, candidate_view, StyleSide::pcb_reflected);
+                if (matches) return id;
+                continue;
+            }
+            const auto matches = [&](StyleSide orientation) {
+                return same_style(source, projection, candidate.source, candidate.projection.get(), orientation);
+            };
+            if (matches(side) || (share_symmetric_sides && matches(StyleSide::ignore) && matches(StyleSide::orient))) return id;
+        }
         const auto id = sources.size();
-        sources.push_back({source, projection ? std::make_unique<SchematicPadProjection>(*projection) : nullptr, reflect});
+        sources.push_back({source, projection ? std::make_unique<SchematicPadProjection>(*projection) : nullptr,
+                           reflect, implicit_top_side});
         candidates.push_back(id);
         return id;
     }
@@ -157,6 +283,8 @@ std::string xml_label(std::int64_t value, std::span<const std::string_view> name
     return value >= 0 && static_cast<std::uint64_t>(value) < names.size()
         ? std::string(names[static_cast<std::size_t>(value)]) : std::to_string(value);
 }
+
+std::string xml_pattern_style_key(std::size_t ordinal) { return "PatType" + std::to_string(ordinal); }
 
 double reflected_footprint_angle(double value) {
     constexpr auto turn = 2. * std::numbers::pi;
@@ -192,18 +320,28 @@ std::int64_t xml_selection(const Record& owner, std::string_view role, std::span
 
 XmlFootprintKeys::XmlFootprintKeys(const Record& pattern, std::unordered_set<std::int64_t> reserved_pads,
         XmlFootprintScope scope, std::span<const std::size_t> pin_pads)
-    : schematic_(scope == XmlFootprintScope::schematic) {
+    : schematic_(scope == XmlFootprintScope::schematic || scope == XmlFootprintScope::schematic_symbol),
+      library_(scope == XmlFootprintScope::library || scope == XmlFootprintScope::library_positional_pads) {
     const bool schematic = schematic_, pcb_placed = scope == XmlFootprintScope::pcb_placement;
+    const bool positional_pads = scope == XmlFootprintScope::schematic_symbol ||
+        scope == XmlFootprintScope::library_positional_pads;
     std::array<std::unordered_set<std::int64_t>, 4> reserved{std::move(reserved_pads), {}, {}, {}};
     if (schematic && pattern.child_count("InternalConnections"))
-        for (const auto& connection : pattern.child("InternalConnections").children("IntCon"))
-            for (const auto role : {"Pad1", "Pad2"})
-                if (const auto key = xml_missing_key(connection.get(role)); key && *key >= 0) reserved.front().insert(*key);
+        for (const auto& connection : pattern.child("InternalConnections").children("IntCon")) {
+            for (const auto [role, field] : {std::pair{"Pad1", "X"}, std::pair{"Pad2", "Y"}}) {
+                const auto value = connection.get(role);
+                if (std::holds_alternative<Record>(value)) continue;
+                const auto key = xml_missing_key(value).value_or(connection.integer(field));
+                if (key >= 0) reserved.front().insert(key);
+            }
+        }
     std::map<std::int64_t, std::size_t> membership;
     for (const auto collection : {"Pads", "Shapes", "Holes", "Dimensions"}) {
         const auto members = children_if(pattern, collection);
         for (const auto& owner : members) {
             if (schematic && !schematic_emits(owner, members.size())) continue;
+            if (library_ && owner.kind() == "Shape" && !library_emits_drawing(owner)) continue;
+            if ((owner.kind() == "Hole" || (library_ && owner.kind() == "Dimension")) && !owner.boolean("Enabled")) continue;
             if (pcb_placed) {
                 if (generated_pcb_marking(owner)) continue;
                 if (const auto group = optional_integer(owner, "Group", -1); group >= 0) ++membership[group];
@@ -220,6 +358,9 @@ XmlFootprintKeys::XmlFootprintKeys(const Record& pattern, std::unordered_set<std
                 const auto container = owner.target("AttachmentContainer" + std::string(side));
                 if (mode >= 0 && mode <= 2 && member >= 0 && !(mode == 1 && container))
                     reserved[static_cast<std::size_t>(mode)].insert(member);
+                if (library_ && mode == 3 && !container)
+                    if (const auto pad = owner.integer("Object" + std::string(side)); pad >= 0)
+                        reserved[0].insert(pad);
             }
         }
     }
@@ -232,7 +373,8 @@ XmlFootprintKeys::XmlFootprintKeys(const Record& pattern, std::unordered_set<std
     std::size_t mode = 0;
     for (const auto name : {"Pads", "Shapes", "Holes"}) {
         const auto entries = children_if(pattern, name);
-        if (scope == XmlFootprintScope::library) {
+        const bool active_holes_only = mode == 2;
+        if (library_ && mode == 0 && !positional_pads) {
             objects[mode] = xml_keys(entries.size(), 1, reserved[mode]);
             ++mode;
             continue;
@@ -246,24 +388,52 @@ XmlFootprintKeys::XmlFootprintKeys(const Record& pattern, std::unordered_set<std
             return next++;
         };
         if (mode == 0) {
+            std::int64_t first_unavailable_position = 1;
             for (const auto& pad : entries) {
-                if ((schematic && !schematic_emits(pad, entries.size())) || !pad.has("Id")) continue;
+                if (schematic && !schematic_emits(pad, entries.size())) continue;
+                const auto position = first_unavailable_position++;
+                if (positional_pads) {
+                    result[pad.ordinal()] = position;
+                    continue;
+                }
+                if (!pad.has("Id")) continue;
                 const auto id = pad.integer("Id");
                 if (id < 0 || !used.insert(id).second)
                     throw ReferenceError("XML pad key is negative, duplicate or required by an unavailable selection at " + pad.path());
                 result[pad.ordinal()] = id;
+            }
+            auto next_unavailable = first_unavailable_position;
+            const auto free_unavailable = [&] {
+                while (used.contains(next_unavailable)) ++next_unavailable;
+                return next_unavailable++;
+            };
+            if (positional_pads) {
+                // Older XML readers can select pins by one-based pad position.
+                // Keep unavailable keys outside the active positions.
+                for (std::int64_t position = 1; position < first_unavailable_position; ++position) {
+                    if (!used.insert(position).second) {
+                        const auto replacement = free_unavailable();
+                        used.insert(replacement);
+                        displaced_pad_keys_.emplace_back(position, replacement);
+                    }
+                }
             }
             for (const auto ordinal : pin_pads) {
                 if (ordinal == 0 || ordinal >= entries.size() || ordinal + 1 == entries.size()
                         || schematic_emits(entries[ordinal], entries.size())
                         || omitted_pad(ordinal)) continue;
                 auto id = optional_integer(entries[ordinal], "Id", -1);
-                if (id < 0 || used.contains(id)) id = free_key();
+                // A missing synthetic key must also be outside the receiving
+                // pad positions. Reserving an interior key would shift the live keys.
+                if (id < 0 || (id > 0 && id < first_unavailable_position) || used.contains(id))
+                    id = free_unavailable();
                 used.insert(id);
                 omitted_pads_.emplace_back(ordinal, id);
             }
         }
         for (const auto& entry : entries) {
+            if (active_holes_only && !entry.boolean("Enabled")) continue;
+            if (library_ && mode == 1 && !library_emits_drawing(entry)) continue;
             if (schematic && !schematic_emits(entry, entries.size())) continue;
             if (pcb_placed && generated_pcb_marking(entry))
                 continue;
@@ -286,6 +456,20 @@ std::optional<std::int64_t> XmlFootprintKeys::omitted_pad(std::size_t ordinal) c
     const auto found = std::ranges::find(omitted_pads_, ordinal, &std::pair<std::size_t, std::int64_t>::first);
     return found == omitted_pads_.end() ? std::nullopt : std::optional{found->second};
 }
+std::int64_t XmlFootprintKeys::unavailable_pad_key(std::int64_t key) const {
+    const auto found = std::ranges::lower_bound(displaced_pad_keys_, key,
+        {}, &std::pair<std::int64_t, std::int64_t>::first);
+    return found == displaced_pad_keys_.end() || found->first != key ? key : found->second;
+}
+
+std::int64_t XmlFootprintOutput::unavailable_pad_selection(const Record& owner, const XmlFootprintKeys& keys,
+        std::int64_t key) const {
+    const auto projected = keys.unavailable_pad_key(key);
+    if (projected != key)
+        notices.add("unavailable-xml-pad-key", "XML renumbers an unavailable pad key to keep it unassigned.",
+            owner, "The original unavailable key remains editable.");
+    return projected;
+}
 std::array<std::int64_t, 4> XmlFootprintKeys::endpoint(const Record& owner, std::string_view side) const {
     const auto mode = owner.integer("Connected" + std::string(side));
     if (mode < 0) return {-1, -1, -1, -1};
@@ -305,6 +489,8 @@ std::array<std::int64_t, 4> XmlFootprintKeys::endpoint(const Record& owner, std:
             throw ReferenceError("DCHXML dimension terminal belongs to an omitted pad at " + owner.path());
         result[1] = 1 + std::count_if(pads.begin(), pads.begin() + index, [](auto key) { return key >= 0; });
     }
+    if (library_ && mode == 3 && result[1] >= 1 && (!missing || container))
+        result[1] = objects.front().at(static_cast<std::size_t>(result[1] - 1));
     return result;
 }
 
@@ -323,18 +509,49 @@ void XmlFootprintOutput::field(const Record& source, std::string_view name, std:
 void XmlFootprintOutput::point(geometry::Point point, std::string_view x, std::string_view y) {
     const auto p = scale.xml_point(point); out.attribute(x, p.x); out.attribute(y, p.y);
 }
-geometry::Point XmlFootprintOutput::footprint_point(double x, double y) const {
-    return {(reflect_ ? -x : x) - frame.center.x, y - frame.center.y};
+void XmlFootprintOutput::footprint_position(double x, double y, std::string_view x_name, std::string_view y_name) {
+    geometry::Point position{(reflect_ ? -x : x) - frame.center.x, y - frame.center.y};
+    if (!comparison_) {
+        point(position, x_name, y_name);
+        return;
+    }
+    // Compare the exact shared coordinates in the placement frame. All
+    // other fields in the footprint still use their actual XML projection.
+    if (const auto& center = comparison_->reopened_center) {
+        position = scale.from_xml(scale.xml_point(position));
+        position.x -= center->x;
+        position.y -= center->y;
+    }
+    out.attribute(x_name, position.x);
+    out.attribute(y_name, position.y);
 }
 void XmlFootprintOutput::rows(const Record& owner, std::string_view collection, bool reflect) {
     if (!owner.child_count(collection) || !owner.child(collection).child_count()) return;
-    out.begin("Points"); for (const auto& row : owner.child(collection).children("pt")) { out.begin(schematic_version_ >= 47 ? "Point" : "Item"); point({(reflect ? -1. : 1.) * row.number("X"), row.number("Y")}); out.end(); } out.end();
+    out.begin("Points");
+    for (const auto& row : owner.child(collection).children("pt")) {
+        out.begin(pad_point_element_);
+        point({(reflect ? -1. : 1.) * row.number("X"), row.number("Y")});
+        out.end();
+    }
+    out.end();
 }
 void XmlFootprintOutput::stack(const Record& source, bool terminal, const SchematicPadProjection* projection, bool reflect) {
-    const auto shape = source.integer(terminal ? "Type" : individual(source) ? "PadShape_New" : "PadShape");
-    out.attribute("Shape", pad_shape(shape, terminal));
-    out.attribute("Width", scale.from_shared(projection ? projection->width : source.number(terminal ? "ShapeWidth" : individual(source) ? "PadWidth_New" : "PadWidth")));
-    out.attribute("Height", scale.from_shared(projection ? projection->height : source.number(terminal ? "ShapeHeight" : individual(source) ? "PadHeight_New" : "PadHeight")));
+    const bool pad = !terminal && individual(source);
+    const auto shape = source.integer(terminal ? "Type" : pad ? "PadShape_New" : "PadShape");
+    const auto width = projection ? projection->width : source.number(terminal ? "ShapeWidth" : pad ? "PadWidth_New" : "PadWidth");
+    const auto height = projection ? projection->height : source.number(terminal ? "ShapeHeight" : pad ? "PadHeight_New" : "PadHeight");
+    if (terminal && shape == -1 && schematic_version_ && profile.version.starts_with("4.")) {
+        out.attribute("Shape", "-1");
+    } else if (const auto label = pad_shape_label(shape, terminal)) {
+        out.attribute("Shape", *label);
+    } else if (!terminal && pcb_ && shape == legacy_main_pad_shape && source.type() != "PadStyle") {
+        out.attribute("Shape", "Ellipse");
+    } else {
+        out.attribute("Shape", std::to_string(shape));
+    }
+    out.attribute("Width", scale.from_shared(width));
+    if (!(standalone_ && !terminal && shape == 20 && source.boolean("SurfacePad") && height == width))
+        out.attribute("Height", scale.from_shared(height));
     const auto corner = projection ? projection->corner : source.number(terminal ? "ShapeCorner" : "PadCorner");
     if (shape == 2 || corner != 0) out.attribute("Corner", corner);
     if (!terminal && (!source.boolean("SurfacePad") || source.number("PadShape_X") != 0 || source.number("PadShape_Y") != 0))
@@ -343,51 +560,75 @@ void XmlFootprintOutput::stack(const Record& source, bool terminal, const Schema
     else if (!projection->points.empty()) {
         out.begin("Points");
         for (const auto vertex : projection->points) {
-            out.begin(schematic_version_ >= 47 ? "Point" : "Item");
+            out.begin(pad_point_element_);
             point(vertex);
             out.end();
         }
         out.end();
     }
 }
-void XmlFootprintOutput::pad_style(const Record& source, std::string_view name, const SchematicPadProjection* projection, bool reflect) {
-    out.begin("PadStyle"); out.attribute("Name", name); out.attribute("Type", source.boolean("SurfacePad") ? "Surface" : "Through");
-    out.attribute("Side", detail::optional_boolean(source, "Sided", false) ? "Bottom" : "Top");
-    constexpr std::string_view holes[]{"Round", "Obround"}; out.attribute("HoleType", xml_label(source.integer("PadHoleType"), holes));
-    out.attribute("Hole", scale.from_shared(source.number("PadHole"))); out.attribute("HoleH", scale.from_shared(source.number("PadHoleH")));
+void XmlFootprintOutput::pad_style(const Record& source, std::string_view name, const SchematicPadProjection* projection,
+                                    bool reflect, bool implicit_top_side) {
+    const bool surface = source.boolean("SurfacePad");
+    out.begin("PadStyle"); out.attribute("Name", name); out.attribute("Type", surface ? "Surface" : "Through");
+    if (!implicit_top_side) out.attribute("Side", detail::optional_boolean(source, "Sided", false) ? "Bottom" : "Top");
+    const auto hole_type = source.integer("PadHoleType");
+    const auto hole = source.number("PadHole"), hole_height = source.number("PadHoleH");
+    const bool round_fiducial = standalone_ && surface && hole_type == 0 &&
+        source.integer(individual(source) ? "PadShape_New" : "PadShape") == 20;
+    constexpr std::string_view holes[]{"Round", "Obround"};
+    const bool unset_schematic_drill = schematic_version_ && surface && hole == -1. && hole_height == -1.
+        && source.integer(individual(source) ? "PadShape_New" : "PadShape") != 20;
+    if (!round_fiducial && (!unset_schematic_drill || hole_type != 0))
+        out.attribute("HoleType", xml_label(hole_type, holes));
+    if (!unset_schematic_drill) {
+        out.attribute("Hole", scale.from_shared(hole));
+        if (!round_fiducial || hole_height != hole) out.attribute("HoleH", scale.from_shared(hole_height));
+    }
     out.begin("MainStack"); stack(source, false, projection, reflect); out.end();
     if (source.child_count("PadTerminal")) {
         out.begin("Terminals"); for (const auto& terminal : source.children("PadTerminal")) {
             out.begin("Terminal");
             point({(reflect ? -1. : 1.) * terminal.number("X"), terminal.number("Y")});
-            const auto angle = terminal.number("Angle");
-            out.attribute("Angle", reflect ? reflected_footprint_angle(angle) : angle);
+            out.attribute("Angle", terminal_coordinate(terminal, "Angle", reflect, implicit_top_side && reflect));
             stack(terminal, true, nullptr, reflect);
             out.end();
         } out.end();
     }
-    write_xml_pad_mask(out, source, scale, false, reflect);
+    write_xml_pad_mask(out, source, scale, false, reflect, implicit_top_side && reflect);
     out.end();
 }
 
-void write_xml_pad_mask(xml::Writer& out, const Record& source, LengthScale scale, bool complete, bool reflect) {
+void write_xml_pad_mask(xml::Writer& out, const Record& source, LengthScale scale, bool placed_override, bool reflect, bool swap_sides) {
+    const auto swell = source.number("CustomSwell_New"), shrink = source.number("CustomShrink_New");
+    const bool default_settings = default_mask_paste_settings(source);
+    if (default_settings && swell == -1000. && shrink == -1000.) return;
+
     out.begin("MaskPaste");
-    const auto states = style_integers(source);
-    const std::string_view mask_names[]{"TopMask", "BotMask", "TopPaste", "BotPaste"};
-    for (std::size_t i = 0; i < 4; ++i) if (complete || states[i+2] > 0)
-        out.attribute(mask_names[i], xml_label(states[i+2], i < 2 ? std::span<const std::string_view>{mask_states} : std::span<const std::string_view>{paste_states}));
-    out.attribute("Segment_Percent", source.number("PadMask_Percent"));
-    for (const auto [name, own] : {std::pair{"Segment_EdgeGap", "PadMask_EdgeGap"}, {"Segment_Gap", "PadMask_SegmentGap"}, {"Segment_Side", "PadMask_SegmentSide"}})
-        out.attribute(name, scale.from_shared(source.number(own)));
-    for (const auto [name, own] : {std::pair{"CustomSwell", "CustomSwell_New"}, {"CustomShrink", "CustomShrink_New"}})
-        if (source.number(own) != -1000) out.attribute(name, scale.from_shared(source.number(own)));
-    for (const auto [name, own] : {std::pair{"TopSegments", "PadMask_TopSegments"}, {"BotSegments", "PadMask_BotSegments"}}) {
+    // A placed via overlays supplied fields on the default pad. A style's
+    // present MaskPaste block defines its segmentation lengths directly.
+    if (!placed_override || !default_settings) {
+        const auto states = style_integers(source, swap_sides);
+        const std::string_view mask_names[]{"TopMask", "BotMask", "TopPaste", "BotPaste"};
+        for (std::size_t i = 0; i < 4; ++i) if (placed_override || states[i+2] > 0)
+            out.attribute(mask_names[i], xml_label(states[i+2], i < 2 ? std::span<const std::string_view>{mask_states} : std::span<const std::string_view>{paste_states}));
+        out.attribute("Segment_Percent", source.number("PadMask_Percent"));
+        for (const auto& field : xml_pad_segment_lengths)
+            out.attribute(field.attribute, scale.from_shared(source.number(field.field)));
+    }
+    if (swell != -1000.) out.attribute("CustomSwell", scale.from_shared(swell));
+    if (shrink != -1000.) out.attribute("CustomShrink", scale.from_shared(shrink));
+    constexpr std::string_view segment_tags[]{"TopSegments", "BotSegments"};
+    std::string_view segment_fields[]{"PadMask_TopSegments", "PadMask_BotSegments"};
+    if (swap_sides) std::swap(segment_fields[0], segment_fields[1]);
+    for (std::size_t index = 0; index < std::size(segment_tags); ++index) {
+        const auto own = segment_fields[index];
         const auto elements = source.child_count(own) ? source.child(own).children("pt") : std::vector<Record>{};
-        if (!complete && elements.empty()) continue;
-        out.begin(name);
+        if (elements.empty()) continue;
+        out.begin(segment_tags[index]);
         for (const auto& segment : elements) {
-            const auto a = scale.xml_point({reflect ? -segment.number("X2") : segment.number("X1"), segment.number("Y1")});
-            const auto b = scale.xml_point({reflect ? -segment.number("X1") : segment.number("X2"), segment.number("Y2")});
+            const auto a = scale.xml_point({style_coordinate(segment, "X1", reflect), segment.number("Y1")});
+            const auto b = scale.xml_point({style_coordinate(segment, "X2", reflect), segment.number("Y2")});
             out.begin("Item");
             out.attribute("X1", a.x);
             out.attribute("Y1", a.y);
@@ -400,14 +641,31 @@ void write_xml_pad_mask(xml::Writer& out, const Record& source, LengthScale scal
     out.end();
 }
 void XmlFootprintOutput::catalog(const Record& source, std::string_view key_name) {
-    out.begin("Categories"); for (const auto& category : source.children("Category")) {
-        out.begin("Category"); attr(category, key_name, "Index"); field(category, "Name");
-        if (category.child_count("Type")) { out.begin("Types"); for (const auto& type : category.children("Type")) {
-            out.begin("Type"); attr(type, key_name, "Index"); field(type, "Name");
-            if (type.child_count("Subtype")) { out.begin("SubTypes"); for (const auto& subtype : type.children("Subtype")) { out.begin("SubType"); attr(subtype, key_name, "Index"); field(subtype, "Name"); out.end(); } out.end(); }
+    if (!source.child_count("Category")) return;
+    out.begin("Categories");
+    for (const auto& category : source.children("Category")) {
+        out.begin("Category");
+        attr(category, key_name, "Index");
+        field(category, "Name");
+        out.begin("Types");
+        for (const auto& type : category.children("Type")) {
+            out.begin("Type");
+            attr(type, key_name, "Index");
+            field(type, "Name");
+            out.begin("SubTypes");
+            for (const auto& subtype : type.children("Subtype")) {
+                out.begin("SubType");
+                attr(subtype, key_name, "Index");
+                field(subtype, "Name");
+                out.end();
+            }
             out.end();
-        } out.end(); } out.end();
-    } out.end();
+            out.end();
+        }
+        out.end();
+        out.end();
+    }
+    out.end();
 }
 void XmlFootprintOutput::category(const Record& source, std::string_view prefix, bool logical, bool legacy_empty) {
     const auto name = source.text(std::string(prefix) + "CategoryName");
@@ -418,8 +676,9 @@ void XmlFootprintOutput::category(const Record& source, std::string_view prefix,
     out.begin("Category");
     if (index >= 0 || prefix == "Pattern_") out.attribute("Index", index);
     if (!name.empty()) field("Name", name);
-    bool adapted = logical && (std::holds_alternative<UnresolvedReference>(source.get("Category"))
-        || (name.empty() && index >= 0));
+    const bool catalogue_by_name = logical && catalogue_by_name_;
+    bool adapted = catalogue_by_name && (std::holds_alternative<UnresolvedReference>(source.get("Category"))
+        || (name.empty() && (index >= 0 || !kinds.empty())));
     if (!kinds.empty()) {
         out.begin("CategoryTypes");
         for (const auto& kind : kinds) {
@@ -428,7 +687,7 @@ void XmlFootprintOutput::category(const Record& source, std::string_view prefix,
             if (!kind.text("SubType").empty() || kind.integer("SubTypeIndex") >= 0) {
                 out.begin("SubType"); attr(kind, "Index", "SubTypeIndex"); out.text(kind.text("SubType")); out.end();
             }
-            if (logical) adapted |= std::holds_alternative<UnresolvedReference>(kind.get("TypeDefinition"))
+            if (catalogue_by_name) adapted |= std::holds_alternative<UnresolvedReference>(kind.get("TypeDefinition"))
                 || std::holds_alternative<UnresolvedReference>(kind.get("SubTypeDefinition"));
             out.end();
         }
@@ -436,8 +695,8 @@ void XmlFootprintOutput::category(const Record& source, std::string_view prefix,
     }
     out.end();
     if (adapted) notices.add(prefix == "Pattern_" ? "catalogue-selection-by-name" : "library-catalogue-selection",
-        "XML resolves standalone classifications by name.", source,
-        "reference labels remain; unavailable numeric keys may be normalized on import");
+        "The receiving XML profile resolves classifications by category name.", source,
+        "the XML keeps the saved selectors; the receiving editor may change them or omit unnamed classifications");
 }
 
 void XmlFootprintOutput::user_fields(const Record& owner) {
@@ -492,12 +751,29 @@ void XmlFootprintOutput::group_selection(const Record& source, const XmlFootprin
     }
     const auto role = schematic_version_ ? "GroupRef" : "Group";
     const auto group = xml_selection(source, role, keys.groups);
+    const bool unresolved = std::holds_alternative<UnresolvedReference>(source.get(role));
+    if (unresolved && group >= 0 && std::ranges::find(keys.groups, group) != keys.groups.end()) {
+        notices.add("unresolved-local-reference", "An unavailable group exports as unassigned.",
+            source, "The original selector remains available in the model.");
+        return;
+    }
     if (group >= 0) out.attribute("Group", group);
-    if (std::holds_alternative<UnresolvedReference>(source.get(role))) notices.add("unresolved-local-reference", "XML retains an unavailable local selection.", source,
+    if (unresolved) notices.add("unresolved-local-reference", "XML retains an unavailable local selection.", source,
         "missing keys remain unassigned; allocated keys avoid unrelated targets");
 }
+void XmlFootprintOutput::omitted_drawing_lines(const Record& source, std::span<const Record> lines, bool geometric) {
+    if (pcb_ && geometric && lines.size() == 1 && lines.front().text("Text").empty()) {
+        notices.add("pcb-geometric-empty-line", "DIPXML omits an empty drawing compatibility line.", source,
+            "the drawing geometry is retained", Severity::info);
+    } else {
+        notices.add("non-text-drawing-content", "XML omits text on a geometric drawing.", source,
+            "source text remains editable");
+    }
+}
+
 void XmlFootprintOutput::drawing(const Record& source, std::int64_t key, const XmlFootprintKeys& keys) {
-    const auto type = source.integer("Type"); if (type <= 0) throw std::invalid_argument("inactive XML drawing");
+    const auto type = source.integer("Type");
+    if (type < 0 || (type == 0 && !standalone_)) throw std::invalid_argument("inactive XML drawing");
     out.begin("Shape"); out.attribute("Id", key); out.attribute("Type", xml_label(type, drawing_types)); attr(source, "Locked"); out.attribute("Layer", xml_label(source.integer("Layer"), layers));
     if (type == 7) {
         for (const auto [name, own] : {std::pair{"FontVector", "VectorFont"}, {"FontName", "FontName"}, {"FontScale", "FontScale"}, {"LineSpacing", "LineSpacing"}}) attr(source, name, own);
@@ -509,22 +785,43 @@ void XmlFootprintOutput::drawing(const Record& source, std::int64_t key, const X
         out.attribute("TextAlign", xml_label(source.integer("TextAlign"), horz, horz[2]));
     } else if (source.number("Width") != -1) out.attribute("LineWidth", scale.from_shared(source.number("Width")));
     attr(source, "AllLayers"); group_selection(source, keys);
+    const auto association = source.get("Pad");
     const auto selected = xml_selection(source, "Pad", keys.objects[0]);
-    if (schematic_version_ && profile.drawing_pad_links && selected < 0 && source.target("Pad"))
+    if (schematic_version_ && profile.drawing_pad_links && selected < 0 && std::holds_alternative<Record>(association))
         throw ReferenceError("DCHXML drawing targets an omitted pad at " + source.path());
-    if (profile.drawing_pad_links) { if (selected >= 0) out.attribute("PadId", selected); }
+    if (profile.drawing_pad_links) {
+        if (selected >= 0) out.attribute("PadId", std::holds_alternative<Record>(association)
+            ? selected : unavailable_pad_selection(source, keys, selected));
+    }
     else if (selected >= 0) notices.add(schematic_version_ ? "shape-pad-id" : "drawing-pad-reference",
         "This XML revision omits drawing-to-pad associations.", source, "source association remains editable");
-    if (std::holds_alternative<UnresolvedReference>(source.get("Pad"))) notices.add("unresolved-local-reference", "XML retains an unavailable local selection.", source, "missing keys remain unassigned");
+    if (std::holds_alternative<UnresolvedReference>(association)) notices.add("unresolved-local-reference", "XML retains an unavailable local selection.", source, "missing keys remain unassigned");
     const auto lines = children_if(source, "TextLine", "pt");
-    if (type == 7 && !lines.empty()) {
+    const bool bound_template = type == 7 && scope_ == XmlFootprintScope::pcb_placement
+        && (!pcb_bound_marking_property(source.integer("TextShow")).name.empty()
+            || std::holds_alternative<Record>(source.get("UserField")));
+    if (bound_template) {
+        // A shared template takes the text from each placement when loaded.
+        out.begin("Lines"); field("Item", u""); out.end();
+    } else if (type == 7 && !lines.empty()) {
         out.begin(schematic_version_ >= 47 ? "TextLines" : "Lines");
         for (const auto& line : lines) field(line, schematic_version_ >= 47 ? "TextLine" : "Item", "Text");
         out.end();
     }
-    else if (type != 7 && !lines.empty()) notices.add("non-text-drawing-content", "XML omits text on a geometric drawing.", source, "source text remains editable");
+    else if (!lines.empty()) omitted_drawing_lines(source, lines, type < std::ssize(drawing_types));
     const auto points = children_if(source, "Points_New", "pt");
-    if (!points.empty()) { out.begin("Points"); for (const auto& p : points) { out.begin(schematic_version_ >= 47 ? "Point" : "Item"); point(footprint_point(p.number("X"), p.number("Y"))); out.end(); } out.end(); }
+    if (!points.empty()) {
+        const bool named_points = schematic_version_ >= 47 ||
+            (scope_ == XmlFootprintScope::library && (profile.version == "4.9.5.0" || profile.current_fields));
+        const auto element = pcb_ ? pcb_xml_labels::drawing_vertex_element(profile.version) : (named_points ? "Point" : "Item");
+        out.begin("Points");
+        for (const auto& p : points) {
+            out.begin(element);
+            footprint_position(p.number("X"), p.number("Y"));
+            out.end();
+        }
+        out.end();
+    }
     out.end();
 }
 void XmlFootprintOutput::dimension(const Record& source, const XmlFootprintKeys& keys) {
@@ -534,14 +831,22 @@ void XmlFootprintOutput::dimension(const Record& source, const XmlFootprintKeys&
     constexpr std::string_view units[]{"Common", "inch", "mil", "mm"};
     out.begin("Dimension"); attr(source, "Locked"); out.attribute("Type", xml_label(source.integer("Type"), types));
     for (const auto side : {"1", "2"}) {
-        const auto values = keys.endpoint(source, side);
+        auto values = keys.endpoint(source, side);
+        const auto unresolved = std::holds_alternative<UnresolvedReference>(source.get("Attachment"+std::string(side)));
+        if (values[0] == 0 && unresolved) values[2] = unavailable_pad_selection(source, keys, values[2]);
+        if (scope_ == XmlFootprintScope::library && values[0] == 3 && unresolved &&
+                !source.target("AttachmentContainer"+std::string(side)))
+            values[1] = unavailable_pad_selection(source, keys, values[1]);
         out.attribute("Connected"+std::string(side), xml_label(values[0], modes,
             schematic_version_ && schematic_version_ < 52 ? "" : "None"));
         std::size_t at = 1; for (const auto name : {"Object", "SubObject", "Point"}) out.attribute(std::string(name)+side, values[at++]);
-        if (std::holds_alternative<UnresolvedReference>(source.get("Attachment"+std::string(side)))) notices.add("unresolved-local-reference", "XML retains an unavailable dimension selection.", source, "source selector and geometry remain editable");
+        if (unresolved) notices.add("unresolved-local-reference", "XML retains an unavailable dimension selection.", source, "source selector and geometry remain editable");
     }
     out.attribute("Layer", xml_label(source.integer("Layer"), layers));
-    for (const auto suffix : {"1", "2", "D"}) point(footprint_point(source.number("X"+std::string(suffix)), source.number("Y"+std::string(suffix))), "X"+std::string(suffix), "Y"+std::string(suffix));
+    for (const auto suffix : {"1", "2", "D"}) {
+        const auto x = "X"+std::string(suffix), y = "Y"+std::string(suffix);
+        footprint_position(source.number(x), source.number(y), x, y);
+    }
     out.attribute("ArrowSize", scale.from_shared(source.number("ArrowSize"))); out.attribute("Units", xml_label(source.integer("Units"), units));
     for (const auto [name, own] : {std::pair{"FontVector", "VectorFont"}, {"FontScale", "FontScale"}, {"ShowUnits", "ShowUnits"}, {"Angle", "Angle"}, {"ExternalRadius", "ExternalRadius"}, {"PointerMode", "PointerMode"}, {"FontName", "FontName"}}) attr(source, name, own);
     font(source); group_selection(source, keys); if (!source.text("PointerText").empty()) field(source, "PointerText"); out.end();
@@ -565,13 +870,17 @@ void XmlFootprintOutput::model(const Record& source, const std::optional<std::u1
     } out.end();
 }
 void XmlFootprintOutput::footprint(std::size_t index, const XmlFootprintKeys& keys,
-        std::optional<std::string_view> key, const XmlCatalogueOutput* catalogue) {
+        std::optional<std::string_view> key, const XmlCatalogueOutput* catalogue, bool with_dimensions,
+        const PcbFootprintComparison* comparison) {
     const auto& use = uses_.at(index);
     const auto& p = use.pattern;
     scope_ = use.scope;
     reflect_ = use.reflect;
+    comparison_ = comparison;
     const bool placed = scope_ == XmlFootprintScope::pcb_placement, pcb_cache = scope_ == XmlFootprintScope::pcb_cache;
-    frame = schematic_version_ || placed || pcb_cache ? use.frame : library_frame(p);
+    const auto projection = standalone_ ? standalone_xml_footprint_projection(key.has_value()) : PhysicalProjection{};
+    frame = schematic_version_ || placed || pcb_cache ? use.frame
+        : library_frame(p, projection, standalone_ ? scale : LengthScale{});
     constexpr std::string_view mounting[]{"Through", "SMD", "Chassis", "Mixed"}, origin[]{"Show", "Hide"}, courtyard[]{"Show", "Hide", "Show if not center"};
     out.begin("Pattern");
     if (key) out.attribute("PatternStyle", *key);
@@ -586,28 +895,72 @@ void XmlFootprintOutput::footprint(std::size_t index, const XmlFootprintKeys& ke
     const auto orientation = p.number("PatternOrientation");
     const bool quarter_turn = orientation == 0 || orientation == 1 || orientation == 2 || orientation == 3;
     out.attribute("Orientation", quarter_turn ? orientation*90 : orientation); attr(p, "LockTypeChange", "LockProperties");
-    out.attribute("Width", scale.from_shared(frame.width)); out.attribute("Height", scale.from_shared(frame.height));
+    if (with_dimensions) {
+        out.attribute("Width", scale.from_shared(frame.width));
+        out.attribute("Height", scale.from_shared(frame.height));
+    }
     for (const auto suffix : {"1", "2", "3"}) out.attribute("Float"+std::string(suffix), scale.from_shared(p.number("Spacing"+std::string(suffix))));
-    attr(p, "Int1", "Number1"); attr(p, "Int2", "Number2"); if (p.has("RefDes")) attr(p, "RefDes");
-    field(p, "Name"); if (!schematic_version_ && p.has("Value")) field(p, "Value");
-    for (const auto [name, own] : {std::pair{"Name_Description", "Name_Description"}, {"Name_Unique", "Name_Unique"}, {"Datasheet", "Datasheet"}, {"Manufacturer", "Pattern_Manufacturer"}})
-        if (p.has(own) && !p.text(own).empty()) field(p, name, own);
-    if (catalogue) catalogue->reference(out, p);
-    else category(p, "Pattern_", !key && !schematic_version_, !profile.current_fields && !schematic_version_);
+    attr(p, "Int1", "Number1"); attr(p, "Int2", "Number2");
+    if (p.has("RefDes") && (scope_ != XmlFootprintScope::library || !p.text("RefDes").empty())) attr(p, "RefDes");
+    const bool omit_empty_name = standalone_ && !key && profile.version == "4.3.0.5" && p.text("Name").empty();
+    if (!omit_empty_name) field(p, "Name");
+    if (!schematic_version_ && p.has("Value")) field(p, "Value");
+    constexpr auto manufacturer = std::pair{"Manufacturer", "Pattern_Manufacturer"};
+    constexpr auto datasheet = std::pair{"Datasheet", "Datasheet"};
+    const auto placement = placed ? p.parent() : std::nullopt;
+    bool replaced_footprint_metadata = false;
+    for (const auto [name, own] : {std::pair{"Name_Description", "Name_Description"}, {"Name_Unique", "Name_Unique"},
+            standalone_ ? manufacturer : datasheet, standalone_ ? datasheet : manufacturer}) {
+        const auto footprint_text = std::get<std::u16string>(p.get(own, u""));
+        if (placement && (name == std::string_view{"Manufacturer"} || name == std::string_view{"Datasheet"})
+                && placement->has(name)) {
+            const auto text = placement->text(name);
+            if (!text.empty()) field(name, text);
+            replaced_footprint_metadata |= !footprint_text.empty() && text != footprint_text;
+        } else if (!footprint_text.empty()) field(name, footprint_text);
+    }
+    if (replaced_footprint_metadata)
+        notices.add("placed-pattern-metadata", "DIPXML writes the placed component's manufacturer and datasheet on its selected template.",
+            p, "The source footprint retains its independent values.");
+    const auto write_category = [&] {
+        if (catalogue) catalogue->reference(out, p);
+        else {
+            // Older Component Editors may give a later unclassified template key 0 when
+            // the field is missing. A standalone pattern library needs no sentinel.
+            const bool legacy_empty = !profile.current_fields && !schematic_version_ && (!standalone_ || key);
+            category(p, "Pattern_", !key && !schematic_version_, legacy_empty);
+        }
+    };
+    if (pcb_) write_category();
     const auto possible = children_if(p, "PossibleNames", "PossibleName");
     if (!possible.empty()) { out.begin("PossibleNames"); for (const auto& row : possible) field(row, "PossibleName", "Name"); out.end(); }
-    out.begin("Origin"); point(footprint_point(p.number("OriginX"), p.number("OriginY"))); attr(p, "Cross", "OriginCross"); attr(p, "Circle", "OriginCircle");
+    if (!pcb_) write_category();
+    out.begin("Origin"); footprint_position(p.number("OriginX"), p.number("OriginY")); attr(p, "Cross", "OriginCross"); attr(p, "Circle", "OriginCircle");
     out.attribute("Common", xml_label(p.integer("OriginCommon"), origin)); out.attribute("Courtyard", xml_label(p.integer("OriginCourtyard"), courtyard)); out.end();
     if (!p.text("RecoveryCode").empty() || !p.boolean("RecoveryCode_Generator") || !p.boolean("RecoveryCode_Model")) {
         out.begin("RecoveryCode"); attr(p, "Generator", "RecoveryCode_Generator"); attr(p, "Model", "RecoveryCode_Model"); out.text(p.text("RecoveryCode")); out.end();
     }
     const auto local_groups = children_if(p, "Pattern_Groups", "pt");
     if (!local_groups.empty()) { out.begin("Groups"); for (const auto& group : local_groups) {
-        if (!group.boolean("Enabled")) continue;
+        if (!group.boolean("Enabled")) {
+            if (standalone_ && notices.enabled()) {
+                const auto position = group.get("Position", Null{});
+                const auto* coordinates = std::get_if<Tuple>(&position);
+                const bool saved = coordinates && std::ranges::any_of(*coordinates, [](const Value& axis) {
+                    return !std::holds_alternative<Null>(axis);
+                });
+                notices.add("inactive-footprint-group", "This output omits a disabled footprint group.", group,
+                            saved ? "The group's stored position remains editable in the source."
+                                  : "The disabled group has no stored position.",
+                            saved ? Severity::warning : Severity::info);
+            }
+            continue;
+        }
         out.begin(schematic_version_ || pcb_cache ? "Item" : "Group");
         if (profile.current_fields && !schematic_version_ && !pcb_cache) out.attribute("Enabled", true);
         out.attribute(pcb_cache ? "Number" : "Id", keys.groups.at(group.ordinal()));
         if (schematic_version_ || pcb_cache) point({group.number("X"), group.number("Y")});
+        else if (const auto position = footprint_group_position(group)) footprint_position(position->x, position->y);
         else {
             const auto callback = [](const Record& record, const void* opaque) -> std::optional<geometry::Bounds> { return static_cast<const XmlFootprintOutput*>(opaque)->text_bounds(record); };
             const auto bounds = detail::footprint_group_bounds(group, callback, this);
@@ -627,50 +980,100 @@ void XmlFootprintOutput::footprint(std::size_t index, const XmlFootprintKeys& ke
         notices.add("placement-group-normalization", "XML renumbers shared footprint groups and omits single-member selections.", p,
             "Shared membership and physical geometry are retained.", Severity::info);
     user_fields(p);
-    if (p.child_count("Suppliers")) { const auto supplier = p.child("Suppliers"); out.begin("Suppliers"); for (const auto name : {"PartNumber", "Manufacturer", "Pattern", "Supplier", "Currency"}) field(supplier, name); out.end();
-        const auto extra = detail::optional_boolean(supplier, "MainSupplier", false)
-            || (supplier.has("SourceLocator") && !supplier.text("SourceLocator").empty())
-            || (supplier.child_count("Prices") && supplier.child("Prices").child_count());
-        if (extra) notices.add("supplier-details", "XML omits supplier source, primary choice and price breaks.", supplier, "principal supplier strings remain");
+    if (p.child_count("Suppliers")) {
+        const auto supplier = p.child("Suppliers");
+        out.begin("Suppliers");
+        for (const auto name : {"PartNumber", "Manufacturer", "Pattern", "Supplier", "Currency"}) field(supplier, name);
+        out.end();
+        report_supplier_omissions(notices, supplier);
     }
+    const bool first_pattern = standalone_ && !key && index == 0;
+    const bool legacy_component = standalone_ && key && !profile.current_fields;
+    const auto report_main_shape = [&](const Record& owner, const char* field, bool pad) {
+        if (owner.integer(field) != legacy_main_pad_shape) return;
+        if (pcb_) {
+            notices.add("xml-unnamed-pad-shape", "DIPXML exports main pad shape code 10 as an ellipse.",
+                owner, "The original shape code remains editable in the source document.");
+        } else if (first_pattern || (legacy_component && pad)) {
+            notices.add("xml-pad-shape-editor-fallback", first_pattern
+                ? "Pattern Editor can load main pad shape code 10 on the first LIBXML footprint as an ellipse."
+                : "This Component Editor version loads main pad shape code 10 on a physical pad as an ellipse.",
+                owner, "The XML still contains the original shape code.");
+        }
+    };
     out.begin("DefPad"); out.attribute("Style", style_key(use.default_style)); out.end();
+    if (pcb_ || first_pattern) report_main_shape(p, "PadShape", false);
+    const auto has_saved_members = [&](std::size_t section) {
+        return std::ranges::any_of(keys.objects[section], [](auto id) { return id >= 0; });
+    };
     bool changed_default_style = false;
-    out.begin("Pads"); std::size_t at = 0; for (const auto& pad : children_if(p, "Pads", "Pad")) {
+    const bool saved_pads = has_saved_members(0);
+    if (saved_pads) out.begin("Pads");
+    std::size_t at = 0;
+    for (const auto& pad : children_if(p, "Pads", "Pad")) {
         const auto key = keys.objects[0][at];
         const auto& view = use.pads[at++];
         if (key < 0) continue;
+        if (pcb_ || first_pattern || legacy_component) report_main_shape(pad, "PadShape_New", true);
         out.begin("Pad"); out.attribute("Id", key); out.attribute("Style", style_key(view.style));
         const auto angle = pad.number("PadAngle");
         out.attribute("Angle", reflect_ ? reflected_footprint_angle(angle) : angle); attr(pad, "Locked"); out.attribute("Side", pad.boolean("Sided") ? "Bottom" : "Top");
         if (profile.current_fields) out.attribute("DefStyle", view.standard);
-        else if (scope_ == XmlFootprintScope::library && (view.style == use.default_style) != view.standard)
+        else if ((scope_ == XmlFootprintScope::library || pcb_cache)
+                && (view.style == use.default_style) != view.standard)
             changed_default_style = true;
-        point(footprint_point(view.anchor.x, view.anchor.y)); group_selection(pad, keys);
-        field(pad, "Number", "StringNumber"); if (!pad.text("Name").empty()) field(pad, "Note", "Name"); out.end();
-    } out.end();
+        footprint_position(view.anchor.x, view.anchor.y); group_selection(pad, keys);
+        if (view.generated_via_number) field("Number", u"1");
+        else {
+            field(pad, "Number", "StringNumber");
+            if (!pad.text("Name").empty()) field(pad, "Note", "Name");
+        }
+        out.end();
+    }
+    if (saved_pads) out.end();
     if (changed_default_style)
         notices.add("pad-standard-style", "This XML version cannot carry the independent default-style choice for some pads in this footprint.",
             p, "The selected pad styles retain the saved pad geometry.");
-    out.begin("Shapes"); at = 0; for (const auto& shape : children_if(p, "Shapes", "Shape")) {
+    const bool saved_shapes = has_saved_members(1);
+    if (saved_shapes) out.begin("Shapes");
+    at = 0;
+    for (const auto& shape : children_if(p, "Shapes", "Shape")) {
         const auto key = keys.objects[1][at++];
         if (key >= 0) drawing(shape, key, keys);
         else if (placed) notices.add("generated-marking-geometry", "XML omits calculated footprint markings.", shape,
             "The receiving editor can regenerate the geometry.", Severity::info);
-    } out.end();
-    out.begin("Holes"); at = 0; for (const auto& hole : children_if(p, "Holes", "Hole")) {
+    }
+    if (saved_shapes) out.end();
+    const bool saved_holes = has_saved_members(2);
+    if (saved_holes) out.begin("Holes");
+    at = 0;
+    for (const auto& hole : children_if(p, "Holes", "Hole")) {
         const auto key = keys.objects[2][at++];
-        if (key < 0) continue;
+        if (key < 0) {
+            if (standalone_ && !hole.boolean("Enabled"))
+                notices.add("inactive-footprint-hole", "This output omits a disabled footprint hole.", hole,
+                            "The source hole remains editable.");
+            continue;
+        }
         if (!hole.boolean("Enabled")) throw std::invalid_argument("inactive XML hole");
-        out.begin("Hole"); out.attribute("Id", key); attr(hole, "Locked"); point(footprint_point(hole.number("X"), hole.number("Y")));
+        out.begin("Hole"); out.attribute("Id", key); attr(hole, "Locked"); footprint_position(hole.number("X"), hole.number("Y"));
         out.attribute("Diam", scale.from_shared(hole.number("Diam"))); out.attribute("HoleDiam", scale.from_shared(hole.number("HoleDiam"))); group_selection(hole, keys); out.end();
-    } out.end();
-    out.begin("Dimensions");
-    for (const auto& d : children_if(p, "Dimensions", "Dimension"))
-        if (!schematic_version_ || d.boolean("Enabled")) dimension(d, keys);
+    }
+    if (saved_holes) out.end();
+    const auto dimensions = children_if(p, "Dimensions", "Dimension");
+    const bool saved_dimensions = std::ranges::any_of(dimensions, [](const Record& d) {
+        return d.boolean("Enabled");
+    });
+    if (saved_dimensions) out.begin("Dimensions");
+    for (const auto& d : dimensions)
+        if (d.boolean("Enabled")) dimension(d, keys);
+        else if (standalone_ || pcb_) notices.add("inactive-footprint-dimension", "This output omits a disabled footprint dimension.", d,
+                                         "The source dimension remains editable.");
         else notices.add("inactive-library-records", "DCHXML omits an inactive footprint dimension.", d, "source dimension remains editable");
-    out.end();
+    if (saved_dimensions) out.end();
     if (p.child_count("Model3D")) model(p, use.model_path);
     out.end();
+    comparison_ = nullptr;
     bool options = false; for (const auto name : {"VariableParameter1", "VariableParameter2", "VariableParameter3", "VariableParameter4", "VariableParameter5"}) options |= p.boolean(name);
     if (options) notices.add("pattern-parameter-options", "XML omits footprint parameter-enable choices.", p, "source parameter choices remain");
     if (p.has("Verification")) {
@@ -684,9 +1087,15 @@ void XmlFootprintOutput::footprint(std::size_t index, const XmlFootprintKeys& ke
 XmlFootprintOutput::XmlFootprintOutput(LibraryApplication application, const xml::OutputContext& options,
         std::string_view format, xml::Writer& output, int schematic_version)
     : out(output), profile(application), scale(options.units), notices(options.diagnostics, format),
-      layout(options.text_layout ? *options.text_layout : text::Layout({}, text::builtin_vector_font(
-          profile.current_fields ? text::VectorProfile::current : text::VectorProfile::earlier))),
-      styles_(std::make_unique<Styles>()), schematic_version_(schematic_version) {}
+      layout((options.text_layout ? *options.text_layout : text::Layout{}).with_default_vector(
+          profile.current_fields ? text::VectorProfile::current : text::VectorProfile::earlier)),
+      styles_(std::make_unique<Styles>()), schematic_version_(schematic_version),
+      standalone_(format == "elixml" || format == "libxml"),
+      catalogue_by_name_(standalone_ && pattern_xml_profile(profile.version).catalogue_by_name),
+      pcb_(format == "dipxml"),
+      pad_point_element_(schematic_version_ >= 47 ||
+          (standalone_ && (profile.version == "4.9.5.0" || profile.current_fields))
+          ? "Point" : "Item") {}
 XmlFootprintOutput::~XmlFootprintOutput() = default;
 
 void XmlFootprintOutput::header(std::string_view type, const Record& library) {
@@ -702,42 +1111,135 @@ void XmlFootprintOutput::header(std::string_view type, const Record& library) {
     }
 }
 
-std::size_t XmlFootprintOutput::include(const Record& pattern) {
-    Use use{pattern, styles_->include(pattern), {}};
+std::size_t XmlFootprintOutput::include(const Record& pattern, XmlFootprintScope scope) {
+    const bool implicit_top_side = scope == XmlFootprintScope::library && profile.current_fields;
+    const bool default_top = implicit_top_side && !optional_boolean(pattern, "Sided", false);
+    const bool share_symmetric_sides = standalone_ && profile.version == "4.3.0.5";
+    Use use{pattern, styles_->include(pattern, {}, nullptr, false, default_top), {}};
+    use.scope = scope;
     for (const auto& pad : children_if(pattern, "Pads", "Pad")) {
-        const auto excluded = !profile.current_fields && !pad.boolean("Standard")
-            ? std::optional{use.default_style} : std::nullopt;
-        use.pads.push_back({styles_->include(pad, excluded), {pad.number("X"), pad.number("Y")}, pad.boolean("Standard")});
+        const auto standard = pad.boolean("Standard");
+        const auto excluded = !profile.current_fields && !standard ? std::optional{use.default_style} : std::nullopt;
+        // The pad row carries its own Side. Older XML uses the style key
+        // for membership, even when the pad overrides the default side.
+        const bool reflect = implicit_top_side && pad.boolean("Sided");
+        const auto side = scope == XmlFootprintScope::library ? StyleSide::orient : StyleSide::ignore;
+        const auto style = !profile.current_fields && standard && same_style(pad, nullptr, pattern, nullptr, side)
+            ? use.default_style : styles_->include(pad, excluded, nullptr, reflect, implicit_top_side, share_symmetric_sides);
+        use.pads.push_back({style, {pad.number("X"), pad.number("Y")}, standard});
     }
     uses_.push_back(std::move(use));
     return uses_.size() - 1;
 }
 
+void XmlFootprintOutput::report_project_hole_omissions(const Record& pattern) {
+    if (!notices.enabled()) return;
+    const auto holes = children_if(pattern, "Holes", "Hole");
+    for (const auto& hole : holes) {
+        if (hole.boolean("Enabled")) {
+            if (schematic_version_ && !schematic_emits(hole, holes.size()))
+                notices.add("schematic-boundary-hole", "DCHXML omits an enabled hole in a reserved footprint slot.",
+                    hole, "Its saved values remain available in the source.", Severity::info);
+            continue;
+        }
+        const auto group = hole.get(schematic_version_ ? "GroupRef" : "Group");
+        const auto* key = std::get_if<std::int64_t>(&group);
+        const bool grouped = key ? *key >= 0 : !std::holds_alternative<Null>(group);
+        if (grouped || hole.boolean("Locked") || hole.number("X") != 0. || hole.number("Y") != 0.
+                || hole.number("Diam") != 0. || hole.number("HoleDiam") != 0.)
+            notices.add("inactive-footprint-hole", "XML omits a disabled footprint hole with stored settings.",
+                hole, "The source hole remains editable.");
+    }
+}
+
 std::size_t XmlFootprintOutput::include_pcb_cache(const Record& pattern) {
-    const auto index = include(pattern);
-    uses_[index].scope = XmlFootprintScope::pcb_cache;
+    report_project_hole_omissions(pattern);
+    const auto index = include(pattern, XmlFootprintScope::pcb_cache);
     uses_[index].frame = {{}, pattern.number("Width"), pattern.number("Height")};
     return index;
 }
 
-std::size_t XmlFootprintOutput::include_pcb_placement(const Record& pattern, bool reflect) {
+std::size_t XmlFootprintOutput::include_pcb_placement(const Record& pattern, bool reflect, std::int64_t placement_kind) {
+    report_project_hole_omissions(pattern);
     Use use{pattern, styles_->include(pattern), {}};
     use.frame = {{0., 0.}, pattern.number("Width"), pattern.number("Height")};
+    if (placement_kind == 15) {
+        const auto holes = children_if(pattern, "Holes", "Hole");
+        const auto hole = std::ranges::find_if(holes, [](const auto& row) { return row.boolean("Enabled"); });
+        if (hole != holes.end()) use.frame.width = use.frame.height = hole->number("Diam");
+    }
     use.scope = XmlFootprintScope::pcb_placement;
     use.reflect = reflect;
+    // Older PCB XML initializes static via pads as custom on reopen. A second
+    // equal style key cannot encode a different inheritance choice for them.
+    const bool uses_style_membership = !profile.current_fields && placement_kind != static_via_type;
     for (const auto& pad : children_if(pattern, "Pads", "Pad")) {
         const bool standard = pad.boolean("Standard");
-        const auto excluded = !profile.current_fields && !standard ? std::optional{use.default_style} : std::nullopt;
-        use.pads.push_back({styles_->include(pad, excluded, nullptr, reflect), {pad.number("X"), pad.number("Y")}, standard});
+        if (uses_style_membership && pad.integer("PadShape_New") != 20 && notices.enabled()) {
+            const bool inherited = matches_pad_defaults(pattern, pad, reflect != pad.boolean("Sided"));
+            if (inherited != standard)
+                notices.add("pad-style-inheritance", "Destination derives placed pad inheritance from its physical settings.",
+                    pad, "Use current DIPXML or DIP to retain the independent inheritance choice.");
+        }
+        const auto excluded = uses_style_membership && !standard ? std::optional{use.default_style} : std::nullopt;
+        const bool generated_number = placement_kind == static_via_type && static_via_uses_generated_pad_number(pad);
+        use.pads.push_back({styles_->include(pad, excluded, nullptr, reflect),
+            {pad.number("X"), pad.number("Y")}, standard, generated_number});
     }
     uses_.push_back(std::move(use));
     return uses_.size() - 1;
 }
 
+std::pair<double, double> XmlFootprintOutput::pcb_saved_extents(std::size_t index) const {
+    const auto& saved = uses_.at(index).frame;
+    return {scale.from_shared(saved.width), scale.from_shared(saved.height)};
+}
+
+std::optional<LibraryFrame> XmlFootprintOutput::pcb_footprint_frame(const Record& pattern, std::int64_t kind,
+        bool fiducials, const XmlFootprintKeys* wire_keys) const {
+    if (kind == static_via_type) return {};
+    PhysicalProjection projection;
+    if (wire_keys) projection.xml_readback = scale;
+    std::optional<geometry::Bounds> body;
+    std::size_t section = 0;
+    for (const auto name : {"Pads", "Shapes", "Holes"}) {
+        for (const auto& member : children_if(pattern, name)) {
+            if (wire_keys && wire_keys->objects[section][member.ordinal()] < 0) continue;
+            if (member.kind() == "Pad") {
+                const auto shape = member.integer("PadShape_New");
+                if (!fiducials && kind != 20 && shape == 20) continue;
+                // This shape is written as an ellipse. Its decoded envelope
+                // cannot be measured from the unprojected shape record.
+                if (wire_keys && shape == legacy_main_pad_shape) return {};
+                if (std::holds_alternative<Null>(member.get("PadWidth_New")) ||
+                    std::holds_alternative<Null>(member.get("PadHeight_New"))) continue;
+            }
+            if (const auto bounds = footprint_object_bounds(member, projection))
+                body = body ? body->united(*bounds) : *bounds;
+        }
+        ++section;
+    }
+    if (!body) return {};
+    return LibraryFrame{body->center(), body->width() > 0. ? body->width() : .001,
+                        body->height() > 0. ? body->height() : .001};
+}
+
 std::size_t XmlFootprintOutput::include_schematic(const Record& pattern, const XmlFootprintKeys& keys,
         std::optional<std::u16string> model_path) {
+    report_project_hole_omissions(pattern);
+    if (notices.enabled()) {
+        for (const auto& drawing : children_if(pattern, "Shapes", "Shape")) {
+            if (keys.objects[1][drawing.ordinal()] >= 0 || drawing.integer("Type") != 0) continue;
+            if (has_nonzero_drawing_points(drawing) || std::ranges::any_of(children_if(drawing, "TextLine", "pt"),
+                    [](const Record& line) { return !line.text("Text").empty(); }))
+                notices.add("inactive-library-records", "DCHXML omits stored content on an inactive footprint drawing.",
+                    drawing, "The inactive drawing and its content remain editable in the source.");
+        }
+    }
     const SchematicFootprintProjection selection(pattern, true, SchematicOutputRecords{});
     Use use{pattern, styles_->include(pattern), {}, selection.frame, std::move(model_path), XmlFootprintScope::schematic};
+    const auto owner = pattern.parent();
+    const bool report_cached_pads = notices.enabled() && owner && owner->type() == "LibraryDefinition";
     use.pads.reserve(selection.pads.size());
     for (std::size_t i = 0; i < selection.pads.size(); ++i) {
         const auto& pad = selection.pads[i];
@@ -745,12 +1247,15 @@ std::size_t XmlFootprintOutput::include_schematic(const Record& pattern, const X
             if (pad.child_count("PadTerminal"))
                 notices.add("inactive-pad-terminals", "DCHXML omits the terminals on this inactive pad.",
                     pad, "The source pad and its terminal geometry remain editable.");
+            if (report_cached_pads && !empty_inactive_cached_pad(pad, i == 0 || i + 1 == selection.pads.size()))
+                notices.add("inactive-cached-pad", "DCHXML omits saved data on this inactive cached pad.",
+                    pad, "The inactive pad remains editable in the source.");
             use.pads.push_back({});
             continue;
         }
         auto view = selection.pad(i);
         auto style = use.default_style;
-        if (!view.standard || !same_style(pad, &view, pattern, nullptr, true)) {
+        if (!view.standard || !same_style(pad, &view, pattern, nullptr, StyleSide::ignore)) {
             const auto exclude = !profile.current_fields ? std::optional{use.default_style} : std::nullopt;
             style = styles_->include(pad, exclude, &view);
         }
@@ -763,11 +1268,10 @@ std::size_t XmlFootprintOutput::include_schematic(const Record& pattern, const X
     return uses_.size() - 1;
 }
 
-void XmlFootprintOutput::include_pad_style(const Record& style) { (void)styles_->include(style); }
 void XmlFootprintOutput::include_named_pad_style(const Record& style) { styles_->include_named(style); }
 
 std::string XmlFootprintOutput::style_key(std::size_t index) const {
-    return styles_->generated_name((schematic_version_ ? "PadT" : "Pad") + std::to_string(index));
+    return styles_->generated_name(index);
 }
 
 void XmlFootprintOutput::pad_styles() {
@@ -776,15 +1280,25 @@ void XmlFootprintOutput::pad_styles() {
     for (const auto& style : styles_->declared) pad_style(style, unicode::to_utf8(style.text("Name")), nullptr, false);
     for (std::size_t index = 0; index < styles_->sources.size(); ++index) {
         const auto& style = styles_->sources[index];
-        pad_style(style.source, style_key(index), style.projection.get(), style.reflect);
+        pad_style(style.source, style_key(index), style.projection.get(), style.reflect, style.implicit_top_side);
     }
     out.end();
 }
 
 void XmlFootprintOutput::standalone_patterns() {
     out.begin("Patterns");
-    for (std::size_t index = 0; index < uses_.size(); ++index)
-        footprint(index, XmlFootprintKeys(uses_[index].pattern));
+    for (std::size_t index = 0; index < uses_.size(); ++index) {
+        const auto& pattern = uses_[index].pattern;
+        XmlFootprintKeys keys(pattern);
+        if (!profile.current_fields) {
+            // The older Pattern Editors only load group keys below the
+            // emitted group count. Allocate consecutive keys for live groups.
+            std::int64_t key = 0;
+            for (const auto& group : children_if(pattern, "Pattern_Groups", "pt"))
+                keys.groups[group.ordinal()] = group.boolean("Enabled") ? key++ : -1;
+        }
+        footprint(index, keys);
+    }
     out.end();
 }
 

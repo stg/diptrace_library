@@ -6,6 +6,7 @@
 #include <cmath>
 #include <diptrace/value.hpp>
 #include <set>
+#include <utility>
 
 namespace diptrace::detail {
 namespace {
@@ -37,39 +38,12 @@ void ExportNotices::add(std::string_view rule, std::string_view message, const R
     notices.push_back({std::string(rule), std::string(format_), std::string(message), {path}, std::string(recoverability),
                        severity, Operation::export_, diagnostics_.file, diagnostics_.label});
 }
-namespace {
-LibraryFrame project_library_frame(const Record& pattern, double (*project)(double), bool use_asc_origin) {
-    const auto current = footprint_body_bounds(pattern);
-    LibraryFrame frame;
-    if (!current) return frame;
-    frame.center = current->center();
-    if (use_asc_origin) {
-        // A centered coordinate system may split the ASC grid in half.
-        // Anchor any affected axis at the authored origin so rounding
-        // cannot shift the saved geometry relative to that origin.
-        const auto axis = [&](double center, std::string_view origin_field) {
-            const auto origin = pattern.number(origin_field);
-            const auto distance = origin - center;
-            const auto saved = project(distance);
-            return distance == saved || std::nextafter(distance, saved) == saved ? center : origin;
-        };
-        frame.center = {axis(frame.center.x, "OriginX"), axis(frame.center.y, "OriginY")};
-    }
-    const auto receiving = project ? footprint_body_bounds(pattern, {frame.center, project}) : current;
-    if (receiving) {
-        const auto width = project ? project(receiving->width()) : receiving->width();
-        const auto height = project ? project(receiving->height()) : receiving->height();
-        frame.width = width > 0 ? width : .0001;
-        frame.height = height > 0 ? height : .0001;
-    }
-    return frame;
-}
-}
-LibraryFrame library_frame(const Record& pattern, double (*project)(double)) {
-    return project_library_frame(pattern, project, false);
-}
-LibraryFrame library_asc_frame(const Record& pattern) {
-    return project_library_frame(pattern, round_four_decimals, true);
+LibraryFrame library_frame(const Record& pattern, const PhysicalProjection& projection, LengthScale units) {
+    std::optional<geometry::Bounds> arcs;
+    const auto body = footprint_body_bounds(pattern, projection, &arcs);
+    if (!body) return {};
+    const auto width = body->width(), height = body->height();
+    return {standalone_xml_footprint_center(*body, arcs, units), width > 0 ? width : .0001, height > 0 ? height : .0001};
 }
 double optional_number(const Record& record, std::string_view field, double fallback) { return record.has(field) ? record.number(field) : fallback; }
 bool optional_boolean(const Record& record, std::string_view field, bool fallback) { return record.has(field) ? record.boolean(field) : fallback; }
@@ -87,10 +61,25 @@ void report_font_projection(ExportNotices& notices, const Record& record, bool f
         "the source font selection remains unchanged");
 }
 void report_supplier_omissions(ExportNotices& notices, const Record& supplier) {
-    if ((supplier.has("SourceLocator") && !supplier.text("SourceLocator").empty()) || optional_boolean(supplier, "MainSupplier", false)
+    if ((supplier.has("SourceLocator") && !supplier.text("SourceLocator").empty())
             || (supplier.child_count("Prices") && supplier.child("Prices").child_count("Quote")))
-        notices.add("supplier-details", "Destination omits supplier source, primary choice and price breaks.", supplier,
-            "the source details remain; principal supplier strings are retained");
+        notices.add("supplier-details", "Destination omits supplier source locators and price breaks.", supplier,
+            "The principal supplier strings remain available.");
+    if (optional_boolean(supplier, "MainSupplier", false))
+        notices.add("supplier-preference", "Destination omits the cached preferred-supplier match.", supplier,
+            "The preferred-supplier match depends on application settings.", Severity::info);
+}
+
+void report_cached_user_field_label_omissions(const ExportNotices& notices, const Record& part) {
+    if (!notices.enabled() || !part.child_count("UserFields")) return;
+    constexpr std::string_view choices[]{"Show", "Align", "Horz", "Vert"};
+    constexpr std::string_view placement[]{"X", "Y", "Angle"};
+    for (const auto& field : part.child("UserFields").children("UserField")) {
+        if (std::ranges::any_of(choices, [&](auto name) { return field.integer(name) != 0; })
+                || std::ranges::any_of(placement, [&](auto name) { return field.number(name) != 0.; }))
+            notices.add("cached-label-options", "The destination omits cached user-field label choices.", field,
+                        "The field name and value remain in the output.");
+    }
 }
 
 void write_binary_design_supplier(wire::Writer& output, const Record& owner, bool prices) {
@@ -137,64 +126,143 @@ void omitted_local_position(ExportNotices& notices, const Record& source) {
     notices.add("unresolved-local-reference", "An unavailable local target exports as unassigned.", source,
                 "The source selection, geometry and text remain editable.");
 }
+std::array<std::int64_t, 4> endpoint_keys(const Record& dimension, const std::string& side) {
+    return {dimension.integer("Connected" + side), dimension.integer("Object" + side),
+            dimension.integer("SubObject" + side), dimension.integer("Point" + side)};
+}
+LibrarySlotKind endpoint_kind(std::int64_t mode) {
+    return mode == 3 ? LibrarySlotKind::pad : static_cast<LibrarySlotKind>(mode);
+}
+std::int64_t& endpoint_member(std::array<std::int64_t, 4>& endpoint) {
+    return endpoint[endpoint[0] == 3 ? 1 : 2];
+}
 }
 
-LibraryPadSlots::LibraryPadSlots(const Record& component, std::size_t pad_count, std::size_t max_slots)
-    : pad_count_(pad_count) {
-    if (!pad_count || pad_count >= max_slots) return;
-    std::set<std::int64_t> unavailable;
-    for (const auto& part : component.child("Parts").children("Part"))
-        if (part.child_count("Pins")) for (const auto& pin : part.child("Pins").children("Pin")) {
-            const auto value = pin.get("Pad");
-            if (const auto* missing = std::get_if<UnresolvedReference>(&value))
-                if (const auto key = unresolved_index(*missing); key && *key >= 1) unavailable.insert(*key);
+LibraryFootprintSlots::LibraryFootprintSlots(const Record& pattern, const Record& component, LibrarySlotOptions options)
+    : unattached_component_(pattern.valid() ? Record{} : component) {
+    if (!pattern.valid()) return;
+    const std::array<std::string_view, 3> collections{"Pads", "Shapes", "Holes"};
+    for (std::size_t i = 0; i < arrays_.size(); ++i)
+        if (pattern.child_count(collections[i])) arrays_[i].count = pattern.child(collections[i]).child_count();
+
+    std::array<std::set<std::int64_t>, 3> unavailable;
+    if (component.valid() && arrays_.front().count && arrays_.front().count < options.max_slots) {
+        for (const auto& part : component.child("Parts").children("Part")) {
+            if (!part.child_count("Pins")) continue;
+            for (const auto& pin : part.child("Pins").children("Pin")) {
+                if (!options.inactive_pins && !pin.boolean("Enabled")) continue;
+                const auto value = pin.get("Pad");
+                if (const auto* missing = std::get_if<UnresolvedReference>(&value))
+                    if (const auto key = unresolved_index(*missing); key && *key >= 1) unavailable.front().insert(*key);
+            }
         }
-    if (unavailable.empty() || *unavailable.begin() > static_cast<std::int64_t>(pad_count)) return;
-    positions_.reserve(pad_count);
-    auto gap = unavailable.begin();
-    std::int64_t slot = 1;
-    auto padding = max_slots - pad_count;
-    for (std::size_t i = 0; i < pad_count; ++i) {
-        while (padding && gap != unavailable.end() && *gap == slot) {
-            ++gap;
-            ++slot;
-            --padding;
+    }
+    if (options.inactive_dimensions && pattern.child_count("Dimensions")) {
+        for (const auto& dimension : pattern.child("Dimensions").children("Dimension")) {
+            if (dimension.boolean("Enabled")) continue;
+            for (const auto side : {"1", "2"}) {
+                if (!std::holds_alternative<UnresolvedReference>(dimension.get("Attachment" + std::string(side))) ||
+                    dimension.target("AttachmentContainer" + std::string(side))) continue;
+                auto endpoint = endpoint_keys(dimension, side);
+                if (endpoint[0] < 0 || endpoint[0] > 3) continue;
+                const auto key = endpoint_member(endpoint);
+                if (key >= 1) unavailable[static_cast<std::size_t>(endpoint_kind(endpoint[0]))].insert(key);
+            }
         }
-        positions_.push_back(slot++);
+    }
+    for (std::size_t i = 0; i < arrays_.size(); ++i) {
+        auto& [count, positions] = arrays_[i];
+        const auto& keys = unavailable[i];
+        if (!count || count >= options.max_slots || keys.empty() || *keys.begin() > static_cast<std::int64_t>(count)) continue;
+        positions.reserve(count);
+        auto gap = keys.begin();
+        std::int64_t slot = 1;
+        auto padding = options.max_slots - count;
+        for (std::size_t row = 0; row < count; ++row) {
+            while (padding && gap != keys.end() && *gap == slot) {
+                ++gap;
+                ++slot;
+                --padding;
+            }
+            positions.push_back(slot++);
+        }
     }
 }
 
-std::size_t LibraryPadSlots::reserved() const {
-    return positions_.empty() ? 0 : static_cast<std::size_t>(positions_.back()) - pad_count_;
+std::size_t LibraryFootprintSlots::reserved(LibrarySlotKind kind) const {
+    const auto& [count, positions] = arrays_[static_cast<std::size_t>(kind)];
+    return positions.empty() ? 0 : static_cast<std::size_t>(positions.back()) - count;
 }
 
-std::int64_t LibraryPadSlots::position(std::int64_t ordinal_key) const {
-    if (positions_.empty() || ordinal_key <= 0) return ordinal_key;
-    return positions_.at(static_cast<std::size_t>(ordinal_key - 1));
+std::int64_t LibraryFootprintSlots::position(std::int64_t ordinal_key, LibrarySlotKind kind) const {
+    const auto& positions = arrays_[static_cast<std::size_t>(kind)].positions;
+    if (positions.empty() || ordinal_key <= 0) return ordinal_key;
+    return positions.at(static_cast<std::size_t>(ordinal_key - 1));
 }
 
-std::int64_t LibraryPadSlots::pin(ExportNotices& notices, const Record& source) const {
-    if (positions_.empty()) return local_position(notices, source, "Pad", 1, pad_count_);
+bool LibraryFootprintSlots::occupied(std::int64_t key, LibrarySlotKind kind) const {
+    const auto& [count, positions] = arrays_[static_cast<std::size_t>(kind)];
+    return key > 0 && (positions.empty() ? static_cast<std::uint64_t>(key) <= count
+                                         : std::ranges::binary_search(positions, key));
+}
+
+std::int64_t LibraryFootprintSlots::pin(ExportNotices& notices, const Record& source) const {
     const auto selection = source.get("Pad");
     if (const auto* target = std::get_if<Record>(&selection)) return position(static_cast<std::int64_t>(target->ordinal()) + 1);
     if (const auto* missing = std::get_if<UnresolvedReference>(&selection)) {
-        if (const auto key = unresolved_index(*missing); key && *key >= 1 && !std::ranges::binary_search(positions_, *key)) {
-            retained_local_position(notices, source);
-            return *key;
+        if (const auto key = unresolved_index(*missing); key && *key > 0) {
+            if (!occupied(*key)) {
+                if (unattached_component_.valid()) report_unattached_component_pads(notices, unattached_component_);
+                else retained_local_position(notices, source);
+                return *key;
+            }
         }
         omitted_local_position(notices, source);
     }
     return -1;
 }
 
+void report_omitted_component_symbol_header(const ExportNotices& notices, const Record& part) {
+    if (part.has("SymbolName") || part.has("SymbolRefDes"))
+        notices.add("component-symbol-header", "The destination omits the symbol's separate name or reference prefix.", part,
+                    "the symbol header remains editable in the source model");
+}
+
+ComponentSymbolHeader component_symbol_header(const ExportNotices& notices, const Record& part,
+                                              const Record& component, bool primary) {
+    if (primary) report_omitted_component_symbol_header(notices, part);
+    const bool local_name = !primary && part.has("SymbolName");
+    const bool local_refdes = !primary && part.has("SymbolRefDes");
+    auto name = local_name ? part.text("SymbolName") : component.text("Name");
+    auto refdes = local_refdes ? part.text("SymbolRefDes") : component.text("RefDes");
+    const bool shared = (!local_name || name == component.text("Name"))
+                     && (!local_refdes || refdes == component.text("RefDes"));
+    return {std::move(name), std::move(refdes), shared};
+}
+
+const Record& component_symbol_user_fields_owner(const ExportNotices& notices, const Record& part,
+                                                 const Record& component, bool primary) {
+    if (primary && part.child_count("UserFields") && part.child("UserFields").child_count("UserField"))
+        notices.add("primary-symbol-user-fields", "The primary symbol shares the component's user field list.", part,
+            "The separate symbol fields remain editable in the source model.");
+    return primary ? component : part;
+}
+
+void report_unattached_component_pads(ExportNotices& notices, const Record& component) {
+    notices.add("component-pad-selectors-without-footprint", "Retained pin pad selectors on a component without a footprint.",
+        component, "The saved selectors remain available in the output.", Severity::info);
+}
+
 std::int64_t local_position(ExportNotices& notices, const Record& source, std::string_view reference,
-                            std::int64_t offset, std::optional<std::size_t> emitted_targets) {
+                            std::int64_t offset, std::optional<std::size_t> emitted_targets,
+                            std::optional<std::int64_t> maximum_key) {
     const auto value = source.get(reference);
     if (const auto* target = std::get_if<Record>(&value)) return static_cast<std::int64_t>(target->ordinal()) + offset;
     if (const auto* missing = std::get_if<UnresolvedReference>(&value)) {
         if (emitted_targets) {
             const auto key = unresolved_index(*missing);
-            if (key && *key >= offset && static_cast<std::uint64_t>(*key - offset) >= *emitted_targets) {
+            if (key && *key >= offset && (!maximum_key || *key <= *maximum_key)
+                    && static_cast<std::uint64_t>(*key - offset) >= *emitted_targets) {
                 retained_local_position(notices, source);
                 return *key;
             }
@@ -204,20 +272,31 @@ std::int64_t local_position(ExportNotices& notices, const Record& source, std::s
     return -1;
 }
 std::array<std::int64_t, 4> dimension_endpoint(ExportNotices& notices, const Record& source, std::string_view side,
-                                               const LibraryPadSlots& pads) {
-    const auto value = source.get("Attachment" + std::string(side));
-    if (std::holds_alternative<UnresolvedReference>(value)) {
-        const auto mode = source.integer("Connected" + std::string(side));
-        if (mode < 0 || mode > 3) throw std::invalid_argument("unavailable dimension mode has no positional mapping");
-        notices.add("unresolved-local-reference", "An unavailable dimension endpoint exports as unassigned.", source,
-            "the unresolved source endpoint and geometry remain editable");
-    } else if (!std::holds_alternative<Null>(value)) {
-        std::array endpoint{source.integer("Connected" + std::string(side)), source.integer("Object" + std::string(side)),
-            source.integer("SubObject" + std::string(side)), source.integer("Point" + std::string(side))};
-        if (endpoint[0] == 0) endpoint[2] = pads.position(endpoint[2]);
-        if (endpoint[0] == 3) endpoint[1] = pads.position(endpoint[1]);
+                                               const LibraryFootprintSlots& slots) {
+    const std::string suffix(side);
+    const auto value = source.get("Attachment" + suffix);
+    if (std::holds_alternative<Null>(value)) return {-1, -1, -1, -1};
+    auto endpoint = endpoint_keys(source, suffix);
+    const bool unresolved = std::holds_alternative<UnresolvedReference>(value);
+    if (endpoint[0] < 0 || endpoint[0] > 3) {
+        if (unresolved && source.boolean("Enabled")) throw std::invalid_argument("unavailable dimension mode has no positional mapping");
         return endpoint;
     }
+    const auto kind = endpoint_kind(endpoint[0]);
+    auto& member = endpoint_member(endpoint);
+    if (!unresolved) {
+        member = slots.position(member, kind);
+        return endpoint;
+    }
+    if (!source.boolean("Enabled")) {
+        if (source.target("AttachmentContainer" + suffix)) {
+            member = slots.position(member, kind);
+            return endpoint;
+        }
+        if (!slots.occupied(member, kind)) return endpoint;
+    }
+    notices.add("unresolved-local-reference", "An unavailable dimension endpoint exports as unassigned.", source,
+        "the unresolved source endpoint and geometry remain editable");
     return {-1, -1, -1, -1};
 }
 } // namespace diptrace::detail

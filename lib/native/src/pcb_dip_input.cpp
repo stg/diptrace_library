@@ -245,6 +245,10 @@ void declare_placement_drawing(RecordDefinition& row) {
     row.reference_inputs.push_back("Type");
     row.references.push_back({"Pad", {"PcbPad"}, "PcbPattern", false,
         SelectionScope{false, "PcbPattern", {}, {"Pads"}, "Pad", true}});
+    row.references.push_back({"UserField", {"PcbUserField"}, "PcbComponent", false,
+        SelectionScope{false, "PcbComponent", {}, {"UserFields"}, "UserField", true}, nullptr,
+        IndexedChoice{"TextShow", pcb_first_user_marking, 0, false, NamedValue{"Type", std::int64_t{7}}}});
+    row.projection_dependents = pcb_marking_dependents;
     row.computed.push_back({"PadId", Calculation::reference_ordinal, "Pad", "Index", 1, std::int64_t{-1}});
 }
 
@@ -276,10 +280,51 @@ void declare_hierarchy_step(RecordDefinition& row) {
 
 void validate_length_net_consumers(const ValidationView&, const Record&);
 
+std::optional<Record> class_top_rule(const ValidationView& view, const Record& board,
+        const std::optional<Record>& net_class) {
+    if (!net_class) return {};
+    const auto properties = view.children(*net_class, "LayProperties");
+    if (properties.empty()) return {};
+    const auto rules = view.children(properties.front(), "LayProperty");
+    if (rules.empty()) return {};
+    if (view.has(*net_class, "AllLayers") && view.boolean(*net_class, "AllLayers")) return rules.front();
+    const auto stack = view.children(board, "Layers");
+    if (stack.empty()) return {};
+    const auto copper = view.children(stack.front(), "Layer");
+    if (copper.empty()) return {};
+    for (const auto& rule : rules)
+        if (view.target(rule, "Layer") == copper.front()) return rule;
+    return {};
+}
+
+std::optional<Record> net_top_rule(const ValidationView& view, const Record& net, const char* field) {
+    const auto collection = view.parent(net);
+    if (!collection) return {};
+    const auto board = view.parent(*collection);
+    if (!board) return {};
+    const auto assigned = view.get(net, "Class");
+    if (const auto* net_class = std::get_if<Record>(&assigned)) {
+        const auto selected = class_top_rule(view, *board, *net_class);
+        if (selected && view.has(*selected, field) && view.number(*selected, field) > 0.) return selected;
+    }
+    const auto fallback = view.get(*board, "DefaultClass");
+    if (const auto* net_class = std::get_if<Record>(&fallback)) {
+        const auto selected = class_top_rule(view, *board, *net_class);
+        if (selected && view.has(*selected, field)) return selected;
+    }
+    return {};
+}
+
 void declare_net_class(RecordDefinition& row) {
     row.reference_inputs.push_back("Enabled");
     board_reference(row, "Class", "PcbNetClass", "NetClasses", "NetClass");
     ordinal_view(row, "NetClass", "Class");
+    row.computed.push_back({"Width", Calculation::related_property, "PcbClassLayerProperty",
+        "Width", 0, -1., nullptr,
+        [](const ValidationView& view, const Record& net) { return net_top_rule(view, net, "Width"); }, true});
+    row.computed.push_back({"Clearance", Calculation::related_property, "PcbClassLayerProperty",
+        "Clearance", 0, -1., nullptr,
+        [](const ValidationView& view, const Record& net) { return net_top_rule(view, net, "Clearance"); }, true});
     row.validate = validate_length_net_consumers;
 }
 
@@ -885,20 +930,7 @@ void declare_pcb_title_cell(RecordDefinition& row) {
 std::optional<Record> routing_default_row(const ValidationView& view, const Record& settings) {
     const auto board = owner_above(settings, 2, [&](const Record& row) { return view.parent(row); });
     if (!board || board->type() != "Board") return {};
-    const auto net_class = view.target(*board, "DefaultClass");
-    if (!net_class) return {};
-    const auto properties = view.children(*net_class, "LayProperties");
-    if (properties.empty()) return {};
-    const auto rules = view.children(properties.front(), "LayProperty");
-    if (rules.empty()) return {};
-    if (view.has(*net_class, "AllLayers") && view.boolean(*net_class, "AllLayers")) return rules.front();
-    const auto stack = view.children(*board, "Layers");
-    if (stack.empty()) return {};
-    const auto copper = view.children(stack.front(), "Layer");
-    if (copper.empty()) return {};
-    for (const auto& rule : rules)
-        if (view.target(rule, "Layer") == copper.front()) return rule;
-    return {};
+    return class_top_rule(view, *board, view.target(*board, "DefaultClass"));
 }
 
 void declare_routing_settings(RecordDefinition& row) {
@@ -953,7 +985,21 @@ std::shared_ptr<const Schema> board_schema() {
 
 } // namespace
 
+void report_pcb_net_routing_copy(const Diagnostics& diagnostics, std::string_view format, const Record& net,
+        const PcbNetRoutingCopy& saved) {
+    if (!diagnostics.report) return;
+    std::vector<std::string> paths;
+    for (const auto& [field, value] : {std::pair{"Width", saved.width}, {"Clearance", saved.clearance}}) {
+        if (value && *value != net.number(field)) paths.push_back(net.path() + "/" + field);
+    }
+    if (!paths.empty()) diagnostics.report->notices.push_back({"pcb-net-class-routing-copy", std::string(format),
+        "Restored saved routing values on the net from class and board rules.", std::move(paths),
+        "Edit the routing rules or class assignment to change these values.", Severity::info, Operation::import_,
+        diagnostics.file, diagnostics.label});
+}
+
 RecordInit pcb_import_prototype(std::string_view type) {
+    if (type == "LibraryPin") return {"LibraryPin", {{"NameFontMono", false}}, {}};
     if (type == "PcbTracePoint")
         return {std::string(type), {{"PairNecked", false}, {"Meander", std::int64_t{0}}, {"MeanderAngle", 0.}}, {}};
     if (type == "PcbPattern") {

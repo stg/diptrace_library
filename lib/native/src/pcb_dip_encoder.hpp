@@ -12,6 +12,7 @@ namespace diptrace::detail {
 std::vector<Record> pcb_children(const Record&, std::string_view collection, std::string_view kind);
 std::int64_t dip_output_quarters(double angle);
 std::u16string pcb_picture_path(const Record&, std::span<const std::u16string>, const ExportNotices&);
+void report_omitted_placed_pattern_prefix(const Record& component, const Record& pattern, const ExportNotices&);
 
 template<class Emit>
 void footprint_slots(const Record& pattern, std::string_view collection, std::string_view kind, Emit emit) {
@@ -33,9 +34,19 @@ struct PcbPlacementOutput {
     std::int64_t kind;
     bool hide_markings;
     geometry::Point body_center{};
+    std::optional<double> marking_axes_angle{};
+    bool marking_include_fiducials = true;
     text::Style caption_style{};
     std::vector<PcbCaptionDrawing> captions{};
+    std::vector<std::pair<std::size_t, geometry::Point>> marking_positions{};
+
+    [[nodiscard]] std::optional<geometry::Point> marking_position(const Record& drawing) const;
+    [[nodiscard]] geometry::Point marking_shift() const;
 };
+
+void plan_pcb_captions(std::span<PcbPlacementOutput> placements, const Record& board,
+                       text::Style defaults, const text::Layout* layout, const ExportNotices& notices,
+                       std::optional<text::VectorProfile> dip_profile = {});
 
 template<class Authored, class Generated>
 void placed_drawing_slots(const PcbPlacementOutput& placed, Authored authored, Generated generated) {
@@ -97,7 +108,7 @@ struct PcbCacheSlotOutput {
 };
 
 std::vector<Record> pcb_cache_definitions_for_output(const Record& slot, const ExportNotices& notices);
-PcbPlacementOutput pcb_placement_output(const Record& component, bool show_fiducials, const ExportNotices&,
+PcbPlacementOutput pcb_placement_output(const Record& component, const Record& board, bool show_fiducials, const ExportNotices&,
                                         Format format = Format::dip);
 
 // Shared ordering for DIP sections that refer to the board's layer and class
@@ -109,6 +120,7 @@ public:
     [[nodiscard]] std::int64_t length_policy_number(Record target) const;
     [[nodiscard]] std::vector<Record> layer_rows(const Record& owner, std::string_view collection,
                                                  std::string_view kind, bool uniform = false) const;
+    [[nodiscard]] std::vector<Record> class_layer_rows(const Record& net_class) const;
     [[nodiscard]] const std::vector<Record>& layers() const { return layers_; }
     [[nodiscard]] const std::vector<Record>& classes() const { return classes_; }
     [[nodiscard]] const std::vector<Record>& length_classes() const { return length_classes_; }
@@ -127,6 +139,7 @@ struct PcbCheckOutput {
 enum class PcbCheckEncoding { binary, xml };
 PcbCheckOutput pcb_check_output(const Record&, bool first, const PcbOutputOrder&, const ExportNotices&, PcbCheckEncoding);
 std::vector<bool> pcb_check_layer_mask(const Record&, std::size_t copper_layers, const ExportNotices&);
+bool equal_pcb_drc_profiles(const Record& current, const Record& previous, const PcbOutputOrder&);
 
 // These section methods append to a common stream. Only a complete encoder
 // may expose that stream as a DIP document.
@@ -191,7 +204,8 @@ private:
     void plan_captions();
     void placement_header(const PcbPlacementOutput&);
     void placed_pad(const Record&, geometry::Point shift, const std::optional<std::vector<Record>>& via_layers);
-    void footprint_drawing(const Record&, geometry::Point dimensions, geometry::Point shift, bool placed);
+    void footprint_drawing(const Record&, geometry::Point dimensions, geometry::Point shift, bool placed,
+                           std::optional<geometry::Point> position = {});
     void footprint_compatibility_point(const Record&, geometry::Point position, geometry::Point dimensions);
     void caption_drawing(const PcbPlacementOutput&, const PcbCaptionDrawing&);
     void caption_extension(const PcbPlacementOutput&, const PcbCaptionDrawing&);
@@ -220,7 +234,7 @@ private:
     void default_pad_extension(const Record&);
     void paste_geometry(const Record&);
     void pad_mask_states(const Record&, bool extended);
-    void footprint_drawing_extension(const Record&, geometry::Point shift);
+    void footprint_drawing_extension(const Record&, geometry::Point shift, std::optional<geometry::Point> position = {});
 
     const std::vector<PcbCacheSlotOutput>& cache_slots();
     void cached_definition(const Record&, const Record& pin_pattern, const PcbCachePadLayout& pin_layout,

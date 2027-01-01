@@ -36,7 +36,9 @@ class Decoder : private detail::BinaryFootprintInput {
         return detail::select_catalogue_entry(*this, source, reference, scope, kind, key, std::move(name));
     }
     void metadata(Node p) {
-        texts("Pattern", p, {"Name", "RefDes"});
+        texts("Pattern", p, {"Name"});
+        auto prefix = text();
+        if (!prefix.empty()) update("Pattern", p, {{"RefDes", std::move(prefix)}});
         auto value = text();
         if (!value.empty()) update("Pattern", p, {{"Value", std::move(value)}});
         numbers("Pattern", p, {"OriginX", "OriginY"});
@@ -46,19 +48,7 @@ class Decoder : private detail::BinaryFootprintInput {
             texts("Pattern", p, {"Name_Description", "Name_Unique", "RecoveryCode"}); flags("Pattern", p, {"RecoveryCode_Generator", "RecoveryCode_Model"});
             texts("Pattern", p, {"Pattern_Manufacturer"});
         }
-        const auto groups = append("PatternLocalGroups", p, "Pattern_Groups"); const auto count = input.count("groups");
-        std::vector<Node> group_nodes; group_nodes.reserve(count);
-        for (std::uint32_t i = 0; i < count; ++i) {
-            const auto enabled = input.boolean(); (void)input.integer();
-            if (revision.physical_geometry) {
-                (void)input.number(); (void)input.number();
-                group_nodes.push_back(append("PatternLocalGroup", groups, "pt", {{"Enabled", enabled}}));
-            } else for (int collection = 0; collection < 4; ++collection) {
-                const auto members = input.count("obsolete group members");
-                for (std::uint32_t member = 0; member < members; ++member) (void)input.integer();
-            }
-        }
-        detail::bind_local_footprint(*this, *this, group_nodes);
+        read_physical_groups(p, 4, diagnostics, "lib");
         const auto user = append("UserFields", p, "UserFields"); const auto n = input.count("user fields");
         for (std::uint32_t i = 0; i < n; ++i) {
             auto name = text(), value = text(); const auto type = input.integer();
@@ -106,11 +96,18 @@ class Decoder : private detail::BinaryFootprintInput {
         }
         (void)append("InternalConnections", p, "InternalConnections");
     }
-    void modernize(Node p) {
-        const auto changed_standard = refresh_pad_membership(p);
-        if (changed_standard && diagnostics.report) diagnostics.report->notices.push_back({"pad-default-status", "lib",
-            "Refreshed pad default-style membership from current physical settings.", {}, "current geometry is unchanged", Severity::info,
-            Operation::import_, diagnostics.file, diagnostics.label});
+    void modernize(Node p, std::size_t pattern_ordinal) {
+        std::vector<std::size_t> changed_ordinals;
+        refresh_pad_membership(p, diagnostics.report ? &changed_ordinals : nullptr);
+        if (!changed_ordinals.empty()) {
+            const auto prefix = "/Library[1]/Patterns[1]/Pattern[" + std::to_string(pattern_ordinal) + "]/Pads[1]/Pad[";
+            std::vector<std::string> paths;
+            paths.reserve(changed_ordinals.size());
+            for (const auto ordinal : changed_ordinals) paths.push_back(prefix + std::to_string(ordinal) + "]");
+            diagnostics.report->notices.push_back({"pad-default-status", "lib",
+                "Refreshed pad default-style membership from current physical settings.", std::move(paths),
+                "current geometry is unchanged", Severity::info, Operation::import_, diagnostics.file, diagnostics.label});
+        }
         detail::center_library_footprint(*this, p, *this);
     }
 public:
@@ -120,17 +117,31 @@ public:
               {selected.version >= 18, selected.physical_geometry, selected.version >= 19, selected.keep_pins,
                selected.variable_filename, selected.drawing_pad_links, selected.extended_fonts}, options.ansi_decoder),
           revision(selected), diagnostics(options.diagnostics) { (void)input.take(body_offset); }
-    Document decode() {
+    Document decode(detail::LegacyFootprintGrid* grid = nullptr, bool include_frames = false) {
         const auto count = input.count("library entries");
         auto name = text(), hint = text(); if (revision.extended_fonts) (void)input.take(4);
         const auto root = append("PatternDocument");
         const auto library = append("PatternLibrary", root, "Library", {{"Name", std::move(name)}, {"Hint", std::move(hint)}});
         catalogue = revision.categories ? detail::read_categories(input, output, library) : append("Categories", library, "Categories");
         const auto patterns = append("Patterns", library, "Patterns");
+        std::vector<detail::LegacyDrawingMidpoint> midpoints;
         for (std::uint32_t i = 0; i < count; ++i) {
             clear();
             const auto p = append("Pattern", patterns, "Pattern");
-            parameters(p); read_pads(p); read_footprint_graphics(p); metadata(p); modernize(p);
+            midpoints.clear();
+            std::vector<std::size_t> resampled_drawings;
+            parameters(p); read_pads(p);
+            read_footprint_graphics(p, grid ? &midpoints : nullptr, include_frames ? &resampled_drawings : nullptr);
+            metadata(p);
+            if (grid) {
+                const auto path = "/Library[1]/Patterns[1]/Pattern[" + std::to_string(i + 1) + "]";
+                const geometry::Point origin{number("Pattern", p, "OriginX"), number("Pattern", p, "OriginY")};
+                detail::record_legacy_footprint_grid(path, origin, source_size, midpoints, *grid);
+                if (include_frames)
+                    grid->drawing_frames.emplace(path, detail::LegacyFootprintFrame{source_size, origin,
+                        body ? body->center() : geometry::Point{}, std::move(resampled_drawings)});
+            }
+            modernize(p, i + 1);
         }
         if (input.remaining()) throw wire::ReadError(input.position(), "unconsumed LIB bytes");
         return output.finish();
@@ -149,3 +160,15 @@ Document read_lib(std::span<const std::uint8_t> input, const LibInputContext& co
     }
 }
 } // namespace diptrace::pattern
+
+diptrace::detail::LegacyFootprintGrid diptrace::detail::legacy_pattern_footprint_grid(
+        std::span<const std::uint8_t> data, bool include_frames) {
+    const auto header = require_binary_header(data, Format::lib);
+    const auto& revision = pattern_lib_revision(*header.version, false);
+    LegacyFootprintGrid grid;
+    if (!revision.physical_geometry) {
+        const pattern::LibInputContext context;
+        (void)pattern::Decoder(data, header.body_offset, revision, context).decode(&grid, include_frames);
+    }
+    return grid;
+}

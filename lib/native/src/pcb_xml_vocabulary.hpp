@@ -21,6 +21,10 @@ inline constexpr std::string_view spokes[]{"Direct", "2 spoke 90", "2 spoke", "4
 inline constexpr std::string_view ratlines[]{"Automaticaly", "All Ratlines", "Do Not Hide"};
 inline constexpr std::string_view route_modes[]{"Ratlines", "Correct Traces", "Full Reroute", "Dont Route"};
 
+inline constexpr std::string_view drawing_vertex_element(std::string_view version) {
+    return version == "4.3.0.5" ? "Item" : "Point";
+}
+
 } // namespace diptrace::detail::pcb_xml_labels
 
 namespace diptrace::detail {

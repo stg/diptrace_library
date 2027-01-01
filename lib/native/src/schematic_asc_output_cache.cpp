@@ -1,5 +1,6 @@
 #include "schematic_asc_encoder.hpp"
 #include "schematic_angles.hpp"
+#include "schematic_xml_library.hpp"
 
 #include <numbers>
 
@@ -10,66 +11,36 @@ std::size_t group_count(const Record& part) {
     return part.child_count("Groups") ? part.child("Groups").child_count("pt") : 0;
 }
 
-bool same_local_target(Record left, Record right, const Record& left_root, const Record& right_root) {
-    for (;;) {
-        if (left == left_root || right == right_root) return left == left_root && right == right_root;
-        if (left.kind() != right.kind() || left.ordinal() != right.ordinal()) return false;
-        const auto left_parent = left.parent(), right_parent = right.parent();
-        if (!left_parent || !right_parent) return false;
-        left = *left_parent;
-        right = *right_parent;
-    }
-}
-
-bool same_footprint_rows(const Record& left, const Record& right, const Record& left_root, const Record& right_root) {
-    if (left.type() != right.type() || left.kind() != right.kind()) return false;
-    const auto fields = left.field_names();
-    if (fields != right.field_names()) return false;
-    for (const auto field : fields) {
-        const auto a = left.get(field), b = right.get(field);
-        if (a == b) continue;
-        const auto* first = std::get_if<Record>(&a);
-        const auto* second = std::get_if<Record>(&b);
-        if (!first || !second || !same_local_target(*first, *second, left_root, right_root)) return false;
-    }
-    const auto a = left.children(), b = right.children();
-    if (a.size() != b.size()) return false;
-    for (std::size_t i = 0; i != a.size(); ++i)
-        if (!same_footprint_rows(a[i], b[i], left_root, right_root)) return false;
-    return true;
-}
-
-void check_cached_pin_pads(const Record& part, const std::vector<Record>& pads) {
-    if (!part.boolean("Enabled") || part.integer("PartType") != 0) return;
-    for (const auto& pin : schematic_children(part, "Pins", "Pin")) {
-        if (!pin.boolean("Enabled")) continue;
-        const auto target = pin.get("Pad");
-        const auto number = pin.integer("Number");
-        const bool retained = pads.size() > 2 && number > 0 && static_cast<std::uint64_t>(number) < pads.size() - 1;
-        if (const auto* pad = std::get_if<Record>(&target)) {
-            const auto index = static_cast<std::size_t>(number);
-            if (!retained || pads[index].text("StringNumber") != pad->text("StringNumber")
-                    || pads[index].follows_ordinal("Number_New") != pad->follows_ordinal("Number_New"))
-                throw ReferenceError("ASC shared cache footprint cannot represent the variant's pad at " + pin.path());
-        } else if (retained && std::holds_alternative<UnresolvedReference>(target)) {
-            throw ReferenceError("ASC shared cache footprint would bind an unavailable pad at " + pin.path());
-        }
-    }
-}
-
 } // namespace
 
-void SchematicAscEncoder::cached_pins(const Record& part, const SchematicKeyPlan& keys) {
+void SchematicAscEncoder::cached_pins(const Record& part, const SchematicKeyPlan& keys, std::span<const Record> pads,
+                                     bool owns_footprint) {
     begin("Pins");
     const auto groups = group_count(part);
     const auto pins = schematic_children(part, "Pins", "Pin");
+    const bool assigns_pads = part.boolean("Enabled") && part.integer("PartType") == 0;
     for (std::size_t i = 0; i != pins.size(); ++i) {
         const auto& pin = pins[i];
+        bool unbound_pad;
+        auto number = output_pin_number(pin, keys, &unbound_pad);
+        const auto selection = pin.get("Pad");
+        if (!owns_footprint) {
+            if (!std::holds_alternative<Null>(selection))
+                notices.add("cached-secondary-pad-assignment", "ASC omits the cached secondary symbol's pad binding.",
+                            pin, "The pin number remains a literal in the output.");
+        } else if (assigns_pads && pin.boolean("Enabled")) {
+            if (const auto* target = std::get_if<Record>(&selection)) {
+                const auto index = static_cast<std::size_t>(number);
+                if (!selects_interior_schematic_pad(number, pads.size()) || pads[index].text("StringNumber") != target->text("StringNumber")
+                        || pads[index].follows_ordinal("Number_New") != target->follows_ordinal("Number_New"))
+                    throw ReferenceError("ASC cached footprint cannot represent the pin's pad at " + pin.path());
+            } else if (unbound_pad) number = output_unavailable_pad_number(pin, number, pads.size(), notices);
+        }
         begin("Pin");
         count(i);
         real(pin.number("X")); real(pin.number("Y"));
         fields(pin, {"Enabled", "Locked", "ModelSig", "Type", "Orientation"});
-        value("Number", output_pin_number(pin, keys), pin);
+        value("Number", number, pin);
         fields(pin, {"Length", "Name"});
         optional_text(pin, "StringNumber");
         fields(pin, {"ShowName", "PinNumXShift", "PinNumYShift"});
@@ -123,7 +94,8 @@ void SchematicAscEncoder::cached_drawings(const Record& part) {
     out.end();
 }
 
-void SchematicAscEncoder::cached_part(const Record& part, const SchematicKeyPlan& keys) {
+void SchematicAscEncoder::cached_part(const Record& part, const SchematicKeyPlan& keys, std::span<const Record> pads,
+                                     bool owns_footprint) {
     begin("Part");
     text_value(part.text("Name"), part);
     text_value(part.text("RefDes"), part);
@@ -134,7 +106,7 @@ void SchematicAscEncoder::cached_part(const Record& part, const SchematicKeyPlan
     field(part, "LockProperties");
     field(part, "OriginX", "Origin_X");
     field(part, "OriginY", "Origin_Y");
-    cached_pins(part, keys);
+    cached_pins(part, keys, pads, owns_footprint);
     cached_drawings(part);
     symbol_user_fields(part, true);
     fields(part, {"ModelType", "ModelString"});
@@ -156,9 +128,9 @@ void SchematicAscEncoder::cached_part(const Record& part, const SchematicKeyPlan
     }
     out.end();
     report_supplier_omissions(notices, supplier);
-    for (const auto& [field_name, rule] : {std::pair{"ModelNote", "cached-model-note"}, {"Datasheet", "cached-symbol-datasheet"}})
-        if (!std::get<std::u16string>(part.get(field_name, u"")).empty())
-            notices.add(rule, "ASC omits this cached symbol field.", part, "The value stays in the model.");
+    if (!std::get<std::u16string>(part.get("Datasheet", u"")).empty())
+        notices.add("cached-symbol-datasheet", "ASC omits the cached symbol's datasheet.", part,
+                    "The cached link stays in the model.");
     out.end();
 }
 
@@ -187,14 +159,19 @@ void SchematicAscEncoder::library_cache(const Record& schematic, const Schematic
         begin("Component");
         for (const auto& definition : definitions) {
             const auto part = definition.child("Part");
-            check_cached_pin_pads(part, pads);
-            if (options_.diagnostics.report && definition != definitions.front()) {
+            const bool owns_footprint = definition == definitions.front();
+            if (options_.diagnostics.report && !owns_footprint) {
                 const auto pattern = definition.child("Pattern");
-                if (!same_footprint_rows(primary, pattern, primary, pattern))
-                    notices.add("cached-footprint-variants", "ASC shares the first cached footprint across symbol variants.",
-                                pattern, "The separate footprint remains in the model.");
+                if (!is_default_secondary_schematic_footprint(pattern)) {
+                    if (is_unattached_schematic_pattern(pattern, UnattachedPatternContext::secondary))
+                        notices.add("cached-secondary-empty-footprint", "ASC rebuilds the empty footprint of this symbol variant.",
+                                    pattern, "Reopening initializes an unattached footprint.", Severity::info);
+                    else
+                        notices.add("cached-footprint-variants", "ASC omits the independent cached footprint of this symbol variant.",
+                                    pattern, "The separate footprint remains in the model.");
+                }
             }
-            cached_part(part, keys);
+            cached_part(part, keys, pads, owns_footprint);
         }
         footprint(primary, true, true);
         out.end();
@@ -212,7 +189,7 @@ void SchematicAscEncoder::library_cache(const Record& schematic, const Schematic
     out.end();
     record_prefix = {};
     out.end();
-    if (cache && options_.diagnostics.report) report_omitted_schematic_resources(*cache, notices);
+    if (cache && options_.diagnostics.report) records_.report_omitted_resources(schematic, notices, options_.encoding);
 }
 
 } // namespace diptrace::detail

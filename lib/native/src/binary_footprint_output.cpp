@@ -25,8 +25,8 @@ std::int32_t BinaryFootprintOutput::integral(const Value& value) {
 BinaryFootprintOutput::BinaryFootprintOutput(const Diagnostics& diagnostics, std::string_view format,
         const text::Layout* text_layout, bool links, bool fonts, std::ostream* stream)
     : out(stream), extended_fonts(fonts), drawing_pad_links(links),
-      layout(text_layout ? *text_layout : text::Layout({}, text::builtin_vector_font(
-          fonts ? text::VectorProfile::current : text::VectorProfile::earlier))),
+      layout((text_layout ? *text_layout : text::Layout{}).with_default_vector(
+          fonts ? text::VectorProfile::current : text::VectorProfile::earlier)),
       notices(diagnostics, format), defaults_(pattern::new_library()),
       pad_boundary_(defaults_.create(pattern::new_pad())),
       drawing_boundary_(defaults_.create(pattern::new_drawing(0))),
@@ -39,7 +39,26 @@ void BinaryFootprintOutput::write_revision_token() {
     out.bytes(word);
 }
 
-double BinaryFootprintOutput::coordinate(double value) { return wire::number_ticks(value) / 10'000.; }
+LibraryFrame BinaryFootprintOutput::footprint_frame(const Record& pattern) {
+    origin_ = {pattern.number("OriginX"), pattern.number("OriginY")};
+    const auto body = standalone_binary_footprint_bounds(pattern, origin_);
+    if (!body) {
+        origin_ = {};
+        center_ticks_ = {};
+        return {};
+    }
+    // Quantize relative to the authored origin once. Center the saved body
+    // by whole ticks, so recentering on import cannot move a half-tick point.
+    const auto midpoint = body->center();
+    center_ticks_ = {four_decimal_units(midpoint.x), four_decimal_units(midpoint.y)};
+    return {{}, std::max(.0001, round_four_decimals(body->width())),
+                std::max(.0001, round_four_decimals(body->height()))};
+}
+
+double BinaryFootprintOutput::position(double value, bool x) const {
+    const auto ticks = four_decimal_units(value - (x ? origin_.x : origin_.y));
+    return static_cast<double>(ticks - center_ticks_[x ? 0 : 1]) / 10'000.;
+}
 
 void BinaryFootprintOutput::notice(std::string_view rule, std::string_view message, const Record& record, std::string_view recoverability,
             Severity severity) { notices.add(rule, message, record, recoverability, severity); }
@@ -56,7 +75,8 @@ void BinaryFootprintOutput::points(const Record& r, std::string_view kind, bool 
     const auto collection = r.child_count(kind) ? std::optional<Record>{r.child(kind)} : std::nullopt;
     count(collection ? collection->child_count("pt") : 0);
     if (collection) for (const auto& p : collection->children("pt")) {
-        out.number(p.number("X") - (shifted ? center.x : 0)); out.number(p.number("Y") - (shifted ? center.y : 0));
+        const auto x = p.number("X"), y = p.number("Y");
+        out.number(shifted ? position(x, true) : x); out.number(shifted ? position(y, false) : y);
     }
 }
 void BinaryFootprintOutput::text_lines(const Record& r) {
@@ -102,11 +122,13 @@ void write_binary_paste_segments(wire::Writer& out, const Record& owner) {
 void BinaryFootprintOutput::terminals(const Record& r) { write_binary_pad_terminals(out, r); }
 void BinaryFootprintOutput::segments(const Record& r) { write_binary_paste_segments(out, r); }
 
-int BinaryFootprintOutput::link(const Record& r, std::string_view name, int offset) {
-    return integral(Value{detail::local_position(notices, r, name, offset)});
+int BinaryFootprintOutput::link(const Record& r, std::string_view name, int offset,
+                                std::optional<std::size_t> emitted_targets) {
+    return integral(Value{detail::local_position(notices, r, name, offset, emitted_targets, 1'000'000)});
 }
 void BinaryFootprintOutput::pad(const Record& p, int index) {
-    out.integer(index); out.number(p.number("X") - (index < 0 ? 0 : center.x)); out.number(p.number("Y") - (index < 0 ? 0 : center.y));
+    const auto x = p.number("X"), y = p.number("Y");
+    out.integer(index); out.number(index < 0 ? x : position(x, true)); out.number(index < 0 ? y : position(y, false));
     texts(p, {"StringNumber", "Name"}); numbers(p, {"PadWidth_New", "PadHeight_New", "PadHole", "PadHoleH"});
     out.integer(integral(p.get("PadHoleType"))); out.boolean(p.boolean("SurfacePad")); out.integer(integral(p.get("PadShape_New")));
     out.boolean(p.boolean("Standard")); points(p, "PadPoints_New"); flags(p, {"Locked", "Sided"});
@@ -127,7 +149,7 @@ void BinaryFootprintOutput::font_adaptation(const Record& r) {
     detail::report_font_projection(notices, r, extended_fonts, extended_fonts);
 }
 void BinaryFootprintOutput::font_extension(const Record& r) { if (extended_fonts) { out.boolean(boolean(r, "FontMono", false)); out.number(number(r, "FontSize", 6)); } }
-void BinaryFootprintOutput::drawing(const Record& r, const LibraryPadSlots& slots) {
+void BinaryFootprintOutput::drawing(const Record& r, const LibraryFootprintSlots& slots) {
     const bool text = r.integer("Type") == 7;
     out.integer(integral(r.get("Type"))); out.boolean(r.boolean("Locked")); out.integer(integral(r.get("Layer")));
     out.text(text && r.has("FontName") ? r.text("FontName") : std::u16string{});
@@ -149,12 +171,12 @@ void BinaryFootprintOutput::drawing(const Record& r, const LibraryPadSlots& slot
     if (text) font_extension(r);
     else if (extended_fonts) { out.boolean(false); out.number(6); }
 }
-void BinaryFootprintOutput::dimension(const Record& r, const LibraryPadSlots& slots) {
+void BinaryFootprintOutput::dimension(const Record& r, const LibraryFootprintSlots& slots) {
     flags(r, {"Enabled", "Locked"}); out.integer(integral(r.get("Type")));
     for (const auto side : {"1", "2"})
         for (const auto value : detail::dimension_endpoint(notices, r, side, slots)) out.integer(integral(Value{value}));
     out.integer(integral(r.get("Layer")));
-    for (const auto name : {"X1", "Y1", "X2", "Y2", "XD", "YD"}) out.number(r.number(name) - (name[0] == 'X' ? center.x : center.y));
+    for (const auto name : {"X1", "Y1", "X2", "Y2", "XD", "YD"}) out.number(position(r.number(name), name[0] == 'X'));
     out.number(r.number("ArrowSize")); out.integer(integral(r.get("Units"))); out.boolean(r.boolean("VectorFont")); out.text(r.text("FontName"));
     out.integer(integral(Value{detail::round_integral(r.number("FontSize"))})); numbers(r, {"FontScale", "FontWidth"});
     out.boolean(r.boolean("ShowUnits")); out.number(r.number("Angle")); integers(r, {"ExternalRadius", "PointerMode"}); out.text(r.text("PointerText"));
@@ -165,7 +187,7 @@ void BinaryFootprintOutput::model(const Record& p) {
     optional_text(m, "Model3DFile");
     for (const auto name : {"Offset", "Rotate", "Zoom"}) numbers(m.child(name), {"X", "Y", "Z"});
     out.boolean(m.boolean("Mirror")); optional_text(m, "Model3DFile_Variable"); out.boolean(m.boolean("NoSearch")); out.integer(integral(m.get("Units")));
-    out.number(m.number("IPC_XOff") - center.x); out.number(m.number("IPC_YOff") - center.y); out.number(m.number("AutoHeight"));
+    out.number(position(m.number("IPC_XOff"), true)); out.number(position(m.number("IPC_YOff"), false)); out.number(m.number("AutoHeight"));
     color(m.integer("AutoColor"), m);
     out.integer(integral(m.get("Type"))); out.boolean(m.boolean("KeepPins"));
 }
@@ -177,7 +199,7 @@ void BinaryFootprintOutput::color(std::int64_t value, const Record& record) {
     out.color(rgb);
 }
 
-void BinaryFootprintOutput::physical_arrays(const Record& p, const LibraryPadSlots& slots) {
+void BinaryFootprintOutput::physical_arrays(const Record& p, bool save_disabled_dimensions, const LibraryFootprintSlots& slots) {
     const auto pads = p.child_count("Pads") ? std::optional{p.child("Pads")} : std::nullopt;
     count((pads ? pads->child_count("Pad") : 0) + slots.reserved() + 2); pad(pad_boundary_, -1);
     int index = 1;
@@ -191,19 +213,44 @@ void BinaryFootprintOutput::physical_arrays(const Record& p, const LibraryPadSlo
     }
     pad(pad_boundary_, -1);
     const auto shapes = p.child_count("Shapes") ? std::optional{p.child("Shapes")} : std::nullopt;
-    count((shapes ? shapes->child_count("Shape") : 0) + 2); drawing(drawing_boundary_, slots);
-    if (shapes) for (const auto& row : shapes->children("Shape")) drawing(row, slots);
+    count((shapes ? shapes->child_count("Shape") : 0) + slots.reserved(LibrarySlotKind::drawing) + 2);
+    drawing(drawing_boundary_, slots);
+    if (shapes) for (std::int64_t slot = 1, key = 1; const auto& row : shapes->children("Shape")) {
+        const auto position = slots.position(key++, LibrarySlotKind::drawing);
+        while (slot < position) {
+            drawing(drawing_boundary_, slots);
+            ++slot;
+        }
+        drawing(row, slots);
+        ++slot;
+    }
     drawing(drawing_boundary_, slots);
     const auto holes = p.child_count("Holes") ? std::optional{p.child("Holes")} : std::nullopt;
-    count((holes ? holes->child_count("Hole") : 0) + 2);
+    const auto group_count = p.child_count("Pattern_Groups") ? p.child("Pattern_Groups").child_count("pt") : 0;
+    count((holes ? holes->child_count("Hole") : 0) + slots.reserved(LibrarySlotKind::hole) + 2);
     const auto hole_boundary = [&] { out.boolean(false); for (int i = 0; i < 4; ++i) out.number(0); out.boolean(false); out.integer(-1); };
-    hole_boundary(); if (holes) for (const auto& row : holes->children("Hole")) {
-        out.boolean(row.boolean("Enabled")); out.number(row.number("X") - center.x); out.number(row.number("Y") - center.y);
-        numbers(row, {"Diam", "HoleDiam"}); out.boolean(row.boolean("Locked")); out.integer(link(row, "Group", 0));
+    hole_boundary(); if (holes) for (std::int64_t slot = 1, key = 1; const auto& row : holes->children("Hole")) {
+        const auto destination = slots.position(key++, LibrarySlotKind::hole);
+        while (slot < destination) {
+            hole_boundary();
+            ++slot;
+        }
+        out.boolean(row.boolean("Enabled")); out.number(position(row.number("X"), true)); out.number(position(row.number("Y"), false));
+        numbers(row, {"Diam", "HoleDiam"}); out.boolean(row.boolean("Locked"));
+        out.integer(integral(Value{local_position(notices, row, "Group", 0, group_count, 1'000'000)}));
+        ++slot;
     } hole_boundary();
-    const auto dimensions = p.child_count("Dimensions") ? std::optional{p.child("Dimensions")} : std::nullopt;
-    count(dimensions ? dimensions->child_count("Dimension") : 0);
-    if (dimensions) for (const auto& row : dimensions->children("Dimension")) dimension(row, slots);
+    if (!p.child_count("Dimensions")) { count(0); return; }
+    const auto dimensions = p.child("Dimensions").children("Dimension");
+    const auto included = [save_disabled_dimensions](const Record& row) {
+        return save_disabled_dimensions || row.boolean("Enabled");
+    };
+    count(static_cast<std::size_t>(std::ranges::count_if(dimensions, included)));
+    for (const auto& row : dimensions) {
+        if (included(row)) dimension(row, slots);
+        else notice("inactive-footprint-dimension", "This output omits a disabled footprint dimension.", row,
+                    "The source dimension remains editable.");
+    }
 }
 
 void BinaryFootprintOutput::physical_groups(const Record& p, bool translate_empty) {
@@ -211,13 +258,14 @@ void BinaryFootprintOutput::physical_groups(const Record& p, bool translate_empt
     count(groups ? groups->child_count("pt") : 0);
     int index = 0;
     if (groups) for (const auto& group : groups->children("pt")) {
-        const auto bounds = footprint_group_bounds(group, text_bounds, this);
-        const auto position = bounds ? bounds->center() : geometry::Point{0, 0};
+        const auto explicit_position = footprint_group_position(group);
+        const auto bounds = explicit_position ? std::nullopt : footprint_group_bounds(group, text_bounds, this);
+        const auto anchor = explicit_position.value_or(bounds ? bounds->center() : geometry::Point{0, 0});
+        const auto occupied = explicit_position || bounds || translate_empty;
         out.boolean(group.boolean("Enabled"));
         out.integer(index++);
-        const auto shift = bounds || translate_empty ? center : geometry::Point{0, 0};
-        out.number(position.x - shift.x);
-        out.number(position.y - shift.y);
+        out.number(occupied ? position(anchor.x, true) : 0.);
+        out.number(occupied ? position(anchor.y, false) : 0.);
     }
 }
 

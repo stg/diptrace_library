@@ -1,6 +1,7 @@
 #include <diptrace/detail/library_xml_input.hpp>
 #include "xml_pad_mask.hpp"
 #include <diptrace/detail/numeric.hpp>
+#include <diptrace/detail/text_model.hpp>
 #include <diptrace/unicode.hpp>
 #include <algorithm>
 #include <array>
@@ -35,9 +36,24 @@ double real(const Value& value) {
     if (const auto* integer = std::get_if<std::int64_t>(&value)) return static_cast<double>(*integer);
     throw std::logic_error("style dimension is not numeric");
 }
+
+double length_with_default(double displayed, LengthScale scale, double default_length) {
+    // Both an omitted dimension and an explicit wire value for that default
+    // describe the same length, even when divide then multiply shifts a bit.
+    return displayed == scale.from_shared(default_length) ? default_length : scale.to_shared(displayed);
+}
+
 void scale_supplied(RecordInit& record, LibraryImport& output, const LengthScale& scale) {
-    for (auto& item : record.values)
-        if (output.definition(record.type, item.name).unit == "shared length") item.value = scale.to_shared(real(item.value));
+    for (auto& item : record.values) {
+        if (output.definition(record.type, item.name).unit != "shared length") continue;
+        const auto displayed = real(item.value);
+        const auto segment = std::ranges::find(xml_pad_segment_lengths, item.name, &XmlPadSegmentLength::field);
+        if (segment != std::end(xml_pad_segment_lengths))
+            item.value = length_with_default(displayed, scale, segment->default_length);
+        else if (item.name == "PadHole" || item.name == "PadHoleH")
+            item.value = length_with_default(displayed, scale, -1.);
+        else item.value = scale.to_shared(displayed);
+    }
     for (auto& item : record.children) scale_supplied(item.record, output, scale);
 }
 void overlay(RecordInit& target, RecordInit source) {
@@ -56,6 +72,7 @@ std::string folded(std::string_view value) {
 std::int64_t shape(XMLValue value, bool terminal) {
     if (value.raw().empty()) return terminal ? -1 : 5;
     const auto name = folded(value.raw());
+    if (terminal && name == "none") return -1;
     for (const auto& [code, label] : pad_shapes)
         if (!(terminal && code == 20) && name == folded(label)) return code;
     return value.choice({});
@@ -109,7 +126,7 @@ class Resources final : public xml::Events {
         const auto label = fields.take("Shape");
         if (label && label->raw().empty() && grammar.diagnostics.report)
             grammar.diagnostics.report->notices.push_back({"empty-pad-shape", std::string(grammar.format),
-                "Normalized an unnamed XML pad shape.", {}, "equivalent current shape; no lost source code is inferred",
+                "Loaded an unnamed XML pad shape.", {}, "The empty label does not identify a previous numeric code.",
                 Severity::info, Operation::import_, grammar.diagnostics.file, grammar.diagnostics.label});
         const auto code = label ? shape(*label, terminal) : std::int64_t{0};
         const auto width = fields.number("Width", 0);
@@ -224,7 +241,10 @@ public:
             auto& target = *current.target;
             put(target, "SurfacePad", type == 0); put(target, "Sided", side == 1);
             put(target, "PadHoleType", choice(fields, "HoleType", holes, 0));
-            const auto hole = fields.number("Hole", 0); put(target, "PadHole", hole); put(target, "PadHoleH", fields.number("HoleH", hole));
+            const auto hole = fields.take("Hole");
+            const auto height = fields.take("HoleH");
+            if (hole) put(target, "PadHole", hole->number());
+            if (height || hole) put(target, "PadHoleH", height ? height->number() : hole->number());
         } else if (current.part == Part::main) stack(current, false);
         else if (current.part == Part::terminal) {
             auto& target = *current.target;
@@ -253,7 +273,16 @@ public:
         const LengthScale scale(result.header.units);
         for (auto& source : styles) {
             scale_supplied(source.record, output, scale);
-            auto current = defaults; overlay(current, std::move(source.record));
+            auto current = defaults;
+            const auto surface = std::ranges::find(source.record.values, "SurfacePad", &NamedValue::name);
+            const auto shape = std::ranges::find(source.record.values, "PadShape", &NamedValue::name);
+            // The diameter is active for a fiducial even on a surface style.
+            const bool inactive = grammar.format == "dchxml" && std::get<bool>(surface->value)
+                && std::get<std::int64_t>(shape->value) != 20;
+            const auto drill = inactive ? -1. : 0.;
+            put(current, "PadHole", drill);
+            put(current, "PadHoleH", drill);
+            overlay(current, std::move(source.record));
             result.pad_style_order.push_back(source.name);
             if (!result.pad_styles.emplace(std::move(source.name), std::move(current)).second)
                 throw std::invalid_argument("duplicate pad style name");
@@ -366,9 +395,47 @@ std::optional<LibraryXMLResources> read_embedded_library_xml_resources(XmlSource
         return decoder.finish();
     } catch (...) { output.assembler().abort(); throw; }
 }
-void apply_library_pad_style(LibraryImport& output, Node owner, bool individual, const RecordInit& style,
-                            std::string_view pad_type) {
+namespace {
+void negate_style_value(RecordInit& row, std::string_view name) {
+    const auto value = std::ranges::find(row.values, name, &NamedValue::name);
+    if (value != row.values.end()) std::get<double>(value->value) *= -1.;
+}
+
+void reflect_pad_style(RecordInit& style) {
+    negate_style_value(style, "PadShape_X");
+    for (auto& value : style.values) {
+        if (value.name == "TopMask_State") value.name = "BotMask_State";
+        else if (value.name == "BotMask_State") value.name = "TopMask_State";
+        else if (value.name == "TopPaste_State") value.name = "BotPaste_State";
+        else if (value.name == "BotPaste_State") value.name = "TopPaste_State";
+    }
+    for (auto& child : style.children) {
+        auto& row = child.record;
+        if (child.name == "PadPoints") {
+            for (auto& point : row.children) negate_style_value(point.record, "X");
+        } else if (child.name == "PadTerminal") {
+            negate_style_value(row, "X");
+            negate_style_value(row, "Angle");
+            for (auto& contour : row.children) if (contour.name == "ShapePoints")
+                for (auto& point : contour.record.children) negate_style_value(point.record, "X");
+        } else if (child.name == "PadMask_TopSegments" || child.name == "PadMask_BotSegments") {
+            child.name = child.name == "PadMask_TopSegments" ? "PadMask_BotSegments" : "PadMask_TopSegments";
+            for (auto& segment : row.children) for (auto& value : segment.record.values) {
+                if (value.name != "X1" && value.name != "X2") continue;
+                value.name = value.name == "X1" ? "X2" : "X1";
+                std::get<double>(value.value) *= -1.;
+            }
+        }
+    }
+}
+} // namespace
+
+void apply_library_pad_style(LibraryImport& output, Node owner, bool individual, const RecordInit& source,
+                            std::string_view pad_type, bool keep_empty_contour, bool reflect) {
     try {
+        auto reflected = reflect ? source : RecordInit{};
+        if (reflect) reflect_pad_style(reflected);
+        const auto& style = reflect ? reflected : source;
         const auto mapped = [&](std::string_view name) -> std::string_view {
             if (!individual) return name;
             for (const auto [own, placed] : {std::pair{"PadWidth", "PadWidth_New"}, {"PadHeight", "PadHeight_New"}, {"PadShape", "PadShape_New"},
@@ -391,17 +458,25 @@ void apply_library_pad_style(LibraryImport& output, Node owner, bool individual,
             if (child.name == "PadTerminal") (void)output.append_tree(child.record, owner, kind);
             else if (const auto existing = output.child(owner, kind)) {
                 for (const auto& row : child.record.children) (void)output.append_tree(row.record, *existing, row.name);
-            } else (void)output.append_tree(child.record, owner, kind);
+            } else if (keep_empty_contour || kind != "PadPoints_New" || !child.record.children.empty())
+                (void)output.append_tree(child.record, owner, kind);
         }
     } catch (...) { output.assembler().abort(); throw; }
 }
-bool bind_xml_catalogue(LibraryImport& build, std::optional<Node> owner, std::string_view owner_type,
+XMLCatalogueAdaptation bind_xml_catalogue(LibraryImport& build, std::optional<Node> owner, std::string_view owner_type,
         Node categories, std::u16string name, std::int64_t key,
-        std::optional<Node> rows, std::span<const XMLClassification> classifications) {
+        std::optional<Node> rows, std::span<const XMLClassification> classifications, bool by_name) {
+    if (by_name && name.empty()) {
+        if (rows && std::ranges::any_of(classifications, [](const auto& selection) {
+            return selection.key >= 0 || !selection.name.empty() || selection.subkey >= 0 || !selection.subtype.empty();
+        })) return XMLCatalogueAdaptation::omitted_unnamed_classifications;
+        return key != -1 || (rows && !classifications.empty())
+            ? XMLCatalogueAdaptation::normalized : XMLCatalogueAdaptation::unchanged;
+    }
     bool changed = false;
     const auto select = [&](std::optional<Node> source, std::string_view role, std::optional<Node> scope,
             std::string_view kind, std::string_view type, const std::u16string& label, std::int64_t index) -> std::optional<Node> {
-        if (scope && !label.empty()) {
+        if (by_name && scope && !label.empty()) {
             std::optional<Node> match;
             std::set<std::int64_t> used;
             bool ambiguous = false;
@@ -426,22 +501,87 @@ bool bind_xml_catalogue(LibraryImport& build, std::optional<Node> owner, std::st
         }
         return source ? select_catalogue_entry(build, *source, role, scope, kind, index, label, owner_type) : std::nullopt;
     };
-    if (name.empty()) {
-        changed |= key != -1;
-        key = -1;
-    }
+    if (name.empty() && key < 0) key = -1;
     const auto category = select(owner, "Category", categories, "Category", "CatalogCategory", name, key);
     for (const auto& row : classifications) {
         const auto node = rows ? std::optional{build.append("LibraryClassification", rows, "CategoryType")} : std::nullopt;
         const auto type = select(node, "TypeDefinition", category, "Type", "CatalogType", row.name, row.key);
         (void)select(node, "SubTypeDefinition", type, "Subtype", "CatalogSubtype", row.subtype, row.subkey);
     }
-    return changed;
+    return changed ? XMLCatalogueAdaptation::normalized : XMLCatalogueAdaptation::unchanged;
+}
+
+namespace {
+struct CatalogueOrder {
+    std::u16string prefix, suffix;
+
+    explicit CatalogueOrder(std::u16string_view name) : prefix(lowercase_text(name)) {
+        std::erase(prefix, u' ');
+        const auto last = prefix.find_last_not_of(u"0123456789");
+        const auto first = last == std::u16string::npos ? 0 : last + 1;
+        const auto significant = prefix.find_first_not_of(u'0', first);
+        if (significant != std::u16string::npos) suffix = prefix.substr(significant);
+        prefix.resize(first);
+    }
+
+    bool operator<(const CatalogueOrder& other) const {
+        if (prefix != other.prefix) return prefix < other.prefix;
+        if (suffix.size() != other.suffix.size()) return suffix.size() < other.suffix.size();
+        return suffix < other.suffix;
+    }
+};
+
+void normalize_catalogue_scope(LibraryImport& build, Node scope, std::size_t level, std::vector<std::string>& changed) {
+    constexpr std::string_view kinds[]{"Category", "Type", "Subtype"};
+    constexpr std::string_view types[]{"CatalogCategory", "CatalogType", "CatalogSubtype"};
+    const auto rows = build.children(scope, kinds[level]);
+    struct Definition { Node row; std::size_t ordinal; CatalogueOrder order; };
+    std::vector<Definition> definitions;
+    definitions.reserve(rows.size());
+    std::set<std::u16string> names;
+    bool named = true;
+    for (const auto row : rows) {
+        auto name = std::get<std::u16string>(build.get(types[level], row, "Name"));
+        definitions.push_back({row, definitions.size(), CatalogueOrder(name)});
+        named &= !name.empty() && names.insert(std::move(name)).second;
+    }
+    // XML name resolution cannot uniquely identify a blank or duplicated name.
+    // Preserve its scoped keys and ordering so exact key/name targets stay available.
+    if (named) {
+        std::stable_sort(definitions.begin(), definitions.end(), [](const auto& a, const auto& b) { return a.order < b.order; });
+        std::vector<Node> order;
+        order.reserve(rows.size());
+        bool reordered = false, rekeyed = false;
+        for (const auto& entry : definitions) {
+            const auto key = static_cast<std::int64_t>(order.size());
+            reordered |= entry.ordinal != order.size();
+            order.push_back(entry.row);
+            if (build.integer(types[level], entry.row, "Index") != key) {
+                build.update(types[level], entry.row, {{"Index", key}});
+                rekeyed = true;
+            }
+        }
+        if (reordered) build.assembler().reorder_children(scope, order);
+        if (reordered || rekeyed) changed.push_back(build.assembler().path(scope));
+    }
+    if (level + 1 < std::size(kinds))
+        for (const auto& entry : definitions) normalize_catalogue_scope(build, entry.row, level + 1, changed);
+}
+} // namespace
+
+void normalize_library_xml_catalogue(LibraryImport& build, Node categories, const Diagnostics& diagnostics, std::string_view format) {
+    std::vector<std::string> changed;
+    normalize_catalogue_scope(build, categories, 0, changed);
+    if (!changed.empty() && diagnostics.report)
+        diagnostics.report->notices.push_back({"standalone-xml-catalogue-order", std::string(format),
+            "Ordered XML catalogue names and allocated consecutive keys within each category scope.", std::move(changed),
+            "Catalogue references keep their selected definitions.", Severity::info, Operation::import_,
+            diagnostics.file, diagnostics.label});
 }
 
 void read_xml_classifications(LibraryImport& build, Node owner, std::string_view owner_type,
         LibraryImport& catalogue, Node categories, std::u16string name, std::int64_t key,
-        Node classifications, std::span<XMLClassification> selections) {
+        Node classifications, std::span<XMLClassification> selections, bool resolve_missing_labels) {
     const auto find_key = [&](Node scope, std::string_view kind, std::string_view type, std::int64_t index) -> std::optional<Node> {
         for (const auto node : catalogue.children(scope, kind))
             if (catalogue.integer(type, node, "Index") == index) return node;
@@ -450,7 +590,7 @@ void read_xml_classifications(LibraryImport& build, Node owner, std::string_view
     const auto label = [&](std::string_view type, Node node) {
         return std::get<std::u16string>(catalogue.get(type, node, "Name"));
     };
-    const auto category = find_key(categories, "Category", "CatalogCategory", key);
+    const auto category = resolve_missing_labels ? find_key(categories, "Category", "CatalogCategory", key) : std::nullopt;
     if (category && name.empty()) name = label("CatalogCategory", *category);
     const bool pattern = owner_type == "Pattern";
     build.update(owner_type, owner, {{pattern ? "Pattern_CategoryName" : "Component_CategoryName", std::move(name)},
@@ -486,15 +626,17 @@ std::vector<NamedValue> read_xml_pad_mask(XMLFields& fields, std::optional<Lengt
     }
     if (const auto percent = fields.take("Segment_Percent")) result.push_back({"PadMask_Percent", percent->number()});
     else if (!units) result.push_back({"PadMask_Percent", 50.});
-    for (const auto& [name, own] : {std::pair{"Segment_EdgeGap", "PadMask_EdgeGap"}, {"Segment_Gap", "PadMask_SegmentGap"},
-            {"Segment_Side", "PadMask_SegmentSide"}, {"CustomSwell", "CustomSwell_New"}, {"CustomShrink", "CustomShrink_New"}}) {
-        const bool custom = std::string_view(name).starts_with("Custom");
+    for (const auto& [name, own, default_length] : xml_pad_segment_lengths) {
+        if (const auto item = fields.take(name)) {
+            const auto length = item->number();
+            result.push_back({std::string(own), units ? length_with_default(length, *units, default_length) : length});
+        }
+    }
+    for (const auto& [name, own] : {std::pair{"CustomSwell", "CustomSwell_New"}, {"CustomShrink", "CustomShrink_New"}}) {
         if (const auto item = fields.take(name)) {
             const auto length = item->number();
             result.push_back({own, units ? units->to_shared(length) : length});
-        } else if (custom) {
-            if (units) result.push_back({own, -1000.});
-        } else if (!units) result.push_back({own, 0.});
+        } else if (units) result.push_back({own, -1000.});
     }
     return result;
 }

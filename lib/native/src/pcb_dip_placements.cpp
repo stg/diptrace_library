@@ -222,10 +222,13 @@ std::vector<DipDrawingSlot> DipInput::footprint_drawings(std::optional<Node> pat
             drawing = rows_.append(cached ? "LibraryPatternDrawing" : "PcbPatternDrawing", *shapes, "Shape",
                 {{"Type", !cached && type == 700 ? std::int64_t{7} : type}, {"Locked", locked}, {"Layer", layer},
                  {"FontName", std::move(font)}, {"VectorFont", vector}, {"FontSize", font_size}, {"FontScale", font_scale},
-                 {"FontWidth", font_width}, {"TextShow", shown}, {"Width", width}, {"AllLayers", false},
+                 {"FontWidth", font_width}, {cached ? "TextShow" : "UserField", shown}, {"Width", width}, {"AllLayers", false},
                  {"TextAngle", legacy_text ? static_cast<double>(orientation) * quarter_turn : 0.}, {"TextHorz", justification},
                  {"TextVert", justification}, {"TextAlign", std::int64_t{-1}}, {"LineSpacing", 1.2},
                  {"Group", cached ? Value{Null{}} : Value{std::int64_t{-1}}}});
+            // Legacy generated captions use their own type and are skipped
+            // above. Retained placement drawings already have an explicit role.
+            if (legacy && !cached) rows_.update("PcbPatternDrawing", *drawing, {{"MarkingGenerated", false}});
             const auto coordinates = rows_.append("Points", *drawing, "Points_New");
             for (const auto point : points)
                 (void)rows_.append("Point", coordinates, "pt", {{"X", point.x}, {"Y", point.y}});
@@ -263,9 +266,11 @@ std::vector<BinaryDimension> DipInput::footprint_dimensions(std::optional<Node> 
     result.reserve(count);
     for (auto remaining = count; remaining; --remaining) {
         const auto enabled = input_.boolean(), locked = input_.boolean();
-        result.push_back(read_binary_dimension(input_, rows_, enabled ? dimensions : std::nullopt,
+        // Boards without a saved cache use placement records to rebuild the template.
+        const auto retained = enabled || cached || version_ < 39;
+        result.push_back(read_binary_dimension(input_, rows_, retained ? dimensions : std::nullopt,
             cached ? "LibraryDimension" : "PcbPatternDimension", unicode_text(),
-            {{"Enabled", true}, {"Locked", locked}, {"Anchor1", Null{}}, {"Anchor2", Null{}},
+            {{"Enabled", enabled}, {"Locked", locked}, {"Anchor1", Null{}}, {"Anchor2", Null{}}, {"FontMono", false},
              {"Group", cached ? Value{Null{}} : Value{std::int64_t{-1}}}}));
     }
     return result;

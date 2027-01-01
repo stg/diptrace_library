@@ -103,6 +103,12 @@ std::optional<geometry::Bounds> symbol_drawing_bounds(std::int64_t type, std::sp
     if (vertices.size() != 3) throw std::invalid_argument("a symbol arc needs three defining points");
     return geometry::circular_arc_bounds(vertices[0], vertices[1], vertices[2]);
 }
+geometry::Point library_pin_in_symbol_frame(geometry::Point position, bool enabled, geometry::Point center) {
+    // A disabled pin with zero coordinates carries no position to re-center.
+    if (!enabled && position == geometry::Point{0., 0.}) return position;
+    return {position.x - center.x, position.y - center.y};
+}
+
 std::optional<geometry::Bounds> symbol_body_bounds(const Record& part, const PhysicalProjection& projection) {
     std::optional<geometry::Bounds> bounds;
     if (part.child_count("Pins")) for (const auto& pin : part.child("Pins").children("Pin")) {
@@ -113,6 +119,34 @@ std::optional<geometry::Bounds> symbol_body_bounds(const Record& part, const Phy
     if (part.child_count("Shapes")) for (const auto& shape : part.child("Shapes").children("Shape"))
         if (shape.boolean("Enabled") && shape.integer("Type") != 10)
             include(bounds, symbol_drawing_bounds(shape.integer("Type"), points(shape, projection)));
+    return bounds;
+}
+std::optional<geometry::Bounds> symbol_body_bounds(LibraryImport& rows, LibraryImport::Node part, std::string_view pin_type) {
+    std::optional<geometry::Bounds> bounds;
+    const auto at = [&](LibraryImport::Node node, std::string_view type) -> geometry::Point {
+        return {rows.number(type, node, "X"), rows.number(type, node, "Y")};
+    };
+    if (const auto pins = rows.child(part, "Pins")) {
+        for (const auto pin : rows.children(*pins, "Pin")) {
+            if (!rows.boolean(pin_type, pin, "Enabled")) continue;
+            const auto [x, y] = at(pin, pin_type);
+            include(bounds, geometry::Bounds{x, y, x, y});
+        }
+    }
+    if (const auto shapes = rows.child(part, "Shapes")) {
+        constexpr auto type = "SymbolDrawing";
+        std::vector<geometry::Point> vertices;
+        for (const auto shape : rows.children(*shapes, "Shape")) {
+            if (!rows.boolean(type, shape, "Enabled") || rows.boolean(type, shape, "MarkingGenerated")) continue;
+            const auto kind = rows.integer(type, shape, "Type");
+            if (kind == 10) continue;
+            const auto collection = rows.child(shape, "Points_New");
+            if (!collection) continue;
+            vertices.clear();
+            for (const auto point : rows.children(*collection, "pt")) vertices.push_back(at(point, "Point"));
+            include(bounds, symbol_drawing_bounds(kind, vertices));
+        }
+    }
     return bounds;
 }
 Value symbol_body_size(const Record& part, const ComputedField& property) {
@@ -148,6 +182,11 @@ Value component_group_coordinate(const Record& group, const ComputedField& field
     const auto bounds = symbol_group_bounds(group, layout);
     const auto center = bounds ? bounds->center() : geometry::Point{0, 0};
     return field.name == "X" ? center.x : center.y;
+}
+void validate_component_group_position(const ValidationView& view, const Record& group) {
+    if (const auto owner = view.parent(group);
+            owner && view.kind(*owner) != "Pattern_Groups" && view.has(group, "Position"))
+        throw std::invalid_argument("explicit group position requires an attached footprint");
 }
 void validate_symbol_group(const ValidationView& view, const Record&, const Record& target) {
     if (!view.boolean(target, "Enabled")) throw ReferenceError("symbol group must be enabled");

@@ -1,12 +1,17 @@
 #include "pcb_dip_input.hpp"
+#include "pcb_import.hpp"
 #include "pcb_import_frame.hpp"
+#include "pcb_import_placement.hpp"
 
 #include <diptrace/detail/binary_footprint_input.hpp>
 #include <diptrace/detail/catalogue_codec.hpp>
 #include <diptrace/detail/symbol_model.hpp>
+#include <diptrace/pcb.hpp>
 #include <algorithm>
+#include <array>
 #include <functional>
 #include <numbers>
+#include <type_traits>
 #include <unordered_map>
 
 namespace diptrace::detail {
@@ -27,17 +32,133 @@ void skip_old_groups(wire::Reader& input, unsigned collections) {
     }
 }
 
+void append_cached_user_field(LibraryImport& rows, Node collection, bool symbol,
+        std::u16string name, std::u16string value, std::int64_t kind) {
+    if (symbol) (void)rows.append("ComponentUserField", collection, "UserField", {{"Name", std::move(name)},
+        {"Value", std::move(value)}, {"Type", kind}, {"Show", std::int64_t{0}}, {"Align", std::int64_t{0}},
+        {"Horz", std::int64_t{0}}, {"Vert", std::int64_t{0}}, {"X", 0.}, {"Y", 0.}, {"Angle", 0.}});
+    else (void)rows.append("UserField", collection, "UserField",
+        {{"Name", std::move(name)}, {"Value", std::move(value)}, {"Type", kind}});
+}
+
 void cache_user_fields(wire::Reader& input, LibraryImport& rows, Node owner, bool symbol) {
     const auto collection = rows.append(symbol ? "ComponentUserFields" : "UserFields", owner, "UserFields");
     for (auto count = input.count("cached user fields"); count; --count) {
         auto name = input.text(), value = input.text();
-        const std::int64_t kind = input.integer();
-        if (symbol) (void)rows.append("ComponentUserField", collection, "UserField", {{"Name", std::move(name)},
-            {"Value", std::move(value)}, {"Type", kind}, {"Show", std::int64_t{0}}, {"Align", std::int64_t{0}},
-            {"Horz", std::int64_t{0}}, {"Vert", std::int64_t{0}}, {"X", 0.}, {"Y", 0.}, {"Angle", 0.}});
-        else (void)rows.append("UserField", collection, "UserField",
-            {{"Name", std::move(name)}, {"Value", std::move(value)}, {"Type", kind}});
+        append_cached_user_field(rows, collection, symbol, std::move(name), std::move(value), input.integer());
     }
+}
+
+struct EmptyFootprintFields {
+    std::string type;
+    std::vector<NamedValue> stored;
+    std::vector<std::string> absent;
+
+    EmptyFootprintFields(const RecordInit& defaults, std::initializer_list<std::string_view> checked_separately)
+        : type(defaults.type) {
+        for (const auto& field : pcb::schema()->field_definitions(type)) {
+            if (std::ranges::find(checked_separately, field.name) != checked_separately.end()) continue;
+            const auto value = std::ranges::find(defaults.values, field.name, &NamedValue::name);
+            if (value == defaults.values.end()) {
+                absent.push_back(field.name);
+                continue;
+            }
+            auto expected = value->value;
+            if (const auto* integer = std::get_if<std::int64_t>(&expected); integer && field.kind == FieldKind::number)
+                expected = static_cast<double>(*integer);
+            stored.push_back({field.name, std::move(expected)});
+        }
+    }
+
+    bool matches(LibraryImport& rows, Node node) const {
+        return std::ranges::all_of(stored, [&](const auto& field) {
+            const auto key = rows.field(type, field.name);
+            return rows.assembler().has(node, key) && rows.assembler().get(node, key) == field.value;
+        })
+            && std::ranges::none_of(absent, [&](const auto& name) { return rows.assembler().has(node, rows.field(type, name)); });
+    }
+};
+
+bool empty_secondary_footprint(LibraryImport& rows, Node footprint) {
+    constexpr auto type = "Pattern";
+    if (rows.get(type, footprint, "Name") != Value{u""}) return false;
+    // The binary cache always has a physical block. In a symbol-only
+    // secondary unit, its groups, geometry, and other collections are empty.
+    static const auto sections = [] {
+        std::vector<std::pair<std::string, bool>> result;
+        const auto schema = pcb::schema();
+        for (const auto& child : schema->child_definitions("Pattern")) {
+            if (child.name == "Model3D") continue;
+            const auto has_fields = std::ranges::any_of(child.types, [&](auto kind) {
+                return !schema->field_definitions(kind).empty();
+            });
+            result.emplace_back(child.name, has_fields);
+        }
+        return result;
+    }();
+    for (const auto& [name, has_fields] : sections) {
+        const auto entries = rows.children(footprint, name);
+        if (std::ranges::any_of(entries, [&](auto entry) { return !rows.children(entry).empty(); })
+                || (has_fields && !entries.empty()))
+            return false;
+    }
+    const auto width = rows.number(type, footprint, "Width");
+    const auto mounting = rows.integer(type, footprint, "Mounting");
+    if ((width != 0. && width != .0001) || rows.number(type, footprint, "Height") != width
+            || (mounting != -1 && mounting != 0)
+            || rows.integer(type, footprint, "Pattern_CategoryIndex") != mounting
+            || rows.get(type, footprint, "Pattern_CategoryName") != Value{u""})
+        return false;
+
+    const bool origin_defaults = rows.boolean(type, footprint, "OriginCross");
+    if (rows.boolean(type, footprint, "OriginCircle") != origin_defaults
+            || rows.integer(type, footprint, "OriginCommon") != static_cast<int>(origin_defaults))
+        return false;
+    constexpr std::array default_pad_fields{"PadWidth", "PadHeight", "PadHole", "PadHoleH"};
+    static const std::initializer_list<std::string_view> checked_pattern_fields{"Width", "Height", "Mounting",
+        "Pattern_CategoryIndex", "Pattern_CategoryName", "OriginCross", "OriginCircle", "OriginCommon",
+        "PadWidth", "PadHeight", "PadHole", "PadHoleH"};
+    static const EmptyFootprintFields pattern(pcb_import_prototype(type), checked_pattern_fields);
+    const auto pad_defaults = [&](double value) {
+        return std::ranges::all_of(default_pad_fields, [&](auto name) { return rows.number(type, footprint, name) == value; });
+    };
+    bool cleared = false;
+    if (!pad_defaults(origin_defaults ? 0. : -1.) || !pattern.matches(rows, footprint)) {
+        if (origin_defaults || width != .0001 || mounting != 0 || !pad_defaults(0.)) return false;
+        // The editor can also save a cleared secondary block, with only the
+        // minimum selection box set and all of the other state zeroed.
+        static const auto cleared_pattern = [] {
+            auto defaults = pcb_import_prototype("Pattern");
+            for (auto& field : defaults.values) std::visit([](auto& value) {
+                using T = std::decay_t<decltype(value)>;
+                if constexpr (std::is_arithmetic_v<T>) value = T{};
+            }, field.value);
+            return EmptyFootprintFields(defaults, checked_pattern_fields);
+        }();
+        if (!cleared_pattern.matches(rows, footprint)) return false;
+        cleared = true;
+    }
+
+    const auto model = *rows.child(footprint, "Model3D");
+    if (rows.children(model).size() != 3) return false;
+    static const EmptyFootprintFields model_fields(pcb_import_prototype("Model3D"), {"Units", "AutoColor"});
+    const auto units = rows.integer("Model3D", model, "Units");
+    if ((units != 0 && units != -1) || !model_fields.matches(rows, model)) return false;
+    // An unset preview can carry either the empty or default material color.
+    static const auto default_model = pcb_import_prototype("Model3D");
+    const auto color = std::ranges::find(default_model.values, "AutoColor", &NamedValue::name)->value;
+    if (rows.get("Model3D", model, "AutoColor") != (origin_defaults ? color : Value{std::int64_t{0}})) return false;
+
+    constexpr std::array axes{"X", "Y", "Z"};
+    for (const auto& [kind, vector_type] : {std::pair{"Offset", "ModelOffset"}, {"Rotate", "ModelRotate"}}) {
+        const auto vector = *rows.child(model, kind);
+        if (std::ranges::any_of(axes, [&](auto axis) { return rows.number(vector_type, vector, axis) != 0.; })) return false;
+    }
+    const auto zoom = *rows.child(model, "Zoom");
+    const auto scale = rows.number("ModelZoom", zoom, "X");
+    return (scale == 0. || (!cleared && scale == 1.))
+        && (!cleared || units == 0)
+        && rows.number("ModelZoom", zoom, "Y") == scale && rows.number("ModelZoom", zoom, "Z") == scale;
 }
 } // namespace
 
@@ -73,13 +194,17 @@ DipCacheDirectory DipInput::begin_cache(const DipPreamble& head, const Diagnosti
 void DipInput::modernize_legacy_cache(const DipPreamble& head, const DipCacheDirectory& directory,
                                       std::span<const DipPlacement> placements, const Diagnostics& diagnostics) {
     if (version_ >= 39) return;
-    struct Selection { Node component, pattern; std::size_t position; };
+    struct Selection { Node component, pattern; std::size_t position; std::int64_t kind; };
     std::unordered_map<std::u16string, std::size_t> by_name;
     std::vector<Selection> selected;
     for (std::size_t i = 0; i != placements.size(); ++i) {
         const auto& placement = placements[i];
-        if (!placement.component || !placement.pattern || rows_.integer("PcbPattern", *placement.pattern, "Type") >= 14) continue;
-        const Selection current{*placement.component, *placement.pattern, i};
+        if (!placement.component || !placement.pattern) continue;
+        const pcb_placement_frame::PhysicalRows body(rows_, *placement.pattern);
+        const auto kind = pcb_placement_kind(rows_, rows_.integer("PcbPattern", *placement.pattern, "Type"),
+            body.pads, body.drawings, body.holes);
+        if (kind >= 14) continue;
+        const Selection current{*placement.component, *placement.pattern, i, kind};
         auto name = std::get<std::u16string>(rows_.get("PcbComponent", current.component, "Name"));
         if (name.empty()) {
             selected.push_back(current);
@@ -96,12 +221,14 @@ void DipInput::modernize_legacy_cache(const DipPreamble& head, const DipCacheDir
     (void)rows_.append("Subfolders", cache, "Subfolders");
     const auto slots = rows_.append("Slots", cache, "Slots");
     auto& assembly = rows_.assembler();
+    auto cached_drawing = assembly.copy_type("PcbPatternDrawing", "LibraryPatternDrawing");
+    cached_drawing.fields.emplace_back(rows_.field("PcbPatternDrawing", "UserField"), rows_.field("LibraryPatternDrawing", "TextShow"));
     const std::array types{
         assembly.copy_type("PcbPattern", "Pattern"),
         assembly.copy_type("PcbPads", "LibraryPads"),
         assembly.copy_type("PcbPad", "LibraryPad", {}, {"HideLayer", "BlindLayer", "CustomSpokes", "TeardropParams"}),
         assembly.copy_type("PcbPatternDrawings", "LibraryPatternDrawings"),
-        assembly.copy_type("PcbPatternDrawing", "LibraryPatternDrawing"),
+        std::move(cached_drawing),
         assembly.copy_type("PcbHoles", "LibraryHoles"),
         assembly.copy_type("Hole", "LibraryHole"),
         assembly.copy_type("PcbPatternDimensions", "LibraryDimensions"),
@@ -109,15 +236,17 @@ void DipInput::modernize_legacy_cache(const DipPreamble& head, const DipCacheDir
     };
     std::vector<std::pair<std::size_t, Node>> order;
     order.reserve(selected.size());
-    for (const auto [component, pattern, position] : selected) {
+    for (const auto [component, pattern, position, kind] : selected) {
         const auto slot = rows_.append("LibrarySlot", slots, "Slot", {{"LibPath", rows_.get("PcbComponent", component, "LibPath")},
             {"VariablePath", rows_.get("PcbComponent", component, "LibPath_Variable")}});
         order.emplace_back(position, slot);
         const auto definition = rows_.append("LibraryDefinition", slot, "Definition");
         const auto designator = std::get<std::u16string>(rows_.get("PcbComponent", component, "RefDes"));
-        auto name = std::get<std::u16string>(rows_.get("PcbComponent", component, "Name"));
-        if (name.empty()) name = std::get<std::u16string>(rows_.get("PcbPattern", pattern, "Name"));
-        const auto symbol = rows_.append("CachedPart", definition, "Part", {{"Name", std::move(name)},
+        auto footprint_name = std::get<std::u16string>(rows_.get("PcbPattern", pattern, "Name"));
+        auto symbol_name = std::get<std::u16string>(rows_.get("PcbComponent", component, "Name"));
+        if (symbol_name.empty()) symbol_name = footprint_name;
+        if (footprint_name.empty()) footprint_name = symbol_name;
+        const auto symbol = rows_.append("CachedPart", definition, "Part", {{"Name", std::move(symbol_name)},
             {"RefDes", library_refdes_prefix(designator)}, {"Value", rows_.get("PcbComponent", component, "Value")},
             {"Enabled", false}, {"PartType", std::int64_t{0}}, {"PartName", u""}, {"ShowNumbers", std::int64_t{0}},
             {"Type", std::int64_t{0}}, {"Number1", std::int64_t{0}}, {"Number2", std::int64_t{0}}, {"LockProperties", false},
@@ -127,7 +256,7 @@ void DipInput::modernize_legacy_cache(const DipPreamble& head, const DipCacheDir
             {"Verification", Tuple(7, Value{false})}});
         (void)rows_.append("LibraryPins", symbol, "Pins");
         (void)rows_.append("LibrarySymbolDrawings", symbol, "Shapes");
-        (void)rows_.append("ComponentUserFields", symbol, "UserFields");
+        const auto symbol_fields = rows_.append("ComponentUserFields", symbol, "UserFields");
         (void)rows_.append("PcbLocalGroups", symbol, "Groups");
         (void)rows_.append("ModelBody", symbol, "ModelBody");
         (void)rows_.append("Classifications", symbol, "Component_CategoryTypes");
@@ -135,14 +264,27 @@ void DipInput::modernize_legacy_cache(const DipPreamble& head, const DipCacheDir
             {"Pattern", u""}, {"Supplier", u""}, {"Currency", u""}});
 
         const auto footprint = assembly.copy_subtree(pattern, definition, "Pattern", types);
+        rows_.update("Pattern", footprint, {{"Type", kind}, {"Name", std::move(footprint_name)}});
         const pcb_placement_frame::PhysicalRows geometry(rows_, footprint);
         if (rows_.boolean("PcbComponent", component, "BottomSide"))
             pcb_placement_frame::transform_footprint(rows_, footprint, geometry, {}, true, true,
                 pcb_placement_frame::FootprintDomain::cached);
         if (!geometry.pads.empty()) rows_.resolve(slot, "PinDefinition", definition);
         (void)rows_.append("PcbLocalGroups", footprint, "Pattern_Groups");
-        (void)rows_.append("UserFields", footprint, "UserFields");
+        const auto footprint_fields = rows_.append("UserFields", footprint, "UserFields");
         (void)rows_.append("LibraryInternalConnections", footprint, "InternalConnections");
+        if (const auto fields = rows_.child(component, "UserFields")) {
+            // This revision stored the field values only on its placements.
+            // Rebuild both defaults from the selected placement before naming
+            // its blank fields or applying PCB marking preferences.
+            for (const auto field : rows_.children(*fields, "UserField")) {
+                auto name = std::get<std::u16string>(rows_.get("PcbUserField", field, "Name"));
+                auto value = std::get<std::u16string>(rows_.get("PcbUserField", field, "Value"));
+                const auto kind = rows_.integer("PcbUserField", field, "Type");
+                append_cached_user_field(rows_, symbol_fields, true, name, value, kind);
+                append_cached_user_field(rows_, footprint_fields, false, std::move(name), std::move(value), kind);
+            }
+        }
     }
     // The most recently used component is first in the active selection list.
     std::ranges::sort(order, std::greater{}, &std::pair<std::size_t, Node>::first);
@@ -165,7 +307,7 @@ void DipInput::bind_cache_links(const DipCacheDirectory& directory, std::span<co
     }
 }
 
-std::vector<DipCachedDefinition> DipInput::cache_definitions(const DipCacheDirectory& directory) {
+std::vector<DipCachedDefinition> DipInput::cache_definitions(const DipCacheDirectory& directory, const Diagnostics& diagnostics) {
     if (!directory.slots) return {};
     std::vector<DipCachedDefinition> definitions;
     std::vector<Node> slots;
@@ -173,12 +315,16 @@ std::vector<DipCachedDefinition> DipInput::cache_definitions(const DipCacheDirec
     for (auto remaining = directory.saved_slots; remaining; --remaining) {
         const auto slot = rows_.append("LibrarySlot", *directory.slots, "Slot", {{"LibPath", u""}});
         slots.push_back(slot);
+        const auto variants = input_.count("cache slot variants");
+        if (!variants) continue;
         const auto first = definitions.size();
-        for (auto variants = input_.count("cache slot variants"); variants; --variants)
-            definitions.push_back(cached_definition(slot));
-        if (first == definitions.size()) continue;
+        definitions.push_back(cached_definition(slot, false, diagnostics));
+        const bool has_primary_pads = std::ranges::any_of(definitions[first].pads,
+            [](const auto& pad) { return pad.has_value(); });
+        for (std::uint32_t i = 1; i < variants; ++i)
+            definitions.push_back(cached_definition(slot, has_primary_pads, diagnostics));
+        if (!has_primary_pads) continue;
         const auto& primary = definitions[first].pads;
-        if (std::ranges::none_of(primary, [](const auto& pad) { return pad.has_value(); })) continue;
         rows_.resolve(slot, "PinDefinition", definitions[first].definition);
         for (std::size_t i = first; i != definitions.size(); ++i) {
             const auto symbol = definitions[i].symbol;
@@ -197,7 +343,20 @@ std::vector<DipCachedDefinition> DipInput::cache_definitions(const DipCacheDirec
     return definitions;
 }
 
-DipCachedDefinition DipInput::cached_definition(Node slot) {
+void DipInput::normalize_secondary_footprints(const DipCacheDirectory& directory) {
+    if (!directory.slots) return;
+    std::vector<Node> empty_patterns;
+    for (const auto slot : rows_.children(*directory.slots, "Slot")) {
+        const auto variants = rows_.children(slot, "Definition");
+        for (std::size_t index = 1; index < variants.size(); ++index) {
+            const auto pattern = rows_.child(variants[index], "Pattern");
+            if (pattern && empty_secondary_footprint(rows_, *pattern)) empty_patterns.push_back(*pattern);
+        }
+    }
+    rows_.assembler().erase_closed_subtrees(empty_patterns);
+}
+
+DipCachedDefinition DipInput::cached_definition(Node slot, bool shares_primary_pads, const Diagnostics& diagnostics) {
     const auto definition = rows_.append("LibraryDefinition", slot, "Definition");
     const auto symbol = rows_.append("CachedPart", definition, "Part",
         {{"Enabled", input_.boolean()}, {"PartType", integer()}, {"PartName", text()}, {"ShowNumbers", integer()},
@@ -225,12 +384,21 @@ DipCachedDefinition DipInput::cached_definition(Node slot) {
         (void)rows_.append("Point", points, "pt", {{"X", input_.number()}, {"Y", input_.number()}});
     auto pads = cached_pads(pattern);
     const auto internal = rows_.append("LibraryInternalConnections", pattern, "InternalConnections");
-    for (const auto& [first, second] : connections) {
-        const auto a = saved_pad(pads, first), b = saved_pad(pads, second);
-        if (!a || !b) throw wire::ReadError(input_.position(), "unresolved cached internal connection pad");
-        const auto pair = rows_.append("PcbInternalConnectionDefinition", internal, "IntCon");
-        rows_.resolve(pair, "Pad1", *a);
-        rows_.resolve(pair, "Pad2", *b);
+    if (shares_primary_pads && pads.empty() && !connections.empty()) {
+        // A legacy XML import can leave pairs on a secondary unit whose local pad
+        // table was cleared. Its symbol pins still use the primary pad domain.
+        if (diagnostics.report) diagnostics.report->notices.push_back({"pcb-dip-detached-secondary-connections", "dip",
+            "Ignored cached internal connections on a secondary footprint with no saved pad table.",
+            {rows_.assembler().path(symbol)}, "The primary footprint and cached pin assignments are retained.",
+            Severity::info, Operation::import_, diagnostics.file, diagnostics.label});
+    } else {
+        for (const auto& [first, second] : connections) {
+            const auto a = saved_pad(pads, first), b = saved_pad(pads, second);
+            if (!a || !b) throw wire::ReadError(input_.position(), "unresolved cached internal connection pad");
+            const auto pair = rows_.append("PcbInternalConnectionDefinition", internal, "IntCon");
+            rows_.resolve(pair, "Pad1", *a);
+            rows_.resolve(pair, "Pad2", *b);
+        }
     }
     const geometry::Point size{rows_.number("Pattern", pattern, "Width"), rows_.number("Pattern", pattern, "Height")};
     auto drawings = footprint_drawings(pattern, size, false, true);

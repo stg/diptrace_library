@@ -40,6 +40,10 @@ Conflicting or unresolved imported occurrences remain investigable constraints;
 do not guess a replacement. An edit that contradicts an existing wire attachment
 fails before mutation. Coordinated connectivity editing remains a separate layer.
 
+The assigned schematic NetClass owns the width and clearance rules. Net.Width
+and Net.Clearance expose read-only views. DCH and ASC write the copies required
+by their file layouts from those views.
+
 Named changes update affected properties, transitive property copies and bound
 text through private dependency indexes. Validate the final proposed state before
 changing values: reject incompatible types, ambiguous keys, dependency cycles and

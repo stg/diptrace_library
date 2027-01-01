@@ -1,11 +1,13 @@
 #include <diptrace/pcb.hpp>
 
 #include <diptrace/formats.hpp>
+#include <diptrace/geometry.hpp>
 #include <diptrace/unicode.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <iostream>
+#include <numbers>
 
 namespace {
 using namespace diptrace;
@@ -21,7 +23,7 @@ constexpr std::u16string_view foundation = uR"asc(
   (Enabled "Y")
   (Points (pt 0 -9 "N") (pt 31 -5 "Y"))
   (Layers
-    (Name 003 (Number 17) (Color 120) (HoleRing 0.14) (HoleSize 1.5))
+    (Name 003 (Number 17) (Color 120) (HoleRing 0.14) (HoleSize 1.5) (Enabled "Y") (Locked "Y"))
     (Name "Quoted!Layer" (Number 19) (Type 1) (NetNumber 17))
     (Name (Number 18)))
   (NonSignals (NonSignal "Notes" 81 0 2))
@@ -103,6 +105,32 @@ void board_resources() {
     const auto output = pcb::write_asc(design, {.diagnostics = Diagnostics{&report}});
     require(output.find(u"(Name 003") != std::u16string::npos && output.find(u"(CTC_Cells 2") != std::u16string::npos,
         "output regenerates the ASC layer spelling and the symmetric matrix");
+    const auto first_layer = std::u16string_view(output).substr(output.find(u"(Name 003"));
+    const auto saved_layer = first_layer.substr(0, first_layer.find(u"\n    )"));
+    require(saved_layer.find(u"(Enabled \"Y\")") < saved_layer.find(u"(Number ")
+        && saved_layer.find(u"(NetNumber ") < saved_layer.find(u"(HoleSize ")
+        && saved_layer.find(u"(HoleRing ") < saved_layer.find(u"(Locked \"Y\")")
+        && saved_layer.find(u"(Locked \"Y\")") != saved_layer.npos,
+        "PCB ASC writes copper-layer fields in editor order");
+    const auto default_class = std::u16string_view(output).substr(output.find(u"(NetClass \"Default\""));
+    const auto saved_rule = default_class.substr(0, default_class.find(u"\n    )"));
+    require(saved_rule.find(u"(Width 0.4)") < saved_rule.find(u"(MinWidth 3)")
+        && saved_rule.find(u"(MinWidth 3)") < saved_rule.find(u"(MaxWidth 0.23)")
+        && saved_rule.find(u"(MaxWidth 0.23)") < saved_rule.find(u"(ClearDetails")
+        && saved_rule.find(u"(ClearDetails") < saved_rule.find(u"(ViaStyle")
+        && saved_rule.find(u"(ViaStyle") < saved_rule.find(u"(RouteParity \"Y\")")
+        && saved_rule.find(u"(RouteParity \"Y\")") < saved_rule.find(u"(ParityValue 9)")
+        && saved_rule.find(u"(ParityValue 9)") < saved_rule.find(u"(RouteLayers")
+        && saved_rule.find(u"(RouteLayers") != saved_rule.npos,
+        "PCB ASC writes class and layer fields in editor order while retaining the historical width spellings");
+    std::size_t next_section = 0;
+    for (const auto tag : {u"\n  (Points", u"\n  (Layers", u"\n  (NonSignals", u"\n  (LayerPanel_NonSignal",
+            u"\n  (Hierarchy_Sheets", u"\n  (ViaStyles", u"\n  (NetClasses", u"\n  (ClassToClass", u"\n  (CTC_Cells",
+            u"\n  (LayerStack", u"\n  (Components", u"\n  (Connections", u"\n  (Nets", u"\n  (Groups", u"\n  (CopperPours"}) {
+        const auto position = output.find(tag, next_section);
+        require(position != output.npos, "PCB ASC writes board sections in editor order");
+        next_section = position + 1;
+    }
     const auto connections = output.find(u"\n  (Connections\n  )"), net_section = output.find(u"\n  (Nets\n");
     require(net_section != std::u16string::npos && connections < net_section,
         "PCB Layout needs the Connections section before Nets, even without ratlines");
@@ -162,7 +190,7 @@ void document_settings() {
         && sizes.child("LaySize").number("MaxNonPlatedHole") == .7
         && clearances.child("ClearanceDetails").number("DrillToBoard") == 27.,
         "design-rule aliases, uniform rows and detail columns use current meanings");
-    require(routing.number("TraceWidth") == .71 && routing.number("TraceClearance") == .34
+    require(routing.number("TraceWidth") == .4 && routing.number("TraceClearance") == .34
         && board.child("AssemblyVariants").child("AssemblyVariant", 1).text("Name") == u"Production"
         && marking.text("Value") == u"ordercode", "routing copies and the old name key resolve to current fields");
     require(report.notices.size() == 1 && report.notices.front().severity == Severity::info,
@@ -175,6 +203,18 @@ void document_settings() {
     outline.set("ShieldGroup", std::int64_t{23});
     report.notices.clear();
     const auto saved = pcb::write_asc(design, {.diagnostics = Diagnostics{&report}});
+    const auto settings_start = saved.find(u"\n  (Settings\n");
+    require(settings_start != saved.npos, "PCB ASC writes the Settings record");
+    const auto settings_text = std::u16string_view(saved).substr(settings_start);
+    const auto settings_fields = settings_text.substr(0, settings_text.find(u"\n  )"));
+    std::size_t next = 0;
+    for (const auto tag : {u"(GridSize ", u"(GridSnap ", u"(DisplayTitles ", u"(ContrastEdit ", u"(UnitsMM ",
+            u"(Router ", u"(TraceWidth ", u"(DRC_Name ", u"(DRC_LayClearances", u"(DRC_LaySizes",
+            u"(Connectivity_Pours ", u"(DRC_OnlineMode ", u"(ShowFiducials "}) {
+        const auto position = settings_fields.find(tag, next);
+        require(position != settings_fields.npos, "PCB ASC writes settings in editor order across record owners");
+        next = position + 1;
+    }
     const auto reopened = pcb::read_asc(saved);
     const auto restored = reopened.root().child("Board");
     require(restored.child("Settings").child("Routing").number("TraceWidth") == .8
@@ -188,6 +228,26 @@ void document_settings() {
             return notice.rule == "board-shieldgroup" && notice.severity == Severity::warning;
         }), "ASC reports the independent outline shield selection without editing its source");
     require(pcb::write_asc(reopened) == saved, "panel, display and rule output is stable");
+}
+
+void differential_class_routing_fallback() {
+    auto input = change(u"(NetClass \"Sense\" (AllLayers \"Y\") (LayProperties (LayProperty (Width 0.9))))",
+        u"(NetClass \"Sense\" (Type 1) (AllLayers \"Y\") (LayProperties (LayProperty "
+        u"(Width -0.9999) (Clearance 0) (DifClearance 0.25))))");
+    input.replace(input.find(u"(Width 0.4)"), std::u16string_view(u"(Width 0.4)").size(), u"(Width 0.62)");
+    input.insert(input.find(u"(Xmin -999)"), u"(Settings (TraceWidth 0.4) (TraceClearance 0.34))\n  ");
+    const auto verify = [](const Document& design) {
+        const auto board = design.root().child("Board");
+        const auto pair = board.child("NetClasses").child("NetClass", 1);
+        const auto rule = pair.child("LayProperties").child("LayProperty");
+        require(board.child("Settings").child("Routing").number("TraceWidth") == .62
+            && rule.number("Width") == .4 && rule.number("Clearance") == .34 && rule.number("DifClearance") == .25,
+            "nonpositive differential rules use the stored routing fallback and positive rules survive");
+        require(board.child("Nets").child("Net").target("Class") == pair, "class normalization retains net assignments");
+    };
+    const auto design = pcb::read_asc(input);
+    verify(design);
+    verify(pcb::read_asc(pcb::write_asc(design)));
 }
 
 void conventions_and_errors() {
@@ -239,15 +299,16 @@ void placed_components() {
       (Pads
         (Pad 0 "" "" 0 0 (Number -1))
         (Pad 1 "1" "input" -1 0 (Number 1) (PadWidth 0.8) (PadHeight 0.6) (NetNumber 17)
-          (HideLayer (pt 1)) (CustomSpokes (CustomSpoke (Layer 2) (Type 1) (Spoke 4) (Width 0.2)))
+          (PadPoints) (HideLayer (pt 1)) (CustomSpokes (CustomSpoke (Layer 2) (Type 1) (Spoke 4) (Width 0.2)))
           (Teardrop_Trace 1) (PadTerminals (PadTerminal (Type 1) (X 0.3) (ShapePoints (pt 0.1 0.2)))))
-        (Pad 2 "2" "output" 1 0 (Number 97) (PadWidth 0.8) (PadHeight 0.6) (NetNumber 7))
+        (Pad 2 "2" "output" 1 0 (Number 97) (PadWidth 0.8) (PadHeight 0.6) (NetNumber 7)
+          (PadShape 3) (PadPoints (pt -0.3 -0.2) (pt 0.3 0.1) (pt 0.1 0.2)))
         (Pad 3 "" "" 0 0 (Number -1)))
       (Holes (Hole "N" "N" 0 0 0 0 -1) (Hole "Y" "N" 0 0 1.1 0.8 -1) (Hole "N" "N" 0 0 0 0 -1))
       (Shapes
-        (Shape 2 "N" 1 0 0 0 0 0 0 "" "" "Y" 2 1 0.1 0 0.1 0)
+        (Shape 2 "N" 1 0 0 0 0 0 0 "" "" "Y" 2 1 0.1 0 0.8123 0)
         (TextHorz 0) (TextVert 0) (TextAlign 0) (LineSpacing 1.2) (AllLayers "N") (Group -1)
-        (Points (pt -1 0) (pt 1 0)) (TextLines))
+        (Width 0.9124) (Points (pt -1 0) (pt 1 0)) (TextLines))
       (Dimensions
         (Dimension (Enabled "Y") (Locked "N") (Type 2)
           (Connected1 3) (Object1 1) (SubObject1 0) (Point1 0)
@@ -307,6 +368,8 @@ void placed_components() {
     const auto board = design.root().child("Board"), nets = board.child("Nets");
     const auto components = board.child("Components"), part = components.child("Component"), pattern = part.child("Pattern");
     const auto input = pattern.child("Pads").child("Pad"), output = pattern.child("Pads").child("Pad", 1);
+    require(pattern.child("Shapes").child("Shape").number("Width") == .8123,
+        "placed ASC drawing width comes from the header when a different named width is present");
     require(components.child_count() == 1 && part.text("RefDes") == u"003" && part.target("Group") == board.child("Groups").child("Group")
         && part.child("HierarchyPath").child("Item").integer("Id") == 90
         && part.child("AssemblyExclude").child("Item").target("Variant") == board.child("AssemblyVariants").child("AssemblyVariant"),
@@ -315,6 +378,9 @@ void placed_components() {
         && output.target("DirectNet") == nets.child("Net", 1) && !input.target("DirectNet")
         && input.child("CustomSpokes").child("CustomSpoke").target("Layer") == board.child("Layers").child("Layer", 2),
         "sparse pad keys bind member and direct net relations");
+    require(input.child_count("PadPoints_New") == 0 && output.child("PadPoints_New").child_count("pt") == 3
+        && output.child("PadPoints_New").child("pt", 1).number("Y") == .1,
+        "empty placed pad outlines are absent and populated outlines retain their vertices");
     require(input.child("PadTerminal").child("ShapePoints").child("pt").number("Y") == .2
         && pattern.child("Shapes").child("Shape").child("Points_New").child_count() == 2
         && pattern.child("Holes").child_count() == 1 && pattern.child("Model3D").child("Offset").number("Z") == .4,
@@ -323,6 +389,16 @@ void placed_components() {
     require(dimension.target("Attachment1") == input.child("PadTerminal")
         && dimension.target("Attachment2") == pattern.child("Holes").child("Hole")
         && dimension.number("YD") == 2., "local dimension resolves one-based physical selectors");
+    require(dimension.has("FontMono") && !dimension.boolean("FontMono"),
+        "placed ASC dimensions without FontMono read as proportional");
+    auto explicit_font = source;
+    const auto placement_dimension = explicit_font.find(u"(Dimension (Enabled \"Y\") (Locked \"N\") (Type 2)");
+    require(placement_dimension != std::u16string::npos, "fixture contains a placed dimension");
+    explicit_font.insert(placement_dimension + std::u16string_view(u"(Dimension ").size(), u"(FontMono \"Y\") ");
+    const auto with_font_design = pcb::read_asc(explicit_font);
+    const auto with_font = with_font_design.root().child("Board").child("Components").child("Component")
+        .child("Pattern").child("Dimensions").child("Dimension");
+    require(with_font.boolean("FontMono"), "an explicit placed dimension font choice is retained");
     const auto net = nets.child("Net"), trace_list = net.child("Traces"), first_trace = trace_list.child("Trace");
     auto branch = trace_list.child("Trace", 1);
     const auto first_point = first_trace.child("Points").child("Point");
@@ -344,6 +420,13 @@ void placed_components() {
     reordered.move_to(pattern.child("Pads"), "Pad", 0);
     auto renamed = part; renamed.set("RefDes", u"F10");
     const auto saved = pcb::write_asc(design);
+    require(saved.find(u"(Width 0.8123)") == std::u16string::npos && saved.find(u"0.9124") == std::u16string::npos,
+        "placed ASC drawing output uses one width in the header");
+    const auto drawing_start = saved.find(u"(Shape 2");
+    const auto text_lines = saved.find(u"(TextLines", drawing_start);
+    const auto points = saved.find(u"(Points", drawing_start);
+    require(drawing_start < text_lines && text_lines < points && points < saved.find(u"(Shape ", drawing_start + 1),
+        "placed ASC writes the text declaration before the drawing coordinates");
     const auto reopened = pcb::read_asc(saved);
     const auto loaded = reopened.root().child("Board");
     const auto placement = loaded.child("Components").child("Component");
@@ -358,6 +441,8 @@ void placed_components() {
         && restored_dimension.integer("Object1") == 2
         && restored_dimension.target("Attachment2") == placement.child("Pattern").child("Holes").child("Hole"),
         "placed dimension follows the terminal identity when pad order changes");
+    require(restored_dimension.has("FontMono") && !restored_dimension.boolean("FontMono"),
+        "placed dimension spacing remains proportional across ASC saves");
     const auto saved_traces = loaded.child("Nets").child("Net").child("Traces");
     const auto saved_branch = saved_traces.child("Trace"), saved_first = saved_traces.child("Trace", 1);
     require(saved_branch.target("Target2") == saved_first.child("Points").child("Point", 1)
@@ -498,6 +583,39 @@ void differential_pairs() {
     const auto target = route_pair.child("PosSeparateTraces").child("PosTrace").child("Points").child("Point");
     require(route_board.child("Nets").child("Net").child("Traces").child("Trace").target("Target2") == target,
         "a separate trace endpoint selects its side's position even when the saved old number differs");
+
+    auto incomplete = source;
+    const auto separate_at = incomplete.find(u"(Line_Pos");
+    constexpr std::u16string_view free_end = u"(ConnectMode1 -1) (Connect1 -1) (ConnectL1 -1) (ConnectP1 -1)";
+    incomplete.replace(incomplete.find(free_end, separate_at), free_end.size(),
+        u"(ConnectMode1 5) (Connect1 0) (ConnectL1 -1) (ConnectP1 -1)");
+    try {
+        (void)pcb::read_asc(incomplete);
+        throw std::runtime_error("an incomplete separate endpoint with a noncoincident peer was accepted");
+    } catch (const asc::Error&) {}
+    constexpr std::u16string_view own_point = u"(Point 5 2", peer_point = u"(Point 4 1";
+    incomplete.replace(incomplete.find(peer_point, separate_at), peer_point.size(), own_point);
+    incomplete.replace(incomplete.find(own_point, separate_at), own_point.size(), peer_point);
+    ConversionReport recovered_report;
+    const auto recovered = pcb::read_asc(incomplete, {.diagnostics = Diagnostics{&recovered_report}});
+    const auto check_anchor = [](const Document& design) {
+        const auto board = design.root().child("Board");
+        const auto trace = board.child("DifferentialPairs").child("DifferentialPair")
+            .child("PosSeparateTraces").child("PosTrace");
+        const auto point = trace.child("Points").child("Point");
+        require(trace.target("Target1") == point && trace.target("NetTrace")->target("Target2") == point,
+            "an incomplete segment endpoint uses the same vertex as its coincident ordinary peer");
+    };
+    check_anchor(recovered);
+    require(std::ranges::any_of(recovered_report.notices, [](const auto& notice) {
+        return notice.rule == "incomplete-differential-endpoint" && notice.severity == Severity::warning;
+    }), "a recovered separate endpoint reports the unavailable segment point");
+    const auto normalized = pcb::write_asc(recovered);
+    ConversionReport normalized_report;
+    check_anchor(pcb::read_asc(normalized, {.diagnostics = Diagnostics{&normalized_report}}));
+    require(std::ranges::none_of(normalized_report.notices, [](const auto& notice) {
+        return notice.rule == "incomplete-differential-endpoint";
+    }), "the normalized ASC saves an explicit endpoint");
 }
 
 void board_drawings() {
@@ -541,6 +659,14 @@ void board_drawings() {
     layer.move_to(layers, "Layer", 0);
     net.move_to(nets, "Net", 1);
     const auto output = pcb::write_asc(design, {.legacy_picture_files = {u"", u"art/logo.svg"}});
+    auto key = output.find(u"\n    (Shape\n");
+    const auto shape_end = output.find(u"\n    )", key);
+    require(shape_end != output.npos, "board drawing has a written shape block");
+    for (const auto field : {u"BitmapIndex ", u"Group ", u"Name ", u"Picture_File ", u"TextLines",
+                             u"Vector_Width ", u"Points", u"NetNumber ", u"OldNumber "}) {
+        key = output.find(std::u16string(u"\n      (") + field, key+1);
+        require(key < shape_end, "board ASC drawing fields follow the canonical declaration order");
+    }
     const auto reopened = pcb::read_asc(output);
     const auto saved = reopened.root().child("Board"), shapes = saved.child("Shapes");
     const auto saved_text = shapes.child("Shape"), saved_picture = shapes.child("Shape", 1);
@@ -564,7 +690,7 @@ void copper_pours() {
         (CopperPour (OldNumber 60) (Enabled "Y") (Layer 1) (Group 8) (NetNumber 17) (Poured "Y") (MinimumArea 2.5)
           (Points (pt 0 0) (pt 1 0)) (Lines (pt 0 0 1 0 18) (pt 0 1 1 1 -1))
           (SpokeLine (pt 0 0 0 1 0.25 3))
-          (Polygons (Poly 18 (pt 0 0) (pt 0 1) (pt 1 0))) (Regions_Counted "Y"))
+          (Polygons (Poly 18 (pt 0 0) (pt 0 1) (pt 1 0))) (Type 0) (Priority 1) (Regions_Counted "Y"))
         (CopperPour (OldNumber 2) (Enabled "Y") (Layer 0) (Poured "Y") (MinimumArea 0)
           (Points) (Lines (pt 0 0 0 1 9)) (Regions_Counted "N"))
         (CopperPour (OldNumber 3) (Enabled "Y") (Layer 0) (Poured "Y") (MinimumArea 0)
@@ -601,6 +727,17 @@ void copper_pours() {
     require(pours_position != std::u16string::npos && output.find(u"(Nets") < shapes_position
         && shapes_position < groups_position && groups_position < pours_position,
         "PCB Layout reads copper pours after nets, board shapes and groups, including an empty Shapes block");
+    const auto first_pour = output.find(u"(CopperPour\n", pours_position);
+    require(first_pour != output.npos, "PCB ASC writes the first copper pour record");
+    const auto next_pour = output.find(u"(CopperPour\n", first_pour + 1);
+    const auto record = std::u16string_view(output).substr(first_pour, next_pour - first_pour);
+    std::size_t position = 0;
+    for (const auto name : {u"(MinimumArea ", u"(Group ", u"(Layer ", u"(NetNumber ", u"(Points",
+            u"(Lines", u"(Polygons", u"(Type ", u"(SpokeLine", u"(OldNumber ", u"(Regions_Counted ", u"(Priority "}) {
+        position = record.find(name, position);
+        require(position != record.npos, "PCB ASC writes the boundary, fill and settings in editor order");
+        ++position;
+    }
     const auto tables_position = output.find(u"\n  (Tables\n  )");
     const auto dimensions_position = output.find(u"\n  (Dimensions\n  )");
     const auto settings_position = output.find(u"\n  (Settings\n");
@@ -732,7 +869,18 @@ void board_dimensions() {
     notes.move_to(layers, "NonSignal", 0);
     hole.move_to(holes, "Hole", 0);
     net.move_to(nets, "Net", 1);
+    auto edited_dimension = first;
+    edited_dimension.set("PanelExclude", true);
     const auto output = pcb::write_asc(design);
+    const auto first_dimension = std::u16string_view(output).substr(output.find(u"\n    (Dimension\n"));
+    const auto fields = first_dimension.substr(0, first_dimension.find(u"\n    )"));
+    std::size_t next = 0;
+    for (const auto tag : {u"(Enabled ", u"(Locked ", u"(Type ", u"(Connected1 ", u"(Object1 ", u"(Point1 ",
+            u"(Connected2 ", u"(Object2 ", u"(Point2 ", u"(Layer ", u"(X1 ", u"(Group ", u"(PanelExclude ", u"(NonSignal "}) {
+        const auto position = fields.find(tag, next);
+        require(position != fields.npos, "PCB ASC writes dimension references and display fields in editor order");
+        next = position + 1;
+    }
     const auto reopened = pcb::read_asc(output);
     const auto saved_board = reopened.root().child("Board"), saved = saved_board.child("Dimensions");
     const auto saved_hole = saved_board.child("Components").child("Component").child("Pattern").child("Holes").child("Hole");
@@ -961,7 +1109,8 @@ void cache_definitions() {
         (cl_Part "Dual gate" "U"
           PartFields (cl_PartType 0)
           (cl_Groups (cl_Group "Y" 0 20 30))
-          (cl_Pins (cl_Pin 0 4 6 PinFields (cl_Name "A") (cl_Number 1) (cl_Group 0)))
+          (cl_Pins (cl_Pin 0 4 6 PinFields (cl_Enabled "Y") (cl_Locked "N") (cl_Name "A") (cl_Number 1) (cl_Group 0))
+                   (cl_Pin 1 11 13 PinFields (cl_Enabled "N") (cl_Locked "Y") (cl_Name "Spare input") (cl_Number 901)))
           (cl_Shapes
             (cl_Shape 0 (cl_Type 10) (cl_Name "Legacy") (cl_Orientation 1.5) (cl_Width 0.4)
               (cl_Group 0) (cl_Points (cl_pt 1 2) (cl_pt 3 4)) (cl_TextLines (cl_TextLine "Label"))
@@ -973,20 +1122,28 @@ void cache_definitions() {
           (Suppliers (PartNumber "PART-1")))
         (cl_Part "Second gate" "U"
           PartFields (cl_PartType 0)
-          (cl_Pins (cl_Pin 0 8 9 PinFields (cl_Name "B") (cl_Number 2))
-                   (cl_Pin 1 8 6 PinFields (cl_Name "C") (cl_Number 15) (cl_Group 5))))
+          (cl_Pins (cl_Pin 0 8 9 PinFields (cl_Enabled "Y") (cl_Locked "N") (cl_Name "B") (cl_Number 2))
+                   (cl_Pin 1 8 6 PinFields (cl_Enabled "Y") (cl_Locked "N") (cl_Name "C") (cl_Number 15) (cl_Group 5))))
         (cl_Part "Supply pins" "U"
           PartFields (cl_PartType 1)
-          (cl_Pins (cl_Pin 0 0 5 PinFields (cl_Name "Supply") (cl_Number 2))))
+          (cl_Pins (cl_Pin 0 0 5 PinFields (cl_Enabled "Y") (cl_Locked "N") (cl_Name "Supply") (cl_Number 2))))
         (cl_Pattern "Body"
           (cl_Datasheet "datasheet.pdf")
           (cl_Width 44) (cl_Height 30) (cl_CategoryName "") (cl_CategoryIndex -1)
           (cl_Pattern_Groups (cl_Pattern_Group "Y" 0 10 21))
           (cl_Pads (cl_Pad 0 "" "" 0 0 (cl_Number -1))
-                   (cl_Pad 1 "01" "A" 10 20 (cl_Number 1) (cl_Group 0))
-                   (cl_Pad 2 "02" "B" 20 30 (cl_Number 2) (cl_CustomSwell 0.5) (cl_CustomSwell_New 0.5))
+                   (cl_Pad 1 "01" "A" 10 20 (cl_Number 1) (cl_Group 0) (cl_Point))
+                   (cl_Pad 2 "02" "B" 20 30 (cl_Number 2) (cl_CustomSwell 0.5) (cl_CustomSwell_New 0.5)
+                     (cl_PadMask_TopSegments (cl_pt 1 2 3 4))
+                     (cl_Point (cl_pt 1 2) (cl_pt 3 4) (cl_pt 5 2)))
                    (cl_Pad 3 "" "" 0 0 (cl_Number -1)))
-          (cl_Shapes)
+          (cl_Shapes
+            (cl_Shape 0 "N" 0 0 0 0 0 0 0 "" "" "N" 0 0 0 0 0 0)
+            (cl_Shape 7 "N" 0 0 0 0 0 0 0 "Footprint label" "" "Y" 2 1 -2 0 0.3 1)
+            (cl_TextHorz 0) (cl_TextVert 0) (cl_TextAlign -1) (cl_LineSpacing 1.2) (cl_AllLayers "N")
+            (cl_Group 0) (cl_Point (cl_pt 2 4))
+            (cl_TextLines (cl_TextLine "Footprint label"))
+            (cl_Shape 0 "N" 0 0 0 0 0 0 0 "" "" "N" 0 0 0 0 0 0))
           (cl_Holes (cl_Hole "N" "N" 0 0 0 0 -1)
                     (cl_Hole "Y" "N" 11 12 3 2 0)
                     (cl_Hole "N" "N" 0 0 0 0 -1))
@@ -996,7 +1153,16 @@ void cache_definitions() {
               (cl_Connected2 0) (cl_Object2 0) (cl_SubObject2 1) (cl_Point2 0)
               (cl_X1 11) (cl_Y1 12) (cl_X2 10) (cl_Y2 20) (cl_XD 2) (cl_YD 2) (cl_ArrowSize 1)
               (cl_Units 0) (cl_VectorFont "Y") (cl_FontName "") (cl_FontSize 2) (cl_FontScale 1) (cl_FontWidth -2)
-              (cl_ShowUnits "Y") (cl_Angle 0) (cl_ExternalRadius 0) (cl_PointerMode 0) (cl_PointerText "") (cl_Group 0)))
+              (cl_ShowUnits "Y") (cl_Angle 0) (cl_ExternalRadius 0) (cl_PointerMode 0) (cl_PointerText "") (cl_Group 0))
+            (cl_Dimension (cl_Enabled "N") (cl_Locked "Y") (cl_Type 0) (cl_Layer 0)
+              (cl_Connected1 0) (cl_SubObject1 1) (cl_Point1 0)
+              (cl_Connected2 0) (cl_SubObject2 2) (cl_Point2 0)
+              (cl_X1 10) (cl_Y1 20) (cl_X2 20) (cl_Y2 30) (cl_XD 11) (cl_YD 34)
+              (cl_ArrowSize 1) (cl_Units 0) (cl_VectorFont "Y") (cl_FontName "")
+              (cl_FontSize 2) (cl_FontScale 1) (cl_FontWidth -2) (cl_ShowUnits "Y") (cl_Angle 0) (cl_ExternalRadius 0)
+              (cl_PointerMode 1) (cl_PointerText "Dormant measure") (cl_Group 0)))
+          (cl_Model3D (cl_Model3DFile "body.step") (cl_Model3DFile_Variable "models/body.step")
+            (cl_pt 0 0 45 0.75 0.15 0.25 1 1 1 "N" "N" 0))
           (cl_InternalConnections (cl_IntCon 1 2)))))
       (Design_Cache_Specific (cl_pt "" "")))
     (Components))asc");
@@ -1008,7 +1174,7 @@ void cache_definitions() {
                 (cl_SubfolderIndex -1) (cl_CategoryName "") (cl_CategoryIndex -1)
                 (cl_Verification "N" "N" "N" "N" "N" "N" "N"))asc"},
             {u"PinFields", uR"asc(
-                (cl_Enabled "Y") (cl_Locked "N") (cl_ModelSig "") (cl_Type 0) (cl_Orientation 0) (cl_Length 2)
+                (cl_ModelSig "") (cl_Type 0) (cl_Orientation 0) (cl_Length 2)
                 (cl_StringNumber "") (cl_ShowName "Y") (cl_PinNumXShift 0) (cl_PinNumYShift 0)
                 (cl_PinNamexShift 0) (cl_PinNameYShift 0) (cl_ElectricType 0)
                 (cl_NameFontSize 4) (cl_NameFontWidth -2) (cl_NameFontScale 1) (cl_PinNameRotate 0) (cl_PinNumRotate 0))asc"}}) {
@@ -1021,6 +1187,15 @@ void cache_definitions() {
     const auto part = first.child("Part"), pins = second.child("Part").child("Pins"), pattern = first.child("Pattern");
     const auto pads = pattern.child("Pads"), pad = pads.child("Pad"), other = pads.child("Pad", 1);
     const auto pin = part.child("Pins").child("Pin"), drawing = part.child("Shapes").child("Shape");
+    require(pad.child_count("PadPoints_New") == 0 && other.child("PadPoints_New").child_count("pt") == 3
+        && other.child("PadPoints_New").child("pt", 1).number("X") == 3.,
+        "empty cached pad contours normalize while saved vertices remain ordered");
+    require(pin.has("NameFontMono") && !pin.boolean("NameFontMono"),
+        "ASC imports proportional cached pin naming");
+    auto dimension_font = pattern.child("Dimensions").child("Dimension");
+    require(dimension_font.has("FontMono") && !dimension_font.boolean("FontMono"),
+        "ASC imports proportional cached dimension text");
+    dimension_font.set("FontMono", true);
     const auto pair = pattern.child("InternalConnections").child("IntCon");
     require(slot.target("PinDefinition") == first && second.child_count("Pattern") == 0 && pads.child_count("Pad") == 2
         && pin.target("Pad") == pad && pins.child("Pin").target("Pad") == other
@@ -1044,18 +1219,89 @@ void cache_definitions() {
         "editing the shared physical pad list updates all cached symbol and connection selectors");
     auto missing_pin = pins.child("Pin", 1);
     missing_pin.set("Pad", UnresolvedReference{{{"Index", std::int64_t{2}}}});
+    auto mono_pin = pin;
+    mono_pin.set("NameFontMono", true);
 
     auto holes = pattern.child("Holes");
     (void)holes.add("Hole", {"LibraryHole", {{"Enabled", false}, {"Locked", false},
         {"X", 0.}, {"Y", 0.}, {"Diam", 0.}, {"HoleDiam", 0.}}, {}}, 0);
     ConversionReport report;
     const auto output = pcb::write_asc(design, {.diagnostics = Diagnostics{&report}});
+    const auto ordered = [&](std::u16string_view start, std::u16string_view end,
+                             std::initializer_list<std::u16string_view> names) {
+        const auto first = output.find(start), last = output.find(end, first);
+        if (first == output.npos || last == output.npos) return false;
+        auto position = first;
+        for (const auto name : names) {
+            position = output.find(name, position);
+            if (position >= last) return false;
+            position += name.size();
+        }
+        return true;
+    };
+    require(ordered(u"(cl_Pins", u"(cl_Shapes", {u"(cl_Orientation ", u"(cl_Number ", u"(cl_Length ",
+                u"(cl_NameFontScale ", u"(cl_Group ", u"(cl_PinNameRotate "})
+        && ordered(u"(cl_Shapes", u"(cl_UserFields", {u"(cl_Orientation ", u"(cl_Type ", u"(cl_Name ",
+                u"(cl_Width ", u"(cl_TextLines", u"(cl_Group ", u"(cl_Points"})
+        && ordered(u"(cl_Pattern \"Body\"", u"(cl_Pads", {u"(cl_Type ", u"(cl_Datasheet ",
+                u"(cl_PadTerminals", u"(cl_PadMask_TopSegments", u"(cl_PadMask_BotSegments",
+                u"(cl_OriginX ", u"(cl_PadPoints", u"(cl_InternalConnections"})
+        && ordered(u"(cl_Pad 0 ", u"(cl_Pad 1 ", {u"(cl_PadTerminals", u"(cl_PadMask_TopSegments",
+                u"(cl_PadMask_BotSegments", u"(cl_CustomSwell ", u"(cl_Group ", u"(cl_Point"})
+        && ordered(u"(cl_Model3D", u"(cl_Mounting", {u"(cl_Model3DFile ", u"(cl_Model3DFile_Variable ",
+                u"(cl_pt ", u"(cl_IPC_X ", u"(cl_ModelType ", u"(KeepPins"}),
+        "PCB ASC emits the cache fields and empty mask sections in editor order");
+    const auto footprint_shapes = output.find(u"(cl_Shapes", output.find(u"(cl_Pattern \"Body\""));
+    const auto empty_shape = output.find(u"(cl_Shape 0 ", footprint_shapes);
+    const auto active_shape = output.find(u"(cl_Shape 7 ", empty_shape);
+    require(footprint_shapes != output.npos && empty_shape != output.npos && active_shape != output.npos,
+        "cached footprint emits the reserved slot before the active drawing");
+    const auto reserved = std::u16string_view(output).substr(empty_shape, active_shape - empty_shape);
+    require(reserved.find(u"(cl_LineSpacing 1.2)") != reserved.npos
+        && reserved.find(u"(cl_TextLine \"\")") != reserved.npos
+        && reserved.find(u"(cl_Group -1)") != reserved.npos
+        && ordered(u"(cl_Shape 7 ", u"(cl_Shape 0 ", {u"(cl_LineSpacing ", u"(cl_TextLines", u"(cl_AllLayers ",
+                u"(cl_Group ", u"(cl_Point"}),
+        "cached footprint reserves neutral text and emits active drawing fields in editor order");
     const auto saved = pcb::read_asc(output);
     const auto recovered = saved.root().child("Board").child("CacheLib").child("Slots").child("Slot");
     const auto saved_primary = recovered.child("Definition"), saved_second = recovered.child("Definition", 1);
+    const auto saved_pin = saved_primary.child("Part").child("Pins").child("Pin");
+    const auto saved_spare = saved_primary.child("Part").child("Pins").child("Pin", 1);
+    require(!saved_spare.boolean("Enabled") && saved_spare.boolean("Locked") && saved_spare.integer("Number") == 901
+        && saved_spare.text("Name") == u"Spare input" && saved_spare.number("X") == 11. && !saved_spare.target("Pad"),
+        "PCB ASC retains a disabled cached pin's editable fields and literal pad number");
+    require(saved_pin.has("NameFontMono") && !saved_pin.boolean("NameFontMono") && mono_pin.boolean("NameFontMono")
+        && std::ranges::any_of(report.notices, [](const auto& notice) {
+            return notice.rule == "cached-pin-options" && notice.severity == Severity::warning;
+        }), "ASC keeps the source monospacing choice and reports its omission");
+    const auto primary_supplier = saved_primary.child("Part").child("Suppliers");
+    const auto second_supplier = saved_second.child("Part").child("Suppliers");
+    require(primary_supplier.text("PartNumber") == u"PART-1"
+        && primary_supplier.has("Currency") && primary_supplier.text("Currency").empty()
+        && second_supplier.field_names().size() == 5 && second_supplier.text("PartNumber").empty()
+        && !part.child("Suppliers").has("Currency") && !second.child("Part").child_count("Suppliers")
+        && std::ranges::any_of(report.notices, [](const auto& notice) {
+            return notice.rule == "pcb-asc-cache-supplier-defaults" && notice.severity == Severity::info;
+        }), "ASC adds the five cached supplier slots without replacing supplied data or editing the source");
     const auto saved_physical = saved_primary.child("Pattern"), saved_pads = saved_physical.child("Pads");
+    const auto saved_model = saved_physical.child("Model3D");
+    require(saved_model.text("Model3DFile") == u"body.step"
+        && saved_model.text("Model3DFile_Variable") == u"models/body.step"
+        && saved_model.child("Offset").number("X") == .75 && saved_model.child("Rotate").number("Z") == 45.,
+        "cached 3D model paths and transform survive editor-order serialization");
+    const auto saved_shapes = saved_physical.child("Shapes"), saved_drawing = saved_shapes.child("Shape");
+    require(saved_shapes.child_count("Shape") == 1
+        && saved_drawing.child("TextLine").child("pt").text("Text") == u"Footprint label"
+        && saved_drawing.child("Points_New").child("pt").number("Y") == 4.
+        && saved_drawing.target("Group") == saved_physical.child("Pattern_Groups").child("pt"),
+        "cached drawing text, coordinates and group survive across reserved slots");
     const auto measure = saved_physical.child("Dimensions").child("Dimension");
     const auto saved_pair = saved_physical.child("InternalConnections").child("IntCon");
+    require(saved_pads.child("Pad").child("PadPoints_New").child_count("pt") == 3
+        && saved_pads.child("Pad").child("PadMask_TopSegments").child("pt").number("Y2") == 4.
+        && saved_pads.child("Pad", 1).child_count("PadPoints_New") == 0,
+        "cached pad contours and nonempty mask segments follow reordered pads");
     require(saved_pads.child_count("Pad") == 2 && saved_pads.child("Pad").text("StringNumber") == u"02"
         && saved_primary.child("Part").child("Pins").child("Pin").target("Pad") == saved_pads.child("Pad", 1)
         && saved_second.child("Part").child("Pins").child("Pin").target("Pad") == saved_pads.child("Pad")
@@ -1067,7 +1313,33 @@ void cache_definitions() {
         && measure.target("Attachment2") == saved_pads.child("Pad", 1)
         && holes.child_count("Hole") == 2 && saved_physical.child("Holes").child_count("Hole") == 1,
         "ASC export keeps active pad and dimension targets through reordered pads and compacted holes");
+    require(measure.has("FontMono") && !measure.boolean("FontMono") && dimension_font.boolean("FontMono")
+        && std::ranges::any_of(report.notices, [](const auto& notice) {
+            return notice.rule == "dimension-font-monospace" && notice.severity == Severity::warning;
+        }), "ASC reports dropping a cached monospace dimension font and reopens proportional text");
     require(pcb::write_asc(saved) == output, "populated PCB ASC cache export is repeat stable");
+
+    const auto verify_cached_dimension = [](const Record& footprint) {
+        const auto dimensions = footprint.child("Dimensions");
+        const auto dormant = dimensions.child("Dimension", 1), pads = footprint.child("Pads");
+        require(dimensions.child_count("Dimension") == 2 && dimensions.child("Dimension").boolean("Enabled")
+            && !dormant.boolean("Enabled") && dormant.boolean("Locked") && dormant.number("YD") == 34.
+            && dormant.text("PointerText") == u"Dormant measure"
+            && dormant.target("Group") == footprint.child("Pattern_Groups").child("pt")
+            && dormant.target("Attachment1") == pads.child("Pad", 1)
+            && dormant.target("Attachment2") == pads.child("Pad"),
+            "disabled cached dimensions keep editable geometry, settings and physical targets");
+    };
+    verify_cached_dimension(saved_physical);
+    const auto binary = pcb::read_dip(pcb::write_dip(saved));
+    verify_cached_dimension(binary.root().child("Board").child("CacheLib").child("Slots").child("Slot")
+        .child("Definition").child("Pattern"));
+    ConversionReport xml_report;
+    const auto xml = pcb::write_dipxml(saved, {.diagnostics = Diagnostics{&xml_report}});
+    require(xml.find("Dormant measure") == xml.npos && std::ranges::any_of(xml_report.notices, [](const auto& notice) {
+        return notice.rule == "inactive-footprint-dimension" && notice.severity == Severity::warning;
+    }), "PCB XML omits disabled cached dimensions with a warning");
+    verify_cached_dimension(saved_physical);
 
     auto moved_symbol = second;
     moved_symbol.move_to(slot, "Definition", 0);
@@ -1087,10 +1359,13 @@ void cache_definitions() {
 
     auto padless = source;
     const auto pad_start = padless.find(u"(cl_Pads");
-    padless.replace(pad_start, padless.find(u"(cl_Shapes)", pad_start) - pad_start, uR"asc(
+    const auto hole_start = padless.find(u"(cl_Holes", pad_start);
+    require(pad_start != padless.npos && hole_start != padless.npos, "padless fixture uses the cached footprint tables");
+    padless.replace(pad_start, hole_start - pad_start, uR"asc(
         (cl_Pads (cl_Pad 0 "" "" 0 0 (cl_Number -1))
                  (cl_Pad 1 "Inactive" "" 0 0 (cl_Number -1))
                  (cl_Pad 2 "" "" 0 0 (cl_Number -1)))
+        (cl_Shapes)
         )asc");
     const auto dimensions = padless.find(u"(cl_Dimensions");
     constexpr std::u16string_view connections = u"(cl_InternalConnections (cl_IntCon 1 2))";
@@ -1106,6 +1381,20 @@ void cache_definitions() {
     const auto literal = pcb::read_asc(padless);
     require(padless_identities(literal) && padless_identities(pcb::read_asc(pcb::write_asc(literal))),
         "padless PCB ASC cached symbols retain literal pin numbers through import and export");
+
+    auto port = pcb::read_asc(padless);
+    const auto port_slot = port.root().child("Board").child("CacheLib").child("Slots").child("Slot");
+    port_slot.child("Definition", 2).erase();
+    port_slot.child("Definition", 1).erase();
+    const auto definition = port_slot.child("Definition");
+    auto symbol = definition.child("Part"), body = definition.child("Pattern");
+    symbol.set("PartType", std::int64_t{2});
+    body.set("Name", u"");
+    body.child("Holes").child("Hole").erase();
+    const auto net_port = pcb::write_asc(port);
+    require(net_port.find(u"(cl_Pad 0 ") == net_port.npos && net_port.find(u"(cl_Hole ") == net_port.npos
+        && net_port.find(u"(cl_Pin 0 ") != net_port.npos && pcb::write_asc(pcb::read_asc(net_port)) == net_port,
+        "symbol-only net ports retain their pins and write empty physical tables");
 }
 
 void placement_frames_stay_fixed() {
@@ -1151,15 +1440,330 @@ void placement_frames_stay_fixed() {
         }
     }
 }
+
+void equivalent_asc_footprint_frame_keeps_its_origin() {
+    auto document = pcb::new_document();
+    const auto board = document.root().child("Board");
+    auto placed = board.child("Components").add("Component", pcb::new_component(u"Diode", u"D1"));
+    placed.update({{"X", 40.8433}, {"Y", -12.3457}, {"RefDes_SilkAlign", std::int64_t{8}},
+                   {"RefDes_SilkX", 1.125}, {"RefDes_SilkY", .25}});
+    auto pattern = placed.child("Pattern");
+    pattern.set("OriginX", .6234);
+    auto pad = pattern.child("Pads").add("Pad", pcb::new_pad(u"1"));
+    pad.update({{"PadWidth_New", 2.}, {"PadHeight_New", 2.}, {"SurfacePad", true}});
+    const auto line = pattern.child("Shapes").add("Shape", pcb::new_pattern_drawing(1));
+    auto points = line.child("Points_New");
+    (void)points.add("pt", {"Point", {{"X", -2.97685368}, {"Y", -.75}}, {}});
+    (void)points.add("pt", {"Point", {{"X", 2.97685368}, {"Y", .75}}, {}});
+    ConversionReport report;
+    const auto options = pcb::AscOutputContext{.diagnostics = {&report}};
+    const auto frame_reported = [&] {
+        return std::ranges::any_of(report.notices, [](const auto& notice) { return notice.rule == "asc-footprint-frame"; });
+    };
+    const auto saved = pcb::write_asc(document, options);
+    require(saved.find(u"(OriginX 0.6234)") != std::u16string::npos && !frame_reported(),
+        "exact ASC grid translation keeps the authored footprint origin");
+    const auto reopened = pcb::read_asc(saved);
+    const auto current = reopened.root().child("Board").child("Components").child("Component");
+    const auto footprint = current.child("Pattern");
+    const auto vertex = footprint.child("Shapes").child("Shape").child("Points_New").child("pt");
+    require(current.number("X") == 40.8433 && current.number("Y") == -12.3457
+            && current.number("RefDes_SilkX") == 1.125 && current.number("RefDes_SilkY") == .25
+            && footprint.child("Pads").child("Pad").number("X") == 0.
+            && vertex.number("X") == -2.9769,
+        "the retained origin preserves the placed pad, fixed marking and nearest drawing coordinates");
+    const auto repeated = pcb::write_asc(reopened, options);
+    require(repeated.find(u"(OriginX 0.6234)") != std::u16string::npos && !frame_reported(),
+        "the equivalent ASC frame stays fixed after reopening");
+
+    placed.set("Angle", .3713);
+    (void)pcb::write_asc(document, options);
+    require(frame_reported(), "a rotated displacement off the board grid still uses the compensated frame");
+
+    report.notices.clear();
+    placed.set("Angle", 0.);
+    pattern.set("OriginX", .0001);
+    points.child("pt").set("X", -.00015);
+    (void)pcb::write_asc(document, options);
+    require(frame_reported(), "moving a rounding midpoint across ticks can change the saved geometry");
+}
+
+void asc_rebase_compensates_at_the_written_angle() {
+    auto document = pcb::new_document();
+    const auto board = document.root().child("Board");
+    auto placed = board.child("Components").add("Component", pcb::new_component(u"Connector", u"J1"));
+    placed.update({{"X", -308.61}, {"Y", -671.34}, {"Angle", std::numbers::pi}});
+    auto footprint = placed.child("Pattern");
+    footprint.set("OriginY", -8.4);
+    auto pad = footprint.child("Pads").add("Pad", pcb::new_pad(u"1"));
+    pad.update({{"PadWidth_New", 2.}, {"PadHeight_New", 2.}, {"SurfacePad", true}});
+    auto line = footprint.child("Shapes").add("Shape", pcb::new_pattern_drawing(1));
+    auto points = line.child("Points_New");
+    (void)points.add("pt", {"Point", {{"X", -1.00014}, {"Y", -1.}}, {}});
+    (void)points.add("pt", {"Point", {{"X", 1.00014}, {"Y", 1.}}, {}});
+
+    const auto saved = pcb::write_asc(document);
+    const auto reopened = pcb::read_asc(saved);
+    const auto current = reopened.root().child("Board").child("Components").child("Component");
+    require(saved.find(u"(OriginY 0)") != saved.npos && current.number("Angle") == 3.1416
+        && std::abs(current.number("X") - placed.number("X")) < .00005
+        && std::abs(current.number("Y") - placed.number("Y")) < .00005,
+        "rebasing uses the rounded ASC angle and preserves the pivot within half a coordinate tick");
+    const auto second = pcb::write_asc(reopened);
+    const auto repeated = pcb::read_asc(second);
+    const auto next = repeated.root().child("Board").child("Components").child("Component");
+    require(next.number("X") == current.number("X") && next.number("Y") == current.number("Y")
+        && pcb::write_asc(repeated) == second, "rebasing at the stored angle adds no repeated displacement");
+}
+
+void centered_arc_preserves_the_saved_placement_grid() {
+    auto document = pcb::new_document();
+    auto components = document.root().child("Board").child("Components");
+    auto placed = components.add("Component", pcb::new_component(u"Arc control", u"J1"));
+    placed.update({{"X", 35.74}, {"Y", 19.8675}, {"Angle", .2631}});
+    auto pattern = placed.child("Pattern");
+    pattern.update({{"OriginX", -.13}, {"OriginY", .15}});
+    auto pads = pattern.child("Pads");
+    for (const auto& [number, x] : {std::pair{u"1", -.4}, std::pair{u"2", .65}}) {
+        auto pad = pads.add("Pad", pcb::new_pad(number, u"", x, .2734));
+        pad.update({{"PadWidth_New", .3}, {"PadHeight_New", .3}, {"SurfacePad", true}});
+    }
+    auto drawing = pattern.child("Shapes").add("Shape", pcb::new_pattern_drawing(6));
+    auto vertices = drawing.child("Points_New");
+    for (const auto& [x, y] : {geometry::Point{-2., -1.}, geometry::Point{.005, 1.}, geometry::Point{2., -1.}})
+        (void)vertices.add("pt", {"Point", {{"X", x}, {"Y", y}}, {}});
+
+    const auto world_anchors = [](const Document& board) {
+        const auto component = board.root().child("Board").child("Components").child("Component");
+        const auto footprint = component.child("Pattern");
+        const geometry::Point pivot{component.number("X"), component.number("Y")};
+        const auto transform = [&](double x, double y) {
+            return geometry::transform({x, y}, pivot, component.number("Angle"));
+        };
+        std::vector points{transform(footprint.number("OriginX"), footprint.number("OriginY"))};
+        for (const auto& pad : footprint.child("Pads").children("Pad"))
+            points.push_back(transform(pad.number("X"), pad.number("Y")));
+        for (const auto& vertex : footprint.child("Shapes").child("Shape").child("Points_New").children("pt"))
+            points.push_back(transform(vertex.number("X"), vertex.number("Y")));
+        return points;
+    };
+    const auto authored = world_anchors(document);
+    const auto unchanged = [&](const Document& board) {
+        const auto actual = world_anchors(board);
+        return actual.size() == authored.size() && std::ranges::equal(actual, authored, [](auto a, auto b) {
+            return std::abs(a.x - b.x) < 1e-12 && std::abs(a.y - b.y) < 1e-12;
+        });
+    };
+
+    const auto first_asc = pcb::read_asc(pcb::write_asc(document));
+    require(unchanged(first_asc), "the first ASC keeps the authored board anchors");
+    const auto centered = first_asc.root().child("Board").child("Components").child("Component");
+    require(centered.number("Y") != placed.number("Y"), "the test exercises an off-grid centered pivot");
+    const auto second_asc = pcb::write_asc(first_asc);
+    const auto reopened_asc = pcb::read_asc(second_asc);
+    require(unchanged(reopened_asc) && pcb::write_asc(reopened_asc) == second_asc,
+        "ASC restores the original grid and keeps every board anchor on repeated save");
+
+    const auto first_xml = pcb::read_dipxml(pcb::write_dipxml(document));
+    const auto binary = pcb::write_dip(first_xml);
+    const auto reopened_binary = pcb::read_dip(binary);
+    require(unchanged(reopened_binary) && pcb::write_dip(reopened_binary) == binary,
+        "DIP also recovers the grid after a centered text import");
+    const auto second_xml = pcb::read_dipxml(pcb::write_dipxml(reopened_binary));
+    require(unchanged(second_xml), "returning to XML preserves the same pad centres, vertices and origin");
+}
+
+void placed_captions_are_generated_on_asc_export() {
+    auto document = pcb::new_document();
+    const auto board = document.root().child("Board");
+    auto component = board.child("Components").add("Component", pcb::new_component(u"Connector", u"J1"));
+    component.update({{"RefDes_SilkShow", std::int64_t{1}}, {"RefDes_SilkAlign", std::int64_t{8}},
+                      {"RefDes_SilkX", 1.25}, {"RefDes_SilkY", -2.}, {"RefDes_SilkAngle", .375}});
+    const auto pattern = component.child("Pattern");
+    auto pad = pattern.child("Pads").add("Pad", pcb::new_pad(u"1"));
+    pad.update({{"SurfacePad", true}, {"PadWidth_New", 2.}, {"PadHeight_New", 2.}});
+    const auto ascii = pcb::write_asc(document);
+    const auto saved = pcb::read_asc(ascii);
+    const auto check_caption = [](const Document& model, double x = 1.25, bool generated = true) {
+        const auto placed = model.root().child("Board").child("Components").child("Component");
+        const auto shapes = placed.child("Pattern").child("Shapes");
+        const auto caption = shapes.child("Shape");
+        const auto point = caption.child("Points_New").child("pt");
+        require(shapes.child_count("Shape") == 1 && caption.boolean("MarkingGenerated") == generated && caption.integer("TextShow") == 2
+            && caption.child("TextLine").child("pt").text("Text") == u"J1"
+            && point.number("X") == x && point.number("Y") == -2. && caption.number("TextAngle") == .375,
+            "ASC keeps one calculated designator at its saved anchor");
+    };
+    check_caption(saved);
+    check_caption(pcb::read_asc(pcb::write_asc(saved)));
+    const auto replace = [](std::u16string text, std::u16string_view from, std::u16string_view to) {
+        const auto start = text.find(from);
+        require(start != std::u16string::npos, "the marking fixture contains the field to edit");
+        text.replace(start, from.size(), to);
+        return text;
+    };
+    const auto changed_point = replace(ascii, u"(pt 1.25 -2)", u"(pt 1.75 -2)");
+    ConversionReport report;
+    check_caption(pcb::read_asc(changed_point, {.diagnostics = Diagnostics{&report}}));
+    require(std::ranges::any_of(report.notices, [](const auto& note) {
+        return note.rule == "pcb-generated-refdes-position" && note.severity == Severity::info;
+    }), "ASC reports a stale generated designator position as rebuilt geometry");
+    const auto changed_setting = replace(ascii, u"(RefDes_SilkX 1.25)", u"(RefDes_SilkX 1.75)");
+    check_caption(pcb::read_asc(changed_setting), 1.75);
+    const auto authored = replace(changed_point, u"(Marking_Generated \"Y\")", u"(Marking_Generated \"N\")");
+    const auto independent = pcb::read_asc(authored);
+    check_caption(independent, 1.75, false);
+    auto moved = pcb::read_asc(ascii);
+    moved.root().child("Board").child("Components").child("Component").set("RefDes_SilkX", 1.75);
+    auto aligned = moved.clone();
+    aligned.root().child("Board").child("Components").child("Component").child("Pattern")
+        .child("Shapes").child("Shape").child("Points_New").child("pt").set("X", 1.75);
+    const auto reported_export = [](const ConversionReport& conversion) {
+        return std::ranges::any_of(conversion.notices, [](const auto& note) {
+            return note.rule == "pcb-generated-refdes-position" && note.severity == Severity::info
+                && note.operation == Operation::export_ && note.paths.size() == 1;
+        });
+    };
+    report.notices.clear();
+    const auto moved_asc = pcb::write_asc(moved, {.diagnostics = Diagnostics{&report}});
+    require(moved_asc == pcb::write_asc(aligned) && reported_export(report),
+        "ASC writes the edited anchor in both fields on the first save");
+    check_caption(pcb::read_asc(moved_asc), 1.75);
+    for (const auto version : {54, 62}) {
+        report.notices.clear();
+        const auto moved_dip = pcb::write_dip(moved, {.version = version, .diagnostics = Diagnostics{&report}});
+        require(moved_dip == pcb::write_dip(aligned, {.version = version}) && reported_export(report),
+            "DIP writes the edited anchor in the compatibility body and current geometry");
+        check_caption(pcb::read_dip(moved_dip), 1.75);
+        check_caption(pcb::read_dip(pcb::write_dip(independent, {.version = version})), 1.75, false);
+    }
+    check_caption(moved);
+    require(pattern.child("Shapes").child_count("Shape") == 0, "ASC caption generation leaves the source intact");
+}
+
+void component_text_precedes_its_marking_settings() {
+    auto document = pcb::new_document();
+    auto placed = document.root().child("Board").child("Components")
+        .add("Component", pcb::new_component(u"Connector", u"J1"));
+    placed.child("Pattern").set("Name", std::u16string{u"Small footprint"});
+    placed.update({{"Value", std::u16string{u"100n"}}, {"Manufacturer", std::u16string{u"Maker"}},
+        {"Datasheet", std::u16string{u"Product document"}},
+        {"Value_SilkShow", std::int64_t{1}}, {"Value_SilkAlign", std::int64_t{8}},
+        {"Value_AssyShow", std::int64_t{1}}, {"Value_AssyAlign", std::int64_t{8}},
+        {"Manufacturer_SilkShow", std::int64_t{1}}, {"Manufacturer_SilkAlign", std::int64_t{8}},
+        {"Manufacturer_AssyShow", std::int64_t{1}}, {"Manufacturer_AssyAlign", std::int64_t{8}},
+        {"Pattern_SilkShow", std::int64_t{1}}, {"Pattern_SilkAlign", std::int64_t{8}},
+        {"Pattern_AssyShow", std::int64_t{1}}, {"Pattern_AssyAlign", std::int64_t{8}},
+        {"Datasheet_SilkShow", std::int64_t{1}}, {"Datasheet_SilkAlign", std::int64_t{8}},
+        {"Datasheet_AssyShow", std::int64_t{1}}, {"Datasheet_AssyAlign", std::int64_t{8}}});
+
+    const auto ascii = pcb::write_asc(document);
+    const auto before_markings = [&](std::u16string_view text, std::u16string_view silk, std::u16string_view assembly) {
+        const auto property = ascii.find(text);
+        const auto silk_setting = ascii.find(silk);
+        const auto assembly_setting = ascii.find(assembly);
+        return property != std::u16string::npos && silk_setting != std::u16string::npos
+            && assembly_setting != std::u16string::npos && property < silk_setting && property < assembly_setting;
+    };
+    require(before_markings(u"(Value \"100n\")", u"(Value_SilkShow 1)", u"(Value_AssyShow 1)"),
+        "ASC defines the component value before its silk and assembly marking settings");
+    require(before_markings(u"(Manufacturer \"Maker\")", u"(Manufacturer_SilkShow 1)", u"(Manufacturer_AssyShow 1)"),
+        "ASC defines the manufacturer before its silk and assembly marking settings");
+    require(before_markings(u"(Pattern \"Small footprint\")", u"(Pattern_SilkShow 1)", u"(Pattern_AssyShow 1)"),
+        "ASC defines the pattern name before its silk and assembly marking settings");
+    require(before_markings(u"(Datasheet \"Product document\")", u"(Datasheet_SilkShow 1)", u"(Datasheet_AssyShow 1)"),
+        "ASC defines the datasheet before its silk and assembly marking settings");
+
+    const auto reopened = pcb::read_asc(ascii);
+    const auto saved = reopened.root().child("Board").child("Components").child("Component");
+    require(saved.text("Value") == u"100n" && saved.text("Manufacturer") == u"Maker"
+        && saved.text("Datasheet") == u"Product document" && saved.child("Pattern").text("Name") == u"Small footprint"
+        && saved.integer("Value_SilkAlign") == 8 && saved.integer("Value_AssyAlign") == 8
+        && saved.integer("Manufacturer_SilkAlign") == 8 && saved.integer("Manufacturer_AssyAlign") == 8
+        && saved.integer("Pattern_SilkAlign") == 8 && saved.integer("Pattern_AssyAlign") == 8
+        && saved.integer("Datasheet_SilkAlign") == 8 && saved.integer("Datasheet_AssyAlign") == 8,
+        "ASC retains the named text and both marking alignments on reopen");
+    const auto second = pcb::write_asc(reopened);
+    require(pcb::write_asc(pcb::read_asc(second)) == second, "the reopened board stays stable on subsequent saves");
+}
+
+void fixed_reference_markings_follow_the_read_footprint() {
+    auto document = pcb::new_document();
+    auto board = document.root().child("Board");
+    board.set("RefDes_Global_SilkAlign", std::int64_t{2});
+    auto component = board.child("Components").add("Component", pcb::new_component(u"Connector", u"J1"));
+    component.update({{"RefDes_SilkShow", std::int64_t{1}}, {"RefDes_SilkAlign", std::int64_t{0}}});
+    auto pad = component.child("Pattern").child("Pads").add("Pad", pcb::new_pad(u"1"));
+    pad.update({{"SurfacePad", true}, {"PadWidth_New", 4.}, {"PadHeight_New", 2.5}});
+
+    const auto replace = [](std::u16string text, std::u16string_view from, std::u16string_view to) {
+        const auto start = text.find(from);
+        require(start != text.npos, "the footprint marking fixture contains the field to edit");
+        text.replace(start, from.size(), to);
+        return text;
+    };
+    const auto caption = [](const Document& model) {
+        return model.root().child("Board").child("Components").child("Component").child("Pattern")
+            .child("Shapes").child("Shape");
+    };
+    const auto read_point = [&](const Document& model) {
+        const auto point = caption(model).child("Points_New").child("pt");
+        return geometry::Point{point.number("X"), point.number("Y")};
+    };
+    const auto original = pcb::write_asc(document);
+    const auto displaced = replace(original, u"(pt 0 -1.25)", u"(pt 0.125 -1.5)");
+    ConversionReport report;
+    const auto repaired = pcb::read_asc(displaced, {.diagnostics = Diagnostics{&report}});
+    require(read_point(repaired) == geometry::Point{0., -1.25} && caption(repaired).boolean("MarkingGenerated"),
+        "ASC restores the generated designator to the inherited upper edge");
+    require(std::ranges::any_of(report.notices, [&](const auto& note) {
+        return note.rule == "pcb-generated-refdes-edge-position" && note.operation == Operation::import_
+            && note.severity == Severity::info && note.paths == std::vector{caption(repaired).path()};
+    }), "ASC reports a rebuilt reference marking anchor");
+    const auto authored = pcb::read_asc(replace(displaced, u"(Marking_Generated \"Y\")", u"(Marking_Generated \"N\")"));
+    require(read_point(authored) == geometry::Point{.125, -1.5} && !caption(authored).boolean("MarkingGenerated"),
+        "an authored marking retains its independent position");
+    const auto first_asc = pcb::write_asc(repaired);
+    require(pcb::write_asc(pcb::read_asc(first_asc)) == first_asc, "the restored ASC marking stays stable");
+    const auto binary = pcb::write_dip(repaired, {.version = 62});
+    const auto reopened = pcb::read_dip(binary);
+    require(read_point(reopened) == geometry::Point{0., -1.25}
+        && pcb::write_dip(reopened, {.version = 62}) == binary, "the restored marking stays stable in DIP");
+}
+
+void empty_copper_layers_are_initialized_for_asc_export() {
+    const auto source = pcb::read_asc(uR"asc((Source "DipTrace-PCBN" 53) (Units "mm") (Board (Layers)))asc");
+    const auto board = source.root().child("Board");
+    ConversionReport report;
+    pcb::AscOutputContext output;
+    output.diagnostics.report = &report;
+    const auto data = pcb::write_asc(source, output);
+    const auto reopened = pcb::read_asc(data);
+    const auto layers = reopened.root().child("Board").child("Layers");
+    require(board.child("Layers").child_count("Layer") == 0, "Layer initialization must only affect the ASC projection");
+    require(layers.child_count("Layer") == 2 && layers.child("Layer").text("Name") == u"Top"
+        && layers.child("Layer", 1).text("Name") == u"Bottom", "PCB ASC includes two initial layers");
+    require(std::ranges::any_of(report.notices, [](const auto& note) {
+        return note.rule == "pcb-default-copper-layers" && note.severity == Severity::info;
+    }), "ASC reports the reconstructed layer stack as information");
+}
 } // namespace
 
 int main() {
     try {
         board_resources();
         document_settings();
+        differential_class_routing_fallback();
         conventions_and_errors();
         placed_components();
         placement_frames_stay_fixed();
+        equivalent_asc_footprint_frame_keeps_its_origin();
+        asc_rebase_compensates_at_the_written_angle();
+        centered_arc_preserves_the_saved_placement_grid();
+        placed_captions_are_generated_on_asc_export();
+        component_text_precedes_its_marking_settings();
+        fixed_reference_markings_follow_the_read_footprint();
+        empty_copper_layers_are_initialized_for_asc_export();
         differential_pairs();
         board_drawings();
         copper_pours();

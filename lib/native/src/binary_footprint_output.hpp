@@ -20,11 +20,11 @@ protected:
     wire::Writer out;
     const bool extended_fonts, drawing_pad_links;
     text::Layout layout;
-    geometry::Point center{0, 0};
     ExportNotices notices;
 
     static std::int32_t integral(const Value& value);
-    static double coordinate(double value);
+    LibraryFrame footprint_frame(const Record& pattern);
+    [[nodiscard]] double position(double value, bool x) const;
     void write_revision_token();
     void notice(std::string_view rule, std::string_view message, const Record& record,
                 std::string_view recoverability, Severity severity = Severity::warning);
@@ -41,9 +41,9 @@ protected:
     void text_lines(const Record& r);
     void terminals(const Record& r);
     void segments(const Record& r);
-    int link(const Record& r, std::string_view name, int offset);
+    int link(const Record& r, std::string_view name, int offset, std::optional<std::size_t> emitted_targets = {});
     void model(const Record& p);
-    void physical_arrays(const Record& p, const LibraryPadSlots& slots = {});
+    void physical_arrays(const Record& p, bool save_disabled_dimensions, const LibraryFootprintSlots& slots = {});
     void physical_groups(const Record& p, bool translate_empty = false);
     void user_fields(const Record& owner);
     void classifications(const Record& owner, std::string_view name);
@@ -55,14 +55,16 @@ protected:
 private:
     Document defaults_;
     Record pad_boundary_, drawing_boundary_, empty_model_;
+    geometry::Point origin_{};
+    std::array<std::int64_t, 2> center_ticks_{};
 
     void pad(const Record& p, int index);
     text::Style style(const Record& r, std::u16string_view family) const;
     static std::optional<geometry::Bounds> text_bounds(const Record& shape, const void* state);
     void font_adaptation(const Record& r);
     void font_extension(const Record& r);
-    void drawing(const Record& r, const LibraryPadSlots& slots);
-    void dimension(const Record& r, const LibraryPadSlots& slots);
+    void drawing(const Record& r, const LibraryFootprintSlots& slots);
+    void dimension(const Record& r, const LibraryFootprintSlots& slots);
 };
 
 } // namespace diptrace::detail

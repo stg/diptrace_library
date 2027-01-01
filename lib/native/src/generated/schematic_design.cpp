@@ -183,13 +183,11 @@ void append_schematic_design(std::vector<RecordDefinition>& records, [[maybe_unu
     }
     {
         RecordDefinition row{"Net", {}, {}, {}, {}};
-        row.fields.reserve(11);
+        row.fields.reserve(9);
         row.fields.push_back(FieldDefinition{"Enabled",FieldKind::boolean,true,false,{},std::nullopt,std::nullopt,{},std::nullopt,"",{},UnitCondition::always,""});
         row.fields.push_back(FieldDefinition{"UniteByName",FieldKind::boolean,true,false,{},std::nullopt,std::nullopt,{},std::nullopt,"",{},UnitCondition::always,""});
         row.fields.push_back(FieldDefinition{"ConnectPinByName",FieldKind::boolean,true,false,{},std::nullopt,std::nullopt,{},std::nullopt,"",{},UnitCondition::always,""});
         row.fields.push_back(FieldDefinition{"Locked",FieldKind::boolean,true,false,{},std::nullopt,std::nullopt,{},std::nullopt,"",{},UnitCondition::always,""});
-        row.fields.push_back(FieldDefinition{"Width",FieldKind::number,true,false,{},std::nullopt,std::nullopt,{},std::nullopt,"shared length",{Value{std::int64_t{-1}}},UnitCondition::always,""});
-        row.fields.push_back(FieldDefinition{"Clearance",FieldKind::number,true,false,{},std::nullopt,std::nullopt,{},std::nullopt,"shared length",{Value{std::int64_t{-1}}},UnitCondition::always,""});
         row.fields.push_back(FieldDefinition{"CustomColor",FieldKind::boolean,true,false,{},std::nullopt,std::nullopt,{},std::nullopt,"",{},UnitCondition::always,""});
         row.fields.push_back(FieldDefinition{"WireColor",FieldKind::integer,true,false,{},std::nullopt,std::nullopt,{},std::nullopt,"",{},UnitCondition::always,""});
         row.fields.push_back(FieldDefinition{"Global",FieldKind::boolean,true,false,{},std::nullopt,std::nullopt,{},std::nullopt,"",{},UnitCondition::always,""});
@@ -199,7 +197,8 @@ void append_schematic_design(std::vector<RecordDefinition>& records, [[maybe_unu
         row.children.push_back({"Lines",{"Wires"},0,1});
         row.computed.push_back({"Number", Calculation::ordinal, {}, {}, 0, Null{}});
         row.references.push_back({"Class", {"NetClass"}, "Schematic", false, SelectionScope{false, "Schematic", {}, {"NetClasses"}, "NetClass", true}});
-        row.computed.push_back({"NetClass", Calculation::reference_ordinal, "Class", "Index", 0, std::int64_t{0}});
+        row.computed.push_back({"NetClass", Calculation::reference_ordinal, "Class", "Index", 0, std::int64_t{-1}});
+        declare_net_routing_dimensions(row);
         declare_active_route(row);
         records.push_back(std::move(row));
     }

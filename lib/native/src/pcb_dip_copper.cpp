@@ -119,7 +119,8 @@ std::vector<DipBoardDimension> DipInput::board_dimensions(const DipPreamble& hea
         const auto enabled = input_.boolean(), selected = input_.boolean(), locked = input_.boolean();
         auto record = read_binary_dimension(input_, rows_, enabled ? std::optional{collection} : std::nullopt,
             "PcbDimension", unicode_text(),
-            {{"Enabled", true}, {"Selected", selected}, {"Locked", locked}, {"Anchor1", Null{}}, {"Anchor2", Null{}}});
+            {{"Enabled", true}, {"Selected", selected}, {"Locked", locked}, {"Anchor1", Null{}}, {"Anchor2", Null{}},
+             {"FontMono", false}});
         const auto group = integer();
         const auto exclude = input_.boolean();
         const auto custom = version_ > 32 ? integer() : 0;

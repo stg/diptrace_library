@@ -27,22 +27,6 @@ std::vector<Point> vertices(LibraryImport& rows, Node drawing) {
     return result;
 }
 
-std::optional<Bounds> symbol_bounds(LibraryImport& rows, Node symbol, std::string_view pin_type) {
-    std::optional<Bounds> body;
-    for (const auto pin : rows.children(*rows.child(symbol, "Pins"), "Pin")) {
-        if (!rows.boolean(pin_type, pin, "Enabled")) continue;
-        const auto [x, y] = coordinates(rows, pin_type, pin);
-        include(body, Bounds{x, y, x, y});
-    }
-    for (const auto shape : rows.children(*rows.child(symbol, "Shapes"), "Shape")) {
-        constexpr std::string_view type = "SymbolDrawing";
-        if (!rows.boolean(type, shape, "Enabled") || rows.boolean(type, shape, "MarkingGenerated")) continue;
-        const auto kind = rows.integer(type, shape, "Type");
-        if (kind != 10) include(body, symbol_drawing_bounds(kind, vertices(rows, shape)));
-    }
-    return body;
-}
-
 std::optional<Bounds> footprint_bounds(LibraryImport& rows, Node pattern) {
     std::optional<Bounds> body;
     const auto pads = rows.children(*rows.child(pattern, "Pads"), "Pad");
@@ -97,7 +81,7 @@ void DchInput::modernize_geometry(std::span<const DchPlacedSymbol> symbols, std:
     if (version_ >= drawing_extensions_since) return;
     for (const auto& symbol : symbols) {
         const auto part = symbol.part;
-        const auto bounds = symbol_bounds(rows_, part, "Pin");
+        const auto bounds = symbol_body_bounds(rows_, part, "Pin");
         restore_size(rows_, "Part", part, bounds, .36);
         restore_legacy_footprint(rows_, *rows_.child(part, "Pattern"));
         if (!bounds) continue;
@@ -125,7 +109,7 @@ void DchInput::modernize_geometry(std::span<const DchPlacedSymbol> symbols, std:
 }
 
 void DchInput::restore_cached_symbol_size(Node symbol) {
-    restore_size(rows_, "CachedPart", symbol, symbol_bounds(rows_, symbol, "CachedPin"), 0.);
+    restore_size(rows_, "CachedPart", symbol, symbol_body_bounds(rows_, symbol, "CachedPin"), 0.);
 }
 
 } // namespace diptrace::detail

@@ -16,6 +16,38 @@ double grid_size(const Record& display, double fallback) {
 }
 } // namespace
 
+bool equal_pcb_drc_profiles(const Record& current, const Record& previous, const PcbOutputOrder& order) {
+    if (!current.valid() || !previous.valid()) return false;
+    const auto uniform = optional_boolean(current, "AllLayers", false);
+    if (uniform != optional_boolean(previous, "AllLayers", false)
+            || current.get("Name", std::u16string{}) != previous.get("Name", std::u16string{})
+            || optional_number(current, "SilkClearance", 0.) != optional_number(previous, "SilkClearance", 0.)) return false;
+    if (std::ranges::any_of(pcb_drc_check_flags, [&](auto field) {
+            return optional_boolean(current, field, false) != optional_boolean(previous, field, false);
+        })) return false;
+    const auto same_rows = [&](std::string_view collection, std::string_view kind, std::span<const std::string_view> names) {
+        const auto active = order.layer_rows(current, collection, kind, uniform);
+        const auto saved = order.layer_rows(previous, collection, kind, uniform);
+        return std::ranges::equal(active, saved, [&](const Record& left, const Record& right) {
+            for (const auto name : names)
+                if (optional_number(left, name, -1.) != optional_number(right, name, -1.)) return false;
+            if (kind == "LayClearance") {
+                const auto a = child(left, "ClearanceDetails"), b = child(right, "ClearanceDetails");
+                for (const auto& column : drc_clearance_columns) for (const auto field : column)
+                    if (!field.empty() && (a.valid() ? optional_number(a, field, -1.) : -1.)
+                            != (b.valid() ? optional_number(b, field, -1.) : -1.)) return false;
+            }
+            return true;
+        });
+    };
+    try {
+        return same_rows("LayClearances", "LayClearance", pcb_drc_same_net_fields)
+            && same_rows("LaySizes", "LaySize", pcb_drc_size_fields);
+    } catch (const ReferenceError&) {
+        return false;
+    }
+}
+
 Record DipEncoder::last_drc_profile() const {
     const auto previous = child(board_, "LastDRC");
     return previous.valid() ? previous : child(board_, "DRC");
@@ -44,11 +76,9 @@ void DipEncoder::display_settings() {
     else out_.color(0x808080);
     flags(sheet, {"DisplayTitles", "DisplaySheet"});
     flags(settings, {"FlipTextAuto"}, true);
-    flags(settings, {"AssyPads"});
-    flags(settings, {"AssySilk"}, true);
-    flags(settings, {"AssyPatBorders"});
+    flags(settings, {"AssyPads", "AssySilk", "AssyPatBorders"});
     out_.boolean(false);
-    flags(settings, {"AssyBoardOutline"}, true);
+    flags(settings, {"AssyBoardOutline"});
     integers(settings, {"JumperLayer", "LayerDisplayMode"});
     flags(settings, {"EditInactiveLayer"});
     numbers(settings, {"SilkLineWidth", "TableLineWidth", "TitlesLineWidth", "BoardOutlineWidth"}, options_.line_width);
@@ -81,13 +111,11 @@ void DipEncoder::routing_settings() {
     Record default_rule;
     if (!order_.classes().empty()) {
         const auto& current = order_.classes().front();
-        const auto rows = order_.layer_rows(current, "LayProperties", "LayProperty",
-            optional_boolean(current, "AllLayers", false));
+        const auto rows = order_.class_layer_rows(current);
         if (!rows.empty()) default_rule = rows.front();
     }
-    // This compatibility pair must refer to the exact first rule emitted in
-    // the prefix. Loading uses it as that default class rule's current value.
-    numbers(default_rule, {"Width", "Clearance"}, default_rule.valid() ? -1. : 0.);
+    // Keep the routing fallbacks consistent with the first emitted class rule.
+    numbers(default_rule, {"Width", "Clearance"}, order_.classes().empty() ? 0. : -1.);
     numbers(routing, {"PadClearance", "BoardClearance", "ViaSize"});
     integers(routing, {"ViaApply"});
     numbers(routing, {"FanoutLength", "ViaHole"});
@@ -145,7 +173,11 @@ void DipEncoder::check_qualifications() {
 }
 
 void DipEncoder::mask_settings() {
-    numbers(child(board_, "Settings"), {"SolderMaskSwell", "PasteMaskShrink"});
+    const auto settings = child(board_, "Settings");
+    if (!settings.valid() || !settings.has("SolderMaskSwell") || !settings.has("PasteMaskShrink"))
+        notices_.add("pcb-mask-offset-defaults", "DIP supplies zero for absent global solder-mask or paste offsets.",
+            settings.valid() ? settings : board_, "Explicit offsets take precedence.", Severity::info);
+    numbers(settings, {"SolderMaskSwell", "PasteMaskShrink"});
     for (const auto& profile : {child(board_, "DRC"), last_drc_profile()}) {
         flags(profile, {"CheckKeepouts", "CheckSameNet", "CheckSameComponentPads"});
         const bool uniform = profile.valid() && optional_boolean(profile, "AllLayers", false);
@@ -165,9 +197,15 @@ void DipEncoder::grid_settings() {
 
 void DipEncoder::display_extensions() {
     const auto display = child(board_, "Settings");
-    flags(child(display, "LayerPanel"), {"TopAssy", "TopMask", "TopPaste", "BotAssy", "BotMask", "BotPaste", "Board",
+    const auto panel = child(display, "LayerPanel");
+    const std::initializer_list<std::string_view> choices{"TopAssy", "TopMask", "TopPaste", "BotAssy", "BotMask", "BotPaste", "Board",
         "TopTerminals", "BotTerminals", "TopCourtyard", "BotCourtyard", "TopOutline", "BotOutline",
-        "TopDimensions", "BotDimensions"}, true);
+        "TopDimensions", "BotDimensions"};
+    if (!panel.valid() || std::ranges::any_of(choices, [&](auto name) { return !panel.has(name); }))
+        notices_.add("pcb-layer-visibility-defaults", "DIP marks unspecified built-in display layers visible.",
+            panel.valid() ? panel : (display.valid() ? display : board_),
+            "Explicit visibility settings take precedence.", Severity::info);
+    flags(panel, choices, true);
     const auto layers = pcb_children(board_, "NonSignals", "NonSignal");
     std::size_t supplied = 0;
     for (const auto& layer : layers) if (layer.has("Visible")) {

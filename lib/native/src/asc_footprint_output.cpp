@@ -12,10 +12,35 @@
 
 namespace diptrace::detail {
 
+AscFootprintOutput::FootprintFrame::FootprintFrame(const Record& pattern) {
+    const geometry::Point origin{pattern.number("OriginX"), pattern.number("OriginY")};
+    const auto body = standalone_asc_footprint_bounds(pattern, origin);
+    if (!body) return;
+    origin_ = origin;
+    // Measure the ASC compatibility geometry on the output grid and
+    // translate the whole footprint by the same representable shift.
+    const auto midpoint = body->center();
+    center_ = {round_four_decimals(midpoint.x), round_four_decimals(midpoint.y)};
+    width = std::max(.0001, round_four_decimals(body->width()));
+    height = std::max(.0001, round_four_decimals(body->height()));
+}
+
+geometry::Point AscFootprintOutput::FootprintFrame::point(double x, double y) const {
+    // Round origin-relative positions before shifting their frame. This keeps
+    // a half-tick coordinate on the same side of the tie in either frame.
+    return {round_four_decimals(x - origin_.x) - center_.x,
+            round_four_decimals(y - origin_.y) - center_.y};
+}
+
+std::optional<geometry::Bounds> AscFootprintOutput::FootprintFrame::bounds(const Record& object) const {
+    const auto body = footprint_object_bounds(object, {origin_, round_four_decimals});
+    return body ? std::optional{body->translated({-center_.x, -center_.y})} : std::nullopt;
+}
+
 AscFootprintOutput::AscFootprintOutput(const asc::OutputContext& options, bool current, bool attached, std::ostream* stream)
     : AscFieldOutput(options.encoding, options.diagnostics, stream), current_fields(current), attached_(attached),
-      layout(options.text_layout ? *options.text_layout : text::Layout({}, text::builtin_vector_font(
-          current ? text::VectorProfile::current : text::VectorProfile::earlier))),
+      layout((options.text_layout ? *options.text_layout : text::Layout{}).with_default_vector(
+          current ? text::VectorProfile::current : text::VectorProfile::earlier)),
       line_width_(options.line_width), defaults_(pattern::new_library()), empty_footprint_(defaults_.create(pattern::new_pattern())),
       pad_boundary_(defaults_.create(pattern::new_pad())), drawing_boundary_(defaults_.create(pattern::new_drawing(0))) {}
 
@@ -27,8 +52,10 @@ std::vector<geometry::Point> AscFootprintOutput::points(const Record& record, st
     if (!record.child_count(kind)) return result;
     const auto collection = record.child(kind);
     result.reserve(collection.child_count("pt"));
-    for (const auto& point : collection.children("pt")) result.push_back({
-        point.number("X") - (shifted ? frame.center.x : 0), point.number("Y") - (shifted ? frame.center.y : 0)});
+    for (const auto& point : collection.children("pt")) {
+        const auto x = point.number("X"), y = point.number("Y");
+        result.push_back(shifted ? frame.point(x, y) : geometry::Point{x, y});
+    }
     return result;
 }
 void AscFootprintOutput::point_rows(std::string_view name, std::span<const geometry::Point> data, bool counted, bool normalized) {
@@ -39,23 +66,52 @@ void AscFootprintOutput::point_rows(std::string_view name, std::span<const geome
     out.end();
 }
 void AscFootprintOutput::point_rows(const Record& record, std::string_view kind, bool counted) { point_rows(kind, points(record, kind), counted); }
+void AscFootprintOutput::default_pad(const Record& pattern) {
+    const auto shape = pattern.integer("PadShape");
+    const auto width = round_four_decimals(pattern.number("PadWidth"));
+    const auto height = round_four_decimals(pattern.number("PadHeight"));
+    const auto corner = round_four_decimals(pattern.number("PadCorner"));
+    auto contour = points(pattern, "PadPoints");
+    for (auto& vertex : contour) vertex = {round_four_decimals(vertex.x), round_four_decimals(vertex.y)};
+    const bool generated_legacy = (shape == 2 && corner != 0) || shape == 4;
+    const auto legacy = generated_legacy || shape == 3
+        ? asc_pad_contour(shape, width, height, corner, contour)
+        : PadContour{shape, width, height, {}};
+    value("PadWidth", legacy.width, pattern);
+    value("PadHeight", legacy.height, pattern);
+    value("PadShape", legacy.shape, pattern);
+    fields(pattern, {"SurfacePad", "PadHole", "PadHoleH", "PadHoleType"});
+    point_rows("PadPoints", generated_legacy ? legacy.points : contour);
+    if (generated_legacy) point_rows("PadPoints_New", contour);
+    field(pattern, "PadShape_New", "PadShape");
+    value("PadAngle", 0., pattern);
+    fields(pattern, {"PadShape_X", "PadShape_Y", "PadCorner"});
+    field(pattern, "PadWidth_New", "PadWidth");
+    field(pattern, "PadHeight_New", "PadHeight");
+    pad_terminals(pattern);
+}
 void AscFootprintOutput::masks(const Record& owner) {
     fields(owner, {"PadMask_Percent", "PadMask_EdgeGap", "PadMask_SegmentGap", "PadMask_SegmentSide"});
     mask_segments(owner);
 }
 void AscFootprintOutput::pad(const Record& pad, std::int64_t index, bool active) {
-    const auto shape = pad.integer("PadShape_New"); const auto angle = pad.number("PadAngle");
-    const auto reduced = std::remainder(angle, 2 * std::numbers::pi);
-    const auto inverted = std::abs(reduced) >= .001 && std::abs(std::abs(reduced) - std::numbers::pi) >= .001;
-    const auto modern = points(pad, "PadPoints_New");
-    detail::PadContour legacy{shape, pad.number("PadWidth_New"), pad.number("PadHeight_New"), modern};
-    if (std::fmod(detail::round_integral(reduced * 180 / std::numbers::pi), 90) != 0 || shape >= 3 ||
-            (shape == 2 && pad.number("PadCorner") != 0))
-        legacy = detail::asc_pad_contour(shape, legacy.width, legacy.height, pad.number("PadCorner"), modern,
-            reduced - (inverted ? std::numbers::pi / 2 : 0));
+    const auto shape = pad.integer("PadShape_New"); const auto angle = round_four_decimals(pad.number("PadAngle"));
+    constexpr auto pi = std::numbers::pi;
+    const auto reduced = std::remainder(asc_pad_compatibility_angle(angle), 2 * pi);
+    const auto inverted = std::abs(reduced) >= .001 && std::abs(std::abs(reduced) - pi) >= .001;
+    auto modern = points(pad, "PadPoints_New");
+    for (auto& vertex : modern) vertex = {round_four_decimals(vertex.x), round_four_decimals(vertex.y)};
+    detail::PadContour legacy{shape, round_four_decimals(pad.number("PadWidth_New")),
+                              round_four_decimals(pad.number("PadHeight_New")), modern};
+    const auto corner = round_four_decimals(pad.number("PadCorner"));
+    if (std::fmod(detail::round_integral(reduced * 180 / pi), 90) != 0 || shape >= 3 ||
+            (shape == 2 && corner != 0))
+        legacy = detail::asc_pad_contour(shape, legacy.width, legacy.height, corner, modern,
+            reduced - (inverted ? pi / 2 : 0));
     out.begin("Pad"); out.integer(index); text_value(pad.text("StringNumber"), pad); text_value(pad.text("Name"), pad);
-    const auto shift = active ? frame.center : geometry::Point{0, 0};
-    real(pad.number("X") - shift.x); real(pad.number("Y") - shift.y);
+    const auto x = pad.number("X"), y = pad.number("Y");
+    const auto position = active ? frame.point(x, y) : geometry::Point{x, y};
+    real(position.x); real(position.y);
     const auto number = active ? index : -1;
     value("Number", Value{shape == 20 ? std::int64_t{-1} : number}, pad);
     value("Number_New", Value{number}, pad);
@@ -75,7 +131,10 @@ void AscFootprintOutput::pad(const Record& pad, std::int64_t index, bool active)
     if (standard != pad.boolean("Standard")) notices.add("rotated-default-pad", "ASC represents a rotated default pad with explicit physical settings.", pad,
         "binary loading can reconstruct default-style membership", Severity::info);
     point_rows(attached_ ? "Point" : "Points", legacy.points);
-    if (active || !modern.empty()) point_rows("PadPoints_New", modern);
+    const auto same_point = [](geometry::Point older, geometry::Point current) {
+        return round_four_decimals(older.x) == current.x && round_four_decimals(older.y) == current.y;
+    };
+    if (!std::ranges::equal(legacy.points, modern, same_point)) point_rows("PadPoints_New", modern);
     pad_terminals(pad); masks(pad); out.end();
 }
 std::vector<std::u16string> AscFootprintOutput::text_lines(const Record& shape) const {
@@ -83,8 +142,8 @@ std::vector<std::u16string> AscFootprintOutput::text_lines(const Record& shape) 
     if (shape.child_count("TextLine")) for (const auto& line : shape.child("TextLine").children("pt")) result.push_back(project(line.text("Text"), line));
     return result;
 }
-geometry::Bounds AscFootprintOutput::text_bounds(const Record& shape, bool legacy, text::DrawingKind kind) const {
-    const auto source = points(shape, "Points_New", true);
+geometry::Bounds AscFootprintOutput::text_bounds(const Record& shape, std::span<const geometry::Point> source,
+        bool legacy, text::DrawingKind kind) const {
     if (source.empty()) throw std::invalid_argument("ASC text requires an authored anchor");
     const auto family = project(shape.has("FontName") ? shape.text("FontName") : std::u16string{}, shape);
     auto style = detail::library_text_style(shape, family, current_fields, false);
@@ -104,7 +163,7 @@ void AscFootprintOutput::drawing(const Record& shape) {
     const auto source = points(shape, "Points_New", true);
     std::vector<geometry::Point> corners;
     if (is_text) {
-        const auto bounds = text_bounds(shape, true);
+        const auto bounds = text_bounds(shape, source, true);
         corners = {{bounds.left, bounds.top}, {bounds.right, bounds.bottom}};
     } else corners.assign(source.begin(), source.begin() + static_cast<std::ptrdiff_t>(std::min(std::size_t{3}, source.size() > 1 ? source.size() : 0)));
     std::array<double, 6> compatibility{};
@@ -121,8 +180,12 @@ void AscFootprintOutput::drawing(const Record& shape) {
     out.text(lines.empty() ? std::u16string_view{} : std::u16string_view{lines.front()}); text_value(family, shape);
     out.boolean(style.vector); real(style.size); real(style.scale); real(style.width);
     const auto angle = number(shape, "TextAngle", 0);
-    if (attached_) real(angle);
-    else {
+    if (attached_) {
+        const auto quarter = round_integral(angle / (std::numbers::pi / 2));
+        if (!(quarter >= -0x1p63 && quarter < 0x1p63))
+            throw std::invalid_argument("ASC footprint orientation is out of range");
+        out.integer(static_cast<std::int64_t>(quarter));
+    } else {
         auto quarter = std::fmod(round_integral(std::remainder(angle, 2 * std::numbers::pi) / (std::numbers::pi / 2)), 4);
         if (quarter < 0) quarter += 4;
         out.integer(static_cast<std::int64_t>(quarter));
@@ -133,13 +196,21 @@ void AscFootprintOutput::drawing(const Record& shape) {
     for (const auto name : {"TextHorz", "TextVert", "TextAlign"}) value(name, Value{integer(shape, name, 0)}, shape);
     value("LineSpacing", Value{number(shape, "LineSpacing", 1.2)}, shape); value("TextAngle", Value{number(shape, "TextAngle", 0)}, shape);
     if (!source.empty()) point_rows("Points_New", source);
-    if (!lines.empty()) { out.begin("TextLines"); count(lines.size()); for (const auto& line : lines) { out.begin("pt"); out.text(line); out.end(); } out.end(); }
+    // The header already carries the first line. Keep the list when it
+    // represents additional lines or explicit empty or embedded line breaks.
+    const bool header_only = lines.size() == 1 && !lines.front().empty() &&
+        lines.front().find_first_of(u"\r\n") == std::u16string::npos;
+    if (!lines.empty() && !header_only) {
+        out.begin("TextLines"); count(lines.size());
+        for (const auto& line : lines) { out.begin("pt"); out.text(line); out.end(); }
+        out.end();
+    }
     field(shape, "AllLayers"); value("Group", Value{detail::local_position(notices, shape, "Group", 0)}, shape);
     if (!std::holds_alternative<Null>(shape.get("Pad"))) notices.add("drawing-pad-reference", "ASC omits drawing-to-pad associations.", shape,
         "the source association remains unchanged");
     detail::report_font_projection(notices, shape, current_fields, false);
 }
-void AscFootprintOutput::dimensions(const Record& pattern, const LibraryPadSlots& slots) {
+void AscFootprintOutput::dimensions(const Record& pattern, const LibraryFootprintSlots& slots) {
     out.begin("Dimensions");
     if (pattern.child_count("Dimensions")) for (const auto& d : pattern.child("Dimensions").children("Dimension")) {
         out.begin("Dimension"); fields(d, {"Enabled", "Locked", "Type"});
@@ -148,7 +219,10 @@ void AscFootprintOutput::dimensions(const Record& pattern, const LibraryPadSlots
             for (const auto name : {"Connected", "Object", "SubObject", "Point"}) value(std::string(name) + side, Value{endpoint[at++]}, d);
         }
         field(d, "Layer");
-        for (const auto name : {"X1", "Y1", "X2", "Y2", "XD", "YD"}) value(name, Value{d.number(name) - (name[0] == 'X' ? frame.center.x : frame.center.y)}, d);
+        for (const auto& [x, y] : {std::pair{"X1", "Y1"}, {"X2", "Y2"}, {"XD", "YD"}}) {
+            const auto point = frame.point(d.number(x), d.number(y));
+            value(x, Value{point.x}, d); value(y, Value{point.y}, d);
+        }
         fields(d, {"ArrowSize", "Units", "VectorFont", "FontName"});
         value("FontSize", Value{current_fields ? d.number("FontSize") : detail::round_integral(d.number("FontSize"))}, d);
         fields(d, {"FontScale", "FontWidth", "ShowUnits", "Angle", "ExternalRadius", "PointerMode", "PointerText"});
@@ -163,46 +237,55 @@ void AscFootprintOutput::model(const Record& pattern) {
     out.begin("pt");
     for (const auto name : {"Rotate", "Offset", "Zoom"}) for (const auto axis : {"X", "Y", "Z"}) real(m.child(name).number(axis));
     scalar(m.get("Mirror"), m); scalar(m.get("NoSearch"), m); scalar(m.get("Units"), m);
-    real(m.number("IPC_XOff") - frame.center.x); real(m.number("IPC_YOff") - frame.center.y);
+    const auto offset = frame.point(m.number("IPC_XOff"), m.number("IPC_YOff"));
+    real(offset.x); real(offset.y);
     for (const auto name : {"AutoHeight", "AutoColor", "Type", "KeepPins"}) scalar(m.get(name), m);
     out.end(); out.end();
+}
+geometry::Point AscFootprintOutput::group_position(const Record& group) const {
+    if (const auto position = footprint_group_position(group)) return frame.point(position->x, position->y);
+    std::optional<geometry::Bounds> bounds;
+    for (const auto& use : group.incoming()) if (use.name == "Group") {
+        const auto& member = use.source;
+        if (member.has("Enabled") && !member.boolean("Enabled")) continue;
+        std::optional<geometry::Bounds> box;
+        if (member.kind() == "Shape" && member.integer("Type") == 7)
+            box = text_bounds(member, points(member, "Points_New", true), false);
+        else if (member.kind() == "Dimension") {
+            const std::array points{frame.point(member.number("X1"), member.number("Y1")),
+                frame.point(member.number("X2"), member.number("Y2")),
+                frame.point(member.number("XD"), member.number("YD"))};
+            const auto physical = *geometry::point_bounds(points);
+            box = geometry::Bounds{physical.left - 2, physical.top - 2, physical.right + 2, physical.bottom + 2};
+        } else box = frame.bounds(member);
+        if (box) bounds = bounds ? bounds->united(*box) : box;
+    }
+    return bounds ? bounds->center() : geometry::Point{0, 0};
 }
 void AscFootprintOutput::groups(const Record& pattern) {
     out.begin("Pattern_Groups");
     std::int64_t index = 0;
     if (pattern.child_count("Pattern_Groups")) for (const auto& group : pattern.child("Pattern_Groups").children("pt")) {
-        // Current member selection; cached centers are calculated, not copied.
-        std::optional<geometry::Bounds> bounds;
-        for (const auto& use : group.incoming()) if (use.name == "Group") {
-            const auto& member = use.source;
-            if (member.has("Enabled") && !member.boolean("Enabled")) continue;
-            std::optional<geometry::Bounds> box;
-            if (member.kind() == "Shape" && member.integer("Type") == 7) box = text_bounds(member, false);
-            else if (member.kind() == "Dimension") {
-                const std::array points{geometry::Point{detail::round_four_decimals(member.number("X1") - frame.center.x), detail::round_four_decimals(member.number("Y1") - frame.center.y)},
-                    geometry::Point{detail::round_four_decimals(member.number("X2") - frame.center.x), detail::round_four_decimals(member.number("Y2") - frame.center.y)},
-                    geometry::Point{detail::round_four_decimals(member.number("XD") - frame.center.x), detail::round_four_decimals(member.number("YD") - frame.center.y)}};
-                const auto physical = *geometry::point_bounds(points);
-                box = geometry::Bounds{physical.left - 2, physical.top - 2, physical.right + 2, physical.bottom + 2};
-            } else box = detail::footprint_object_bounds(member, {frame.center, detail::round_four_decimals});
-            if (box) bounds = bounds ? bounds->united(*box) : box;
-        }
-        const auto center = bounds ? bounds->center() : geometry::Point{0, 0};
-        out.begin("pt"); out.boolean(group.boolean("Enabled")); out.integer(index++); real(center.x); real(center.y); out.end();
+        const auto point = group_position(group);
+        out.begin("pt"); out.boolean(group.boolean("Enabled")); out.integer(index++); real(point.x); real(point.y); out.end();
     }
     out.end();
 }
-void AscFootprintOutput::layers(const Record& pattern, const LibraryPadSlots& slots) {
+void AscFootprintOutput::layers(const Record& pattern, const LibraryFootprintSlots& slots) {
     out.begin("Layers");
     const std::array<std::string_view, 3> names{"Pads", "Shapes", "Holes"};
     for (std::size_t i = 0; i < names.size(); ++i) {
         out.begin("Layer"); value("Enabled", Value{true}, pattern); value("Number", Value{static_cast<std::int64_t>(i)}, pattern);
         for (std::size_t j = i == 2 ? 2 : 0; j < names.size(); ++j) {
             out.begin(names[j]);
-            if (i == j && pattern.child_count(names[j]))
-                for (std::size_t index = 1; index <= pattern.child(names[j]).child_count(); ++index) {
-                    out.begin("pt"); count(i == 0 ? static_cast<std::size_t>(slots.position(static_cast<std::int64_t>(index))) : index); out.end();
+            if (i == j && pattern.child_count(names[j])) {
+                const auto collection = pattern.child(names[j]);
+                for (const auto& member : collection.children()) {
+                    if ((i == 1 && member.integer("Type") <= 0) || (i == 2 && !member.boolean("Enabled"))) continue;
+                    const auto key = static_cast<std::int64_t>(member.ordinal() + 1);
+                    out.begin("pt"); out.integer(slots.position(key, static_cast<LibrarySlotKind>(i))); out.end();
                 }
+            }
             out.end();
         }
         out.end();
@@ -210,7 +293,7 @@ void AscFootprintOutput::layers(const Record& pattern, const LibraryPadSlots& sl
     out.end();
 }
 
-void AscFootprintOutput::pads(const Record& pattern, const LibraryPadSlots& slots) {
+void AscFootprintOutput::pads(const Record& pattern, const LibraryFootprintSlots& slots) {
     out.begin("Pads");
     if (attached_) pad(pad_boundary_, 0, false);
     std::int64_t index = 1;
@@ -224,16 +307,26 @@ void AscFootprintOutput::pads(const Record& pattern, const LibraryPadSlots& slot
     out.end();
 }
 
-void AscFootprintOutput::drawings(const Record& pattern) {
+void AscFootprintOutput::drawings(const Record& pattern, const LibraryFootprintSlots& slots) {
     out.begin("Shapes");
     drawing(drawing_boundary_);
-    if (pattern.child_count("Shapes"))
-        for (const auto& shape : pattern.child("Shapes").children("Shape")) drawing(shape);
+    if (pattern.child_count("Shapes")) {
+        std::int64_t index = 1, key = 1;
+        for (const auto& shape : pattern.child("Shapes").children("Shape")) {
+            const auto position = slots.position(key++, LibrarySlotKind::drawing);
+            while (index < position) {
+                drawing(drawing_boundary_);
+                ++index;
+            }
+            drawing(shape);
+            ++index;
+        }
+    }
     drawing(drawing_boundary_);
     out.end();
 }
 
-void AscFootprintOutput::holes(const Record& pattern) {
+void AscFootprintOutput::holes(const Record& pattern, const LibraryFootprintSlots& slots) {
     const auto boundary = [&] {
         out.begin("Hole"); out.boolean(false); out.boolean(false);
         for (int i = 0; i < 4; ++i) real(0);
@@ -241,11 +334,23 @@ void AscFootprintOutput::holes(const Record& pattern) {
     };
     out.begin("Holes");
     boundary();
-    if (pattern.child_count("Holes")) for (const auto& hole : pattern.child("Holes").children("Hole")) {
-        out.begin("Hole"); out.boolean(hole.boolean("Enabled")); out.boolean(hole.boolean("Locked"));
-        real(hole.number("X") - frame.center.x); real(hole.number("Y") - frame.center.y);
-        real(hole.number("Diam")); real(hole.number("HoleDiam"));
-        out.integer(local_position(notices, hole, "Group", 0)); out.end();
+    if (pattern.child_count("Holes")) {
+        const auto group_count = pattern.child_count("Pattern_Groups")
+            ? pattern.child("Pattern_Groups").child_count("pt") : 0;
+        std::int64_t index = 1, key = 1;
+        for (const auto& hole : pattern.child("Holes").children("Hole")) {
+            const auto slot = slots.position(key++, LibrarySlotKind::hole);
+            while (index < slot) {
+                boundary();
+                ++index;
+            }
+            out.begin("Hole"); out.boolean(hole.boolean("Enabled")); out.boolean(hole.boolean("Locked"));
+            const auto position = frame.point(hole.number("X"), hole.number("Y"));
+            real(position.x); real(position.y);
+            real(hole.number("Diam")); real(hole.number("HoleDiam"));
+            out.integer(local_position(notices, hole, "Group", 0, group_count)); out.end();
+            ++index;
+        }
     }
     boundary();
     out.end();

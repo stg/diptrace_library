@@ -7,6 +7,8 @@ namespace {
 constexpr std::string_view wire_ends[]{"Pin", "Wire", "2", "Bus", "Free"};
 constexpr std::string_view bus_ends[]{"Free", "Free", "Bus Wire", "3", "Bus Connector", "Free"};
 constexpr std::string_view arrows[]{"None", "Forward", "Backward"};
+// DCHXML does not carry the drawing's saved region index.
+constexpr std::int64_t unassigned_region = -1;
 
 std::int64_t choice(XMLFields& fields, std::string_view field, std::span<const std::string_view> names,
                     std::int64_t fallback) {
@@ -16,8 +18,12 @@ std::int64_t choice(XMLFields& fields, std::string_view field, std::span<const s
 
 SavedWire::End endpoint(XMLFields& fields, bool bus, bool second) {
     const auto mode = second ? "Connected2" : "Connected1";
-    const auto names = bus ? std::span<const std::string_view>{bus_ends} : std::span<const std::string_view>{wire_ends};
-    return {choice(fields, mode, names, bus ? 0 : 4),
+    const auto selection = fields.take(mode);
+    // DCHXML uses one Free spelling for net wire ends. The native editor
+    // reopens it as the ordinary disconnected endpoint.
+    std::int64_t code = bus ? 0 : -1;
+    if (selection) code = bus ? selection->choice(bus_ends) : selection->choice(wire_ends, "Free");
+    return {code,
         fields.integer(second ? "Object2" : "Object1", -1), fields.integer(second ? "SubObject2" : "SubObject1", -1),
         fields.integer(second ? "Bus2" : "Bus1", -1)};
 }
@@ -34,7 +40,8 @@ SchematicXmlTopology::SchematicXmlTopology(LibraryImport& rows, const LengthScal
 
 void SchematicXmlTopology::open_owner(bool bus) {
     if (bus) {
-        const auto row = rows_.append("Bus", buses_, "Bus", {{"Name", u""}, {"Enabled", true}, {"Locked", false}, {"Region", std::int64_t{0}}});
+        const auto row = rows_.append("Bus", buses_, "Bus",
+            {{"Name", u""}, {"Enabled", true}, {"Locked", false}, {"Region", unassigned_region}});
         owner_.emplace(Owner{true, row, rows_.append("BusWires", row, "Lines"), rows_.append("BusNets", row, "Nets"),
             rows_.append("BusNumbers", row, "Numbers")});
     } else {
@@ -73,7 +80,7 @@ void SchematicXmlTopology::close_owner(XMLFields& fields, xml::Position at) {
 
 void SchematicXmlTopology::open_wire() {
     const auto bus = owner_->bus;
-    std::vector<NamedValue> values{{"Region", std::int64_t{0}}, {"Selected", false}};
+    std::vector<NamedValue> values{{"Region", unassigned_region}, {"Selected", false}};
     if (!bus) values.insert(values.end(), {{"Hidden", false}, {"CanUnhide", false}, {"Arrows", std::int64_t{0}}});
     const auto row = rows_.append(bus ? "BusWire" : "Wire", owner_->lines, "Line", values);
     wire_.emplace(Wire{SavedWire{row, 0, -1, {}, {}}, rows_.append("WirePoints", row, "Points")});
@@ -122,7 +129,7 @@ void SchematicXmlTopology::connector(XMLFields& fields, xml::Position at) {
     const auto row = rows_.append("PageConnector", connectors_, "PageConnector", {{"Name", fields.text("Name", u"")},
         {"X", p.x}, {"Y", p.y}, {"Enabled", fields.boolean("Enabled", true)}, {"Locked", fields.boolean("Locked", false)},
         {"Selected", fields.boolean("Selected", false)}, {"Connected", fields.boolean("Connected", false)},
-        {"Region", std::int64_t{0}}});
+        {"Region", unassigned_region}});
     location(row, "PageConnector", fields, at);
     saved_.connector_keys.remember(key, saved_.connectors.size());
     saved_.connectors.push_back({row, -1});
@@ -153,7 +160,7 @@ void SchematicXmlTopology::location(Node row, std::string_view type, XMLFields& 
 void SchematicXmlTopology::resolve(const Selection& row) {
     if (row.domain == Domain::optional_sheet && row.key == -1) return;
     if (row.domain == Domain::net_class && row.key < 0) {
-        rows_.update(row.type, row.source, {{std::string(row.field), missing(row.key)}});
+        if (row.key != -1 || row.type != "Net") rows_.update(row.type, row.source, {{std::string(row.field), missing(row.key)}});
         return;
     }
     std::optional<Node> target;

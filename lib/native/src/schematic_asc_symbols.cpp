@@ -1,7 +1,27 @@
 #include "schematic_asc_input.hpp"
+#include "schematic_angles.hpp"
 #include "schematic_symbol_import.hpp"
 
+#include <algorithm>
+#include <numbers>
+
 namespace diptrace::detail::schematic_asc {
+namespace {
+
+void restore_marking_angles(Values& fields) {
+    constexpr std::string_view markings[]{"ShowRefDes", "ShowName", "ShowValue", "ShowManufacturer", "ShowDatasheet"};
+    constexpr auto full_turn = 2. * std::numbers::pi;
+    for (auto& field : fields) {
+        if (std::ranges::find(markings, field.name) == std::end(markings)) continue;
+        auto& angle = std::get<double>(std::get<Tuple>(field.value).back());
+        const auto exact = static_cast<double>(quarter_turns(angle, full_turn)) * (full_turn / 4.);
+        // ASC prints these quarter turns to four places. Restore only that
+        // spelling so other explicit angles remain available in the model.
+        if (angle == round_four_decimals(exact)) angle = exact;
+    }
+}
+
+} // namespace
 
 void Input::placed_symbols(Reader input, Node schematic) {
     const auto collection = rows_.append("Components", schematic, "Components");
@@ -28,6 +48,7 @@ void Input::placed_symbols(Reader input, Node schematic) {
         values.push_back({"Sheet", unresolved(page)});
         values.push_back({"HierarchyPage", number1});
         named("Part", std::move(fields), values);
+        restore_marking_angles(values);
         input.end();
         const auto part = rows_.append("Part", collection, "Part", values);
         bind_layout(part, "Part", page, group);
@@ -38,7 +59,7 @@ void Input::placed_symbols(Reader input, Node schematic) {
         part_keys_.remember(key, parts_.size());
         parts_.push_back({part, placed_pins(pins, part)});
         const auto pattern = footprint(physical, part);
-        bind_schematic_pin_pads(rows_, part, pattern, true);
+        bind_pin_pads(part, pattern, true);
         symbol_drawings(drawings, part);
         normalize_placed_user_field_names(rows_, part);
         normalize_placed_caption_text(rows_, part);
@@ -50,6 +71,11 @@ void Input::placed_symbols(Reader input, Node schematic) {
     };
     for (const auto& part : parts_)
         bind_imported_hierarchy_block(rows_, part.object, false, pages_, part_target);
+}
+
+void Input::bind_pin_pads(Node part, Node pattern, bool placed) {
+    bind_schematic_pin_pads(rows_, part, pattern, placed, nullptr,
+        diagnostics_.report ? &unavailable_pin_pads_ : nullptr);
 }
 
 std::vector<Input::PlacedPin> Input::placed_pins(Reader input, Node part) {

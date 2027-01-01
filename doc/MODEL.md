@@ -257,6 +257,10 @@ an attached wire is rejected before mutation. Ambiguous, contradictory or
 unresolved imports remain explicit and must be resolved before that relationship
 can be changed. Copying a component does not copy a net's memberships.
 
+A schematic net's `Width` and `Clearance` are read-only views of its assigned
+`Class`. Edit the class to change the rule for all nets that use it, or assign
+another class to change the rules for one net.
+
 Named component/property edits update affected bound labels and managed copies.
 Bound label text is calculated: edit its source field, or choose literal text
 (`FontType = 0`) before authoring independent text. Existing links and their
@@ -352,6 +356,11 @@ Components. Each Component owns shared descriptions, Parts, optional physical
 Pattern, UserFields and Suppliers. A Part owns its symbol Pins, Shapes, Groups
 and part-specific settings. Shared description access through a part refers to
 its component's value.
+
+An attached footprint group can carry an explicit `Position` as an X/Y pair.
+It stays in the footprint's local coordinate frame when editing its members.
+The read-only `X` and `Y` views give this position when present and the
+member bounds center otherwise.
 
 Pins select physical pads by identity. Their authored StringNumber labels stay
 independent of that selection. Folder and catalogue selections also use managed

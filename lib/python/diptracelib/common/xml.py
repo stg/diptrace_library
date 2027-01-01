@@ -4,7 +4,9 @@ Each family supplies its public vocabulary as a dialect. Element ownership,
 XML character validation and parsing are independent of family normalization.
 """
 from decimal import Decimal
+from functools import lru_cache
 import re
+from types import MappingProxyType
 from xml.parsers import expat
 
 from dataclasses import dataclass, field
@@ -12,6 +14,11 @@ from .source_tree import SourceDocument, SourceElement
 from .syntax_values import Value, _valid_element_name
 
 _NUMBER = re.compile(r'[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?\Z')
+_ELEMENT = MappingProxyType({'xml_role': 'element'})
+_ATTRIBUTE = MappingProxyType({'xml_role': 'attribute'})
+_COMMENT = MappingProxyType({'xml_role': 'comment'})
+_INSTRUCTION = MappingProxyType({'xml_role': 'instruction'})
+_BOOLEAN_VALUES = {'Y': Value(True, 'boolean'), 'N': Value(False, 'boolean')}
 
 @dataclass(frozen=True)
 class XmlDialect:
@@ -38,9 +45,9 @@ def _number(text):
 
 
 def _boolean(text):
-    if text not in ('Y', 'N'):
+    if text not in _BOOLEAN_VALUES:
         raise ValueError(f'invalid XML boolean value: {text!r}')
-    return Value(text == 'Y', 'boolean')
+    return _BOOLEAN_VALUES[text]
 
 
 def _listed(vocabulary, parent, name):
@@ -53,11 +60,11 @@ def syntax_role(node):
     return notes.get('xml_role') if notes is not None else None
 
 
-def _attribute_value(name, text, dialect, parent=''):
+def _attribute_value(name, text, dialect, parent, parse_number):
     if _listed(dialect.boolean_attributes, parent, name):
         return _boolean(text)
     if _listed(dialect.number_attributes, parent, name):
-        return _number(text)
+        return parse_number(text)
     return Value(text, 'string')
 
 
@@ -66,6 +73,9 @@ def _load_tree(data, document, *, source, dialect, retain_source):
     parser.ordered_attributes = True
     stack = [document.root]
     pending = [[]]
+    # Scalars are immutable. Reuse repeated spellings within this one file
+    # while keeping per-file cache size independent of the library size.
+    parse_number = lru_cache(maxsize=4096)(_number)
 
     def flush():
         if pending[-1]:
@@ -79,15 +89,13 @@ def _load_tree(data, document, *, source, dialect, retain_source):
             raise ValueError(f'unsupported XML element name: {name!r}')
         flush()
         node = stack[-1]._append_import(SourceElement(name))
-        node._annotations = {'xml_role': 'element'}
-        if retain_source:
-            node._annotations['xml_line'] = parser.CurrentLineNumber
+        node._annotations = {'xml_role': 'element', 'xml_line': parser.CurrentLineNumber} if retain_source else _ELEMENT
         for index in range(0, len(attributes), 2):
             key, text = attributes[index:index+2]
             if not _valid_element_name(key):
                 raise ValueError(f'invalid element kind: {key!r}')
-            attribute = SourceElement(key, _attribute_value(key, text, dialect, name))
-            attribute._annotations = {'xml_role': 'attribute'}
+            attribute = SourceElement(key, _attribute_value(key, text, dialect, name, parse_number))
+            attribute._annotations = _ATTRIBUTE
             node._append_import(attribute)
         stack.append(node)
         pending.append([])
@@ -96,28 +104,28 @@ def _load_tree(data, document, *, source, dialect, retain_source):
         flush()
         node = stack.pop()
         pending.pop()
-        children = [child for child in node.children()
-                    if syntax_role(child) != 'attribute']
+        has_elements = any(isinstance(item, SourceElement) and syntax_role(item) != 'attribute'
+                           for item in node._items)
         values = node.arguments
-        if children and not any(str(value.value).strip() for value in values):
+        if has_elements and not any(str(value.value).strip() for value in values):
             node._items = [item for item in node._items if isinstance(item, SourceElement)]
-        elif not children and len(values) == 1:
+        elif not has_elements and len(values) == 1:
             text = values[0].value
             parent = stack[-1].kind
             if _listed(dialect.boolean_text, parent, node.kind):
                 node._items = [_boolean(text), *node.children()]
             elif (parent, node.kind) in dialect.number_text:
-                node._items = [_number(text), *node.children()]
+                node._items = [parse_number(text), *node.children()]
 
     def comment(text):
         flush()
         node = stack[-1]._append_import(SourceElement('Comment', text))
-        node._annotations = {'xml_role': 'comment'}
+        node._annotations = _COMMENT
 
     def instruction(target, text):
         flush()
         node = stack[-1]._append_import(SourceElement('ProcessingInstruction', target, text))
-        node._annotations = {'xml_role': 'instruction'}
+        node._annotations = _INSTRUCTION
 
     def doctype(*arguments):
         raise ValueError('DipTrace XML does not use document type declarations')

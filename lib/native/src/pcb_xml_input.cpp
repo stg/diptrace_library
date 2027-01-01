@@ -1,5 +1,8 @@
 #include "pcb_xml_input.hpp"
+#include "pcb_routing_priority.hpp"
 #include "pcb_xml_library.hpp"
+#include "pcb_import_placement.hpp"
+#include "pcb_markings.hpp"
 
 #include <diptrace/pcb.hpp>
 #include <diptrace/unicode.hpp>
@@ -61,6 +64,7 @@ const Child children[]{
     {Tag::outline_points, "Point", Tag::outline_point, "PcbOutlinePoint", "pt", true, {"X", "Y", "Arc"}},
     {Tag::board, "Groups", Tag::groups, "PcbGroups", "Groups"},
     {Tag::groups, "Group", Tag::group, "PcbGroup", "Group", true},
+    {Tag::settings, "AssemblyVariants", Tag::variants, "PcbAssemblyVariants", "AssemblyVariants"},
     {Tag::board, "AssemblyVariants", Tag::variants, "PcbAssemblyVariants", "AssemblyVariants"},
     {Tag::variants, "AssemblyVariant", Tag::variant, "PcbAssemblyVariant", "AssemblyVariant", true, {"Name"}},
     {Tag::board, "CopperLayers", Tag::layers, "PcbCopperLayers", "Layers"},
@@ -228,7 +232,14 @@ PcbXmlInput::~PcbXmlInput() = default;
 Document PcbXmlInput::decode(XmlSource input) {
     input_ = input;
     input_.parse(*this);
-    return rows_.finish();
+    complete_pcb_markings(rows_, board(), "dipxml", diagnostics_);
+    auto model = rows_.finish();
+    if (diagnostics_.report && !nets_.empty()) {
+        const auto nets = model.root().child("Board").child("Nets").children("Net");
+        for (std::size_t i = 0; i < nets.size(); ++i)
+            report_pcb_net_routing_copy(diagnostics_, "dipxml", nets[i], nets_.at(i).routing_copy);
+    }
+    return model;
 }
 
 PcbXmlInput::Node PcbXmlInput::begin_record(std::string_view type, Node parent, std::string_view kind,
@@ -280,6 +291,9 @@ void PcbXmlInput::start(std::string_view name, std::span<const xml::Attribute> a
     if ((child->tag == Tag::pair_side_point || child->tag == Tag::pair_route) && name.front() != parent.name.front())
         throw xml::Error(at, "PCB XML pair record belongs to the other side");
     if (!child->repeated) parent.fields.claim(name, at);
+    const auto owner = child->tag == Tag::variants ? board() : parent.node;
+    if (child->tag == Tag::variants && rows_.child(owner, child->kind))
+        throw xml::Error(at, "duplicate PCB XML assembly variants");
     auto node = child->tag == Tag::markings ? board() : parent.node;
     // The UId attribute is the numeric block key. Its child Name remains text.
     if (child->tag == Tag::block) {
@@ -293,7 +307,7 @@ void PcbXmlInput::start(std::string_view name, std::span<const xml::Attribute> a
     if (child->tag == Tag::hierarchy_sheet)
         node = rows_.append(child->type, parent.node, child->kind, {{"Number", fields.required("Number").integer()}, {"Name", u""}});
     else if (child->tag != Tag::block && !child->type.empty())
-        node = begin_record(child->type, parent.node, child->kind, child->required);
+        node = begin_record(child->type, owner, child->kind, child->required);
     if (child->tag == Tag::net_class) current_class_.emplace(ClassInput{node, at});
     if (child->tag == Tag::component) placements_.push_back({node, at});
     if (child->tag == Tag::component_pad) placements_.back().overrides.emplace_back();
@@ -358,6 +372,7 @@ void PcbXmlInput::source(XMLFields& f, xml::Position at) {
     const auto version = xml_application(unicode::to_utf8(f.text("Version", u"")), pcb_xml_families, pcb_xml_default, "pcb", "dipxml");
     legacy_xml_43_ = version.compare({4, 3, 0, 3}) <= 0;
     current_xml_fields_ = version.compare({5, 3, 5, 0}) >= 0;
+    minimum_routing_priority_ = version.compare(dipxml_minimum_priority_version) >= 0;
     auto units = f.text("Units", u"mm");
     if (units != u"mm" && units != u"mil" && units != u"inch") throw xml::Error(at, "unknown PCB XML length units");
     units_ = LengthScale(length_unit(unicode::to_utf8(units)));
@@ -382,9 +397,10 @@ void PcbXmlInput::board_record(Frame& row) {
     const auto node = row.node;
     switch (row.tag) {
     case Tag::outline:
-        rows_.update("Board", board(), {{"Enabled", f.boolean("Enabled", true)}, {"Selected", f.boolean("Selected", false)},
+        rows_.update("Board", board(), {{"Enabled", f.boolean("Enabled", true)},
             {"Locked", f.boolean("Locked", false)}, {"PanelExclude", f.boolean("PanelExclude", false)},
             {"ShieldGroup", f.integer("ShieldGroup", -1)}});
+        fields(row, board(), "Board", Measure::boolean, {"Selected"});
         break;
     case Tag::outline_point: {
         const auto [x, y] = point(f, "X", "Y", true);
@@ -455,6 +471,8 @@ void PcbXmlInput::board_record(Frame& row) {
 }
 
 void PcbXmlInput::finish_board() {
+    if (!rows_.assembler().has(board(), rows_.field("Board", "CompRotate")))
+        rows_.update("Board", board(), {{"CompRotate", pcb_default_rotate_markings}});
     const auto collection = [&](std::string_view type, std::string_view kind) {
         const auto existing = rows_.child(board(), kind);
         return existing ? *existing : rows_.append(type, board(), kind);
@@ -466,6 +484,8 @@ void PcbXmlInput::finish_board() {
     (void)collection("PcbNetClasses", "NetClasses");
     (void)collection("PcbComponents", "Components");
     (void)collection("PcbNets", "Nets");
+    (void)collection("PcbDifferentialPairs", "DifferentialPairs");
+    (void)collection("PcbRemovedDifferentialPairs", "RemovedDifferentialPairs");
     (void)collection("PcbOutlinePoints", "Points");
     (void)collection("PcbGroups", "Groups");
     (void)collection("PcbBoardDrawings", "Shapes");

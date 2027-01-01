@@ -231,6 +231,33 @@ void declare_active_route(RecordDefinition& row) {
         row.computed.push_back({field, Calculation::function, {}, {}, 0, Null{}, active_route_projection});
 }
 
+void declare_net_routing_dimensions(RecordDefinition& row) {
+    for (const auto name : {"Width", "Clearance"})
+        row.computed.push_back({name, Calculation::related_property, "NetClass", name, 0, -1., nullptr,
+            [](const ValidationView& view, const Record& net) -> std::optional<Record> {
+                const auto selection = view.get(net, "Class");
+                if (const auto* target = std::get_if<Record>(&selection)) return *target;
+                return {};
+            }, true});
+}
+
+void report_net_routing_copy(const Diagnostics& diagnostics, std::string_view format, std::size_t net,
+        std::string_view field, double saved, double current, bool unresolved_class) {
+    if (!diagnostics.report || saved == current) return;
+    const auto path = "/Schematic[1]/Nets[1]/Net[" + std::to_string(net + 1) + "]/" + std::string(field);
+    if (!unresolved_class) {
+        diagnostics.report->notices.push_back({"schematic-net-class-routing-copy", std::string(format),
+            "Restored the net's routing value from its class assignment.", {path},
+            "Edit the class rules or assign a different class to change the value.", Severity::info, Operation::import_,
+            diagnostics.file, diagnostics.label});
+    } else {
+        diagnostics.report->notices.push_back({"schematic-net-class-routing-unavailable", std::string(format),
+            "The net's routing value has no available class.", {path},
+            "Resolve the class reference to supply its routing rule.", Severity::warning, Operation::import_,
+            diagnostics.file, diagnostics.label});
+    }
+}
+
 void declare_page_connector_bus(RecordDefinition& row) {
     row.validate = validate_connector_bus;
     row.references.push_back({"UnattachedBus", {"Bus"}, "Schematic", false,
