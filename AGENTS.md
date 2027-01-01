@@ -6,11 +6,10 @@ components and patterns. `lib/` owns the library; `apps/` contains its consumers
 
 ## Scope and boundaries
 
-Schematics are currently supported. Other document families are unpublished,
-experimental and not ready for use. Do not remove a family's ignore rules or
-start tracking its implementation until the user explicitly confirms stability.
-Keep existing public placeholder files tracked. State capabilities and maturity
-separately for each family.
+The C++20 core supports all four families through the C++ API and Python
+bindings. Document supported formats, revisions and limits by family. Keep
+unpublished implementations private until the user confirms their readiness.
+Keep existing public placeholder files tracked.
 
 This Git repository contains portable code, tests, examples and documentation.
 Keep development utilities, reference designs, research material and private
@@ -18,20 +17,19 @@ validation runners in the surrounding workspace, outside the repository.
 
 ## Layout
 
-- `lib/__init__.py` is the public entry point.
-- `lib/common/` owns generic tree, schema, query, reference, reporting, RefDes,
-  geometry and text infrastructure. It must not import document domains or
-  format adapters. RefDes rules are shared across schematic and PCB models.
-- `lib/schematic/` owns `model/`, `formats/{dch,asc,dchxml}/`, `editing/`
-  and `layout/`. Shared destination policy belongs under `formats/`.
-- `lib/pcb/` reserves the PCB domain. Add other family packages when ready to
-  publish; their schemas, adapters and domain rules stay with those packages.
-- `lib/deprecated/` archives earlier attempts with their callers. They are not
-  active backends or fallback readers.
+- `lib/native/` owns the C++ core, public headers and portable native tests.
+  Share generic model, reference, search, geometry and text infrastructure.
+  RefDes rules are shared across schematic and PCB models.
+  Keep family-specific schema and format rules with their respective adapters.
+- `lib/bindings/` exposes the same core to Python. The `diptracelib` package
+  lives in `lib/python/diptracelib/`.
+- `lib/deprecated/` archives the retired Python core and earlier attempts
+  with their callers. Their source is available for historical context.
 - `apps/` contains applications. Shared CLI reporting, file checks and component
   selection belong in `apps/common/`; adapter/version policy stays in `lib/`.
-- Tests belong with their package/application. `lib/tests/` owns public API and
-  integration tests; `lib/common/tests/` and `lib/schematic/tests/` own package tests.
+- Keep CTest cases in `lib/native/tests/`, binding tests in
+  `lib/bindings/tests/`, and Python API and integration tests in `lib/tests/`.
+  Application tests live with their application.
 - `examples/<family>/` contains a small, focused set of runnable workflows.
 
 Move callers and resources with implementations. Do not retain forwarding trees
@@ -45,9 +43,11 @@ Human-facing Markdown belongs in `doc/`:
   introducing further detail when useful and linking to reference material.
 - `API.md` is a lookup reference: signatures, arguments, results, constraints
   and focused independent examples.
+- `CPP_API.md` covers the native editing interface. `BUILDING.md` covers
+  installing and building the Python package and C++ SDK.
 - `MODEL.md` separates shared model concepts from document-family overviews.
-- `SCHEMATIC.md` is the single field/ownership catalogue, generated from the
-  same schema definitions used by the model.
+- `SCHEMATIC.md`, `PCB.md`, `COMPONENT.md` and `PATTERN.md` are the family
+  field and ownership catalogues, generated from the model schemas.
 
 These documents must cover the supported public API/model without requiring
 implementation notes. Keep examples executable. Link to the support table and
@@ -125,13 +125,17 @@ files and behavior without requiring private inputs.
 
 ## Verification
 
-From the repository root:
+Build the native core and run CTest using [the build guide](doc/BUILDING.md).
+With the native bindings available, run the Python API and app tests from the
+repository root:
 
 ```sh
 python -m unittest discover -s lib -t .
 python -m unittest discover -s apps -t .
 ```
 
-Run checks appropriate to the change. Keep portable fixtures self-contained;
-private saved-reference checks belong outside the repository. Use normal Python
-bytecode caching; `.gitignore` excludes caches and compiled files.
+Run checks appropriate to the change. Use the native core for current corpus
+validation and DipTrace as the reference for format behavior. Archived Python
+code may be consulted for context. Keep portable fixtures self-contained and
+private saved-reference checks outside the repository. Use normal Python
+bytecode caching. `.gitignore` excludes caches and compiled files.
